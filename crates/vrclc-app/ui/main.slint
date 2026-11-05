@@ -147,26 +147,57 @@ component FriendsPage inherits VerticalBox {
     }
 }
 
+component EventList inherits ListView {
+    in property <[EventRow]> rows;
+    for e in root.rows: HorizontalLayout {
+        padding: 4px;
+        spacing: 8px;
+        Text {
+            text: e.time;
+            opacity: 0.7;
+        }
+        Text {
+            text: e.text;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
 component FeedPage inherits VerticalBox {
     in property <[EventRow]> feed;
-    if root.feed.length == 0: Text {
-        text: "Friends coming online, moving between worlds and invites appear here while you're signed in.";
-        wrap: word-wrap;
-        opacity: 0.7;
-    }
-    ListView {
+    in property <[EventRow]> friend-log;
+    HorizontalLayout {
+        spacing: 12px;
         vertical-stretch: 1;
-        for e in root.feed: HorizontalLayout {
-            padding: 4px;
-            spacing: 8px;
-            Text {
-                text: e.time;
-                opacity: 0.7;
+        GroupBox {
+            title: "Activity";
+            horizontal-stretch: 3;
+            VerticalLayout {
+                if root.feed.length == 0: Text {
+                    text: "Friends coming online, moving between worlds and invites appear here while you're signed in.";
+                    wrap: word-wrap;
+                    opacity: 0.7;
+                }
+                EventList {
+                    rows: root.feed;
+                    vertical-stretch: 1;
+                }
             }
-            Text {
-                text: e.text;
-                overflow: elide;
-                horizontal-stretch: 1;
+        }
+        GroupBox {
+            title: "Friendship log";
+            horizontal-stretch: 2;
+            VerticalLayout {
+                if root.friend-log.length == 0: Text {
+                    text: "New friends, unfriends, name changes and trust-rank changes appear here.";
+                    wrap: word-wrap;
+                    opacity: 0.7;
+                }
+                EventList {
+                    rows: root.friend-log;
+                    vertical-stretch: 1;
+                }
             }
         }
     }
@@ -308,6 +339,7 @@ export component MainWindow inherits Window {
     in property <string> friends-summary: "Sign in on the Account tab to see your friends.";
     in property <[FriendRow]> friends;
     in property <[EventRow]> feed;
+    in property <[EventRow]> friend-log;
     callback refresh-friends();
 
     // Account tab
@@ -365,6 +397,7 @@ export component MainWindow inherits Window {
                 title: "Feed";
                 FeedPage {
                     feed: root.feed;
+                    friend-log: root.friend-log;
                 }
             }
             Tab {

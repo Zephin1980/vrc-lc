@@ -8,6 +8,8 @@ use chrono::{Local, NaiveDateTime};
 use tokio::sync::mpsc;
 
 use crate::api::{ApiClient, ApiConfig, ApiError, CurrentUser, Login, TwoFactorMethod};
+use crate::friend_history::{FriendLogEntry, FriendSnapshot};
+use crate::history::History;
 use crate::friends::{Friend, FriendChange, Friends, Presence};
 use crate::location::Location;
 use crate::pipeline::{self, Notification, PipelineConfig, PipelineEvent, PipelineStop};
@@ -42,6 +44,8 @@ pub enum Update {
     Friends(Vec<FriendView>),
     FriendChange { time: NaiveDateTime, change: FriendChange },
     Notification(Notification),
+    /// Friendships that changed since the last refresh (added, removed, renamed, trust).
+    FriendLog(Vec<FriendLogEntry>),
     /// Something went wrong but the account is still usable.
     Problem(String),
 }
@@ -49,11 +53,13 @@ pub enum Update {
 pub struct AccountConfig {
     pub api: ApiConfig,
     pub pipeline: PipelineConfig,
+    /// Where to keep the friend log and activity feed. `None` keeps nothing.
+    pub history_path: Option<std::path::PathBuf>,
 }
 
 impl Default for AccountConfig {
     fn default() -> Self {
-        Self { api: ApiConfig::default(), pipeline: PipelineConfig::default() }
+        Self { api: ApiConfig::default(), pipeline: PipelineConfig::default(), history_path: History::default_path() }
     }
 }
 
@@ -67,6 +73,7 @@ struct State {
     pipeline: Option<(tokio::task::JoinHandle<PipelineStop>, mpsc::Receiver<PipelineEvent>)>,
     /// Whether the current pipeline has connected before (so the next connect is a reconnect).
     pipeline_was_connected: bool,
+    history: Option<History>,
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
@@ -75,6 +82,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         Ok(api) => api,
         Err(e) => return send(Update::Problem(e.to_string())),
     };
+    let history = config.history_path.as_deref().and_then(|p| History::open(p).ok());
     let mut st = State {
         api,
         store,
@@ -84,6 +92,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         pending_two_factor: Vec::new(),
         pipeline: None,
         pipeline_was_connected: false,
+        history,
     };
 
     restore(&mut st, &send).await;
@@ -193,7 +202,19 @@ async fn refresh_friends(st: &mut State, send: &impl Fn(Update)) {
     let offline = st.api.friends(true).await;
     match (online, offline) {
         (Ok(on), Ok(off)) => {
+            let snapshot: Vec<FriendSnapshot> = on
+                .iter()
+                .chain(off.iter())
+                .map(|u| FriendSnapshot { user_id: u.id.clone(), display_name: u.display_name.clone(), trust_rank: u.trust_rank().to_string() })
+                .collect();
             st.friends = Friends::from_lists(on, off);
+            if let Some(h) = &mut st.history {
+                match h.record_friend_snapshot(Local::now().naive_local(), &snapshot) {
+                    Ok(log) if !log.is_empty() => send(Update::FriendLog(log)),
+                    Ok(_) => {}
+                    Err(e) => send(Update::Problem(format!("Couldn't save the friend log: {e}"))),
+                }
+            }
             look_up_worlds(st).await;
             send(Update::Friends(views(st)));
         }
@@ -272,7 +293,11 @@ async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Updat
                         }
                     }
                 }
-                send(Update::FriendChange { time: Local::now().naive_local(), change });
+                let time = Local::now().naive_local();
+                if let Some(h) = &mut st.history {
+                    let _ = h.record_friend_change(time, &change);
+                }
+                send(Update::FriendChange { time, change });
                 send(Update::Friends(views(st)));
             }
         }
@@ -355,6 +380,7 @@ mod tests {
         let config = AccountConfig {
             api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
             pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
+            history_path: None,
         };
         let updates = Arc::new(Mutex::new(Vec::new()));
         let (cmd_tx, cmd_rx) = mpsc::channel(8);
@@ -397,7 +423,8 @@ mod tests {
         let sink = updates.clone();
         let config = AccountConfig {
             api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
-            ..AccountConfig::default()
+            pipeline: PipelineConfig::default(),
+            history_path: None,
         };
         run(config, store.clone(), cmd_rx, move |u| sink.lock().unwrap().push(u)).await;
         assert!(matches!(updates.lock().unwrap().last(), Some(Update::SignedOut { message: Some(m) }) if m.contains("expired")));

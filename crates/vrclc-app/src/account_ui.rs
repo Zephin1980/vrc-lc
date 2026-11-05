@@ -9,12 +9,14 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tokio::sync::mpsc;
 use vrclc_core::account::{self, AccountConfig, Command, FriendView, Update};
 use vrclc_core::api::TwoFactorMethod;
+use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
 use vrclc_core::friends::{FriendChange, Presence};
+use vrclc_core::History;
 use vrclc_core::secrets::SecretStore;
 
 use crate::{EventRow, FriendRow, MainWindow};
 
-/// How many feed rows to keep.
+/// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
 
 /// UI-thread state the callbacks share.
@@ -23,11 +25,14 @@ struct UiState {
     two_factor_methods: Vec<TwoFactorMethod>,
     /// Newest first.
     feed: Vec<EventRow>,
+    /// Newest first.
+    friend_log: Vec<EventRow>,
 }
 
 pub fn start(ui: &MainWindow) {
     let (tx, rx) = mpsc::channel::<Command>(32);
     let state = Rc::new(RefCell::new(UiState::default()));
+    load_saved(ui, &state);
 
     let weak = ui.as_weak();
     std::thread::Builder::new()
@@ -131,13 +136,56 @@ fn apply(ui: &MainWindow, state: &Option<Rc<RefCell<UiState>>>, update: Update) 
             };
             push_feed(ui, state, Local::now().naive_local(), text);
         }
+        Update::FriendLog(entries) => {
+            let mut st = state.borrow_mut();
+            for e in entries {
+                st.friend_log.insert(0, log_row(&e));
+            }
+            st.friend_log.truncate(MAX_FEED);
+            ui.set_friend_log(ModelRc::new(VecModel::from(st.friend_log.clone())));
+        }
         Update::Problem(text) => ui.set_account_message(text.into()),
     }
 }
 
+/// Shows the activity feed and friendship log saved by earlier runs.
+fn load_saved(ui: &MainWindow, state: &Rc<RefCell<UiState>>) {
+    let Some(history) = History::default_path().and_then(|p| History::open(&p).ok()) else { return };
+    let mut st = state.borrow_mut();
+    st.feed = history
+        .recent_friend_feed(MAX_FEED)
+        .unwrap_or_default()
+        .iter()
+        .map(|(time, change)| EventRow { time: day_time(*time).into(), text: describe_change(change).into() })
+        .collect();
+    st.friend_log = history.friend_log(MAX_FEED).unwrap_or_default().iter().map(log_row).collect();
+    ui.set_feed(ModelRc::new(VecModel::from(st.feed.clone())));
+    ui.set_friend_log(ModelRc::new(VecModel::from(st.friend_log.clone())));
+}
+
+/// "21:05" for today, "Nov 3 21:05" for earlier days.
+fn day_time(t: NaiveDateTime) -> String {
+    if t.date() == Local::now().date_naive() {
+        t.format("%H:%M").to_string()
+    } else {
+        t.format("%b %-d %H:%M").to_string()
+    }
+}
+
+fn log_row(e: &FriendLogEntry) -> EventRow {
+    let text = match &e.kind {
+        FriendLogKind::Added => format!("{} became your friend", e.display_name),
+        FriendLogKind::Removed => format!("{} is no longer your friend", e.display_name),
+        FriendLogKind::Renamed { from, to } => format!("{from} is now called {to}"),
+        FriendLogKind::TrustChanged { from, to } => format!("{}: {from} → {to}", e.display_name),
+    };
+    // The log spans months, so always show the date.
+    EventRow { time: e.time.format("%b %-d").to_string().into(), text: text.into() }
+}
+
 fn push_feed(ui: &MainWindow, state: &Rc<RefCell<UiState>>, time: NaiveDateTime, text: String) {
     let mut st = state.borrow_mut();
-    st.feed.insert(0, EventRow { time: time.format("%H:%M").to_string().into(), text: text.into() });
+    st.feed.insert(0, EventRow { time: day_time(time).into(), text: text.into() });
     st.feed.truncate(MAX_FEED);
     ui.set_feed(ModelRc::new(VecModel::from(st.feed.clone())));
 }

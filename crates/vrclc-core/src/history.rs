@@ -18,11 +18,11 @@ pub type Result<T> = rusqlite::Result<T>;
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
-fn fmt_time(t: NaiveDateTime) -> String {
+pub(crate) fn fmt_time(t: NaiveDateTime) -> String {
     t.format(TIME_FORMAT).to_string()
 }
 
-fn parse_time(s: &str) -> Option<NaiveDateTime> {
+pub(crate) fn parse_time(s: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(s, TIME_FORMAT).ok()
 }
 
@@ -53,7 +53,7 @@ pub struct FeedEvent {
 }
 
 pub struct History {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl History {
@@ -125,6 +125,44 @@ impl History {
                 );
                 CREATE INDEX feed_by_time ON feed(time);
                 PRAGMA user_version = 1;
+                "#,
+            )?;
+        }
+        if version < 2 {
+            conn.execute_batch(
+                r#"
+                -- The friends list as last seen, to notice adds, removals and renames.
+                CREATE TABLE friends (
+                    user_id      TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    trust_rank   TEXT NOT NULL,
+                    first_seen   TEXT NOT NULL,
+                    removed_at   TEXT
+                );
+                -- Friendship history: added, removed, renamed, trust rank changed.
+                CREATE TABLE friend_log (
+                    id      INTEGER PRIMARY KEY,
+                    time    TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    kind    TEXT NOT NULL,
+                    old     TEXT,
+                    new     TEXT
+                );
+                CREATE INDEX friend_log_by_user ON friend_log(user_id);
+                -- Live activity: online, offline, moved, status changed.
+                CREATE TABLE friend_feed (
+                    id       INTEGER PRIMARY KEY,
+                    time     TEXT NOT NULL,
+                    user_id  TEXT NOT NULL,
+                    name     TEXT NOT NULL,
+                    kind     TEXT NOT NULL,
+                    location TEXT,
+                    status   TEXT,
+                    detail   TEXT
+                );
+                CREATE INDEX friend_feed_by_time ON friend_feed(time);
+                CREATE INDEX friend_feed_by_user ON friend_feed(user_id);
+                PRAGMA user_version = 2;
                 "#,
             )?;
         }

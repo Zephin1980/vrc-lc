@@ -89,6 +89,11 @@ fn fill_sample(ui: &MainWindow) {
         EventRow { time: "21:02".into(), text: "Busy Bee is now in an Invite+ instance".into() },
         EventRow { time: "20:58".into(), text: "Sleepy went offline".into() },
     ])));
+    ui.set_friend_log(ModelRc::new(VecModel::from(vec![
+        EventRow { time: "Nov 4".into(), text: "Old Name is now called New Name".into() },
+        EventRow { time: "Nov 2".into(), text: "Example Friend: User → Known User".into() },
+        EventRow { time: "Oct 30".into(), text: "Busy Bee became your friend".into() },
+    ])));
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));
