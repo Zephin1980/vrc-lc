@@ -1,0 +1,408 @@
+//! The signed-in account: one async task that owns the API client, the saved sign-in,
+//! the friends list and the pipeline connection. Frontends send [`Command`]s and receive
+//! [`Update`]s; they never call the API directly.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{Local, NaiveDateTime};
+use tokio::sync::mpsc;
+
+use crate::api::{ApiClient, ApiConfig, ApiError, CurrentUser, Login, TwoFactorMethod};
+use crate::friends::{Friend, FriendChange, Friends, Presence};
+use crate::location::Location;
+use crate::pipeline::{self, Notification, PipelineConfig, PipelineEvent, PipelineStop};
+use crate::secrets::SecretStore;
+
+/// At most this many world lookups per friends refresh, to keep requests low.
+const WORLD_LOOKUPS_PER_REFRESH: usize = 25;
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    SignIn { username: String, password: String },
+    Verify { method: TwoFactorMethod, code: String },
+    SignOut,
+    RefreshFriends,
+}
+
+/// A friend with the name of the world they're in, when known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FriendView {
+    pub friend: Friend,
+    pub world_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    /// Working on something (signing in, loading friends).
+    Busy(String),
+    SignedOut { message: Option<String> },
+    NeedsTwoFactor { methods: Vec<TwoFactorMethod>, message: Option<String> },
+    SignedIn { user: Box<CurrentUser>, storage: &'static str },
+    /// The whole friends list, sorted, after any change.
+    Friends(Vec<FriendView>),
+    FriendChange { time: NaiveDateTime, change: FriendChange },
+    Notification(Notification),
+    /// Something went wrong but the account is still usable.
+    Problem(String),
+}
+
+pub struct AccountConfig {
+    pub api: ApiConfig,
+    pub pipeline: PipelineConfig,
+}
+
+impl Default for AccountConfig {
+    fn default() -> Self {
+        Self { api: ApiConfig::default(), pipeline: PipelineConfig::default() }
+    }
+}
+
+struct State {
+    api: ApiClient,
+    store: SecretStore,
+    pipeline_config: PipelineConfig,
+    friends: Friends,
+    world_names: HashMap<String, String>,
+    pending_two_factor: Vec<TwoFactorMethod>,
+    pipeline: Option<(tokio::task::JoinHandle<PipelineStop>, mpsc::Receiver<PipelineEvent>)>,
+    /// Whether the current pipeline has connected before (so the next connect is a reconnect).
+    pipeline_was_connected: bool,
+}
+
+/// Runs until `commands` is closed. `send` delivers updates to the frontend.
+pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::Receiver<Command>, send: impl Fn(Update)) {
+    let api = match ApiClient::new(config.api) {
+        Ok(api) => api,
+        Err(e) => return send(Update::Problem(e.to_string())),
+    };
+    let mut st = State {
+        api,
+        store,
+        pipeline_config: config.pipeline,
+        friends: Friends::default(),
+        world_names: HashMap::new(),
+        pending_two_factor: Vec::new(),
+        pipeline: None,
+        pipeline_was_connected: false,
+    };
+
+    restore(&mut st, &send).await;
+
+    loop {
+        // Wait for a command, or a pipeline event while connected.
+        let event = async {
+            match &mut st.pipeline {
+                Some((_, rx)) => rx.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            cmd = commands.recv() => match cmd {
+                Some(cmd) => handle_command(&mut st, cmd, &send).await,
+                None => break,
+            },
+            ev = event => match ev {
+                Some(ev) => handle_pipeline(&mut st, ev, &send).await,
+                None => pipeline_stopped(&mut st, &send).await,
+            },
+        }
+    }
+    stop_pipeline(&mut st);
+}
+
+async fn restore(st: &mut State, send: &impl Fn(Update)) {
+    let tokens = match st.store.load().await {
+        Ok(Some(t)) => t,
+        Ok(None) => return send(Update::SignedOut { message: None }),
+        Err(e) => return send(Update::SignedOut { message: Some(format!("Couldn't read the saved sign-in ({e}). Please sign in.")) }),
+    };
+    send(Update::Busy("Signing in…".into()));
+    st.api.restore_session(&tokens);
+    match st.api.current_user().await {
+        Ok(Login::SignedIn(user)) => signed_in(st, user, send).await,
+        Ok(Login::NeedsTwoFactor(methods)) => {
+            st.pending_two_factor = methods.clone();
+            send(Update::NeedsTwoFactor { methods, message: None });
+        }
+        Err(ApiError::Unauthorized(_)) => {
+            let _ = st.store.clear().await;
+            send(Update::SignedOut { message: Some("Your saved sign-in has expired. Please sign in again.".into()) });
+        }
+        Err(e) => send(Update::SignedOut { message: Some(format!("Couldn't sign in: {e}")) }),
+    }
+}
+
+async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
+    match cmd {
+        Command::SignIn { username, password } => {
+            send(Update::Busy("Signing in…".into()));
+            match st.api.login(&username, &password).await {
+                Ok(Login::SignedIn(user)) => signed_in(st, user, send).await,
+                Ok(Login::NeedsTwoFactor(methods)) => {
+                    st.pending_two_factor = methods.clone();
+                    send(Update::NeedsTwoFactor { methods, message: None });
+                }
+                Err(ApiError::Unauthorized(m)) => send(Update::SignedOut { message: Some(m) }),
+                Err(e) => send(Update::SignedOut { message: Some(e.to_string()) }),
+            }
+        }
+        Command::Verify { method, code } => {
+            send(Update::Busy("Checking the code…".into()));
+            let methods = st.pending_two_factor.clone();
+            match st.api.verify_two_factor(method, &code).await {
+                Ok(true) => match st.api.current_user().await {
+                    Ok(Login::SignedIn(user)) => signed_in(st, user, send).await,
+                    Ok(Login::NeedsTwoFactor(methods)) => send(Update::NeedsTwoFactor { methods, message: Some("VRChat still wants a code.".into()) }),
+                    Err(e) => send(Update::SignedOut { message: Some(e.to_string()) }),
+                },
+                Ok(false) => send(Update::NeedsTwoFactor { methods, message: Some("That code didn't work. Check it and try again.".into()) }),
+                Err(e) => send(Update::NeedsTwoFactor { methods, message: Some(e.to_string()) }),
+            }
+        }
+        Command::SignOut => {
+            stop_pipeline(st);
+            let _ = st.api.logout().await;
+            if let Err(e) = st.store.clear().await {
+                send(Update::Problem(format!("Signed out, but the saved sign-in couldn't be removed: {e}")));
+            }
+            st.friends = Friends::default();
+            send(Update::Friends(Vec::new()));
+            send(Update::SignedOut { message: None });
+        }
+        Command::RefreshFriends => refresh_friends(st, send).await,
+    }
+}
+
+async fn signed_in(st: &mut State, user: Box<CurrentUser>, send: &impl Fn(Update)) {
+    st.pending_two_factor.clear();
+    let storage = match st.store.save(&st.api.session_tokens()).await {
+        Ok(()) => st.store.describe(),
+        Err(e) => {
+            send(Update::Problem(format!("You're signed in, but the sign-in couldn't be saved: {e}")));
+            "nowhere (you'll sign in again next time)"
+        }
+    };
+    send(Update::SignedIn { user, storage });
+    refresh_friends(st, send).await;
+    start_pipeline(st);
+}
+
+async fn refresh_friends(st: &mut State, send: &impl Fn(Update)) {
+    send(Update::Busy("Loading friends…".into()));
+    let online = st.api.friends(false).await;
+    let offline = st.api.friends(true).await;
+    match (online, offline) {
+        (Ok(on), Ok(off)) => {
+            st.friends = Friends::from_lists(on, off);
+            look_up_worlds(st).await;
+            send(Update::Friends(views(st)));
+        }
+        (Err(ApiError::Unauthorized(_)), _) | (_, Err(ApiError::Unauthorized(_))) => session_expired(st, send).await,
+        (Err(e), _) | (_, Err(e)) => send(Update::Problem(format!("Couldn't load friends: {e}"))),
+    }
+}
+
+/// Fetches names for worlds friends are in that we don't know yet.
+async fn look_up_worlds(st: &mut State) {
+    let wanted: HashSet<String> = st
+        .friends
+        .sorted()
+        .iter()
+        .filter_map(|f| match &f.presence {
+            Presence::InGame { location } => Location::parse(location).map(|l| l.world_id),
+            _ => None,
+        })
+        .filter(|id| !st.world_names.contains_key(id))
+        .take(WORLD_LOOKUPS_PER_REFRESH)
+        .collect();
+    for id in wanted {
+        if let Ok(world) = st.api.world(&id).await {
+            st.world_names.insert(id, world.name);
+        }
+    }
+}
+
+fn views(st: &State) -> Vec<FriendView> {
+    st.friends
+        .sorted()
+        .into_iter()
+        .map(|f| {
+            let world_name = match &f.presence {
+                Presence::InGame { location } => Location::parse(location).and_then(|l| st.world_names.get(&l.world_id).cloned()),
+                _ => None,
+            };
+            FriendView { friend: f.clone(), world_name }
+        })
+        .collect()
+}
+
+fn start_pipeline(st: &mut State) {
+    stop_pipeline(st);
+    let Some(token) = st.api.session_tokens().auth else { return };
+    let (tx, rx) = mpsc::channel(256);
+    let handle = tokio::spawn(pipeline::run(st.pipeline_config.clone(), token, tx));
+    st.pipeline = Some((handle, rx));
+    st.pipeline_was_connected = false;
+}
+
+fn stop_pipeline(st: &mut State) {
+    if let Some((handle, _)) = st.pipeline.take() {
+        handle.abort();
+    }
+}
+
+async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Update)) {
+    match &ev {
+        // After a reconnect we may have missed events; reload the list. The first
+        // connection follows a fresh load, so skip that one.
+        PipelineEvent::Connected => {
+            if std::mem::replace(&mut st.pipeline_was_connected, true) {
+                refresh_friends(st, send).await;
+            }
+        }
+        PipelineEvent::Notification(n) => send(Update::Notification(n.clone())),
+        _ => {
+            if let Some(change) = st.friends.apply(&ev) {
+                if let FriendChange::CameOnline { location, .. } | FriendChange::Moved { location, .. } = &change {
+                    if let Some(loc) = Location::parse(location) {
+                        if !st.world_names.contains_key(&loc.world_id) {
+                            if let Ok(w) = st.api.world(&loc.world_id).await {
+                                st.world_names.insert(loc.world_id, w.name);
+                            }
+                        }
+                    }
+                }
+                send(Update::FriendChange { time: Local::now().naive_local(), change });
+                send(Update::Friends(views(st)));
+            }
+        }
+    }
+}
+
+async fn pipeline_stopped(st: &mut State, send: &impl Fn(Update)) {
+    let Some((handle, _)) = st.pipeline.take() else { return };
+    if let Ok(PipelineStop::Unauthorized) = handle.await {
+        session_expired(st, send).await;
+    }
+}
+
+async fn session_expired(st: &mut State, send: &impl Fn(Update)) {
+    stop_pipeline(st);
+    let _ = st.store.clear().await;
+    st.friends = Friends::default();
+    send(Update::Friends(Vec::new()));
+    send(Update::SignedOut { message: Some("Your VRChat session ended. Please sign in again.".into()) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::SessionTokens;
+    use futures_util::SinkExt;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::Message;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn restores_session_loads_friends_and_follows_pipeline() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user/friends"))
+            .and(query_param("offline", "false"))
+            // Loaded once at sign-in; the first pipeline connection doesn't reload it.
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                { "id": "usr_a", "displayName": "Ann", "location": "wrld_1:5~region(eu)" }
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user/friends"))
+            .and(query_param("offline", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                { "id": "usr_b", "displayName": "Bo", "location": "offline" }
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/worlds/wrld_1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "wrld_1", "name": "Cozy Cabin" })))
+            .expect(1) // looked up once, then cached
+            .mount(&server)
+            .await;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let online = r#"{"type":"friend-online","content":"{\"userId\":\"usr_b\",\"location\":\"wrld_1:9\"}"}"#;
+            ws.send(Message::Text(online.into())).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+
+        let store = SecretStore::memory();
+        store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
+        let config = AccountConfig {
+            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
+            pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
+        };
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let (cmd_tx, cmd_rx) = mpsc::channel(8);
+        let sink = updates.clone();
+        let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
+
+        // Wait until Bo shows up as online through the pipeline.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = updates.lock().unwrap().iter().any(|u| matches!(u, Update::FriendChange { change: FriendChange::CameOnline { name, .. }, .. } if name == "Bo"));
+            if done {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no pipeline update: {:#?}", updates.lock().unwrap());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(cmd_tx);
+        task.await.unwrap();
+
+        let updates = updates.lock().unwrap();
+        assert!(updates.iter().any(|u| matches!(u, Update::SignedIn { user, .. } if user.display_name == "Me")));
+        let Some(Update::Friends(last)) = updates.iter().rev().find(|u| matches!(u, Update::Friends(_))) else { panic!("no friends update") };
+        let names: Vec<_> = last.iter().map(|v| (v.friend.user.display_name.as_str(), v.world_name.as_deref())).collect();
+        assert_eq!(names, [("Ann", Some("Cozy Cabin")), ("Bo", Some("Cozy Cabin"))]);
+    }
+
+    #[tokio::test]
+    async fn expired_saved_session_asks_to_sign_in_and_forgets_it() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({ "error": { "message": "Missing Credentials" } })))
+            .mount(&server)
+            .await;
+        let store = SecretStore::memory();
+        store.save(&SessionTokens { auth: Some("old".into()), two_factor_auth: None }).await.unwrap();
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let (cmd_tx, cmd_rx) = mpsc::channel(8);
+        drop(cmd_tx); // run restores, then stops because there are no commands
+        let sink = updates.clone();
+        let config = AccountConfig {
+            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
+            ..AccountConfig::default()
+        };
+        run(config, store.clone(), cmd_rx, move |u| sink.lock().unwrap().push(u)).await;
+        assert!(matches!(updates.lock().unwrap().last(), Some(Update::SignedOut { message: Some(m) }) if m.contains("expired")));
+        assert_eq!(store.load().await.unwrap(), None);
+    }
+
+    use futures_util::StreamExt;
+}
