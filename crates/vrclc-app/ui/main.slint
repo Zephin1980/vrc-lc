@@ -1,4 +1,4 @@
-import { Button, ComboBox, GroupBox, LineEdit, ListView, Palette, TabWidget, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ListView, Palette, TabWidget, VerticalBox } from "std-widgets.slint";
 
 export struct PlayerRow {
     name: string,
@@ -321,6 +321,84 @@ component AccountPage inherits VerticalBox {
     }
 }
 
+component SettingsPage inherits VerticalBox {
+    in-out property <bool> notify-enabled;
+    in-out property <bool> notify-invites;
+    in-out property <bool> notify-invite-requests;
+    in-out property <bool> notify-friend-requests;
+    in-out property <bool> notify-friend-online;
+    in-out property <bool> notify-friend-offline;
+    in-out property <bool> notify-friendship;
+    callback changed();
+
+    alignment: start;
+    spacing: 6px;
+    Text {
+        text: "Desktop notifications";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    CheckBox {
+        text: "Show desktop notifications";
+        checked <=> root.notify-enabled;
+        toggled => {
+            root.changed();
+        }
+    }
+    VerticalLayout {
+        padding-left: 24px;
+        spacing: 6px;
+        CheckBox {
+            text: "Invites";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-invites;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "Requests for an invite";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-invite-requests;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "Friend requests";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friend-requests;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "New friends and unfriends";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friendship;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend comes online";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friend-online;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend goes offline";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friend-offline;
+            toggled => {
+                root.changed();
+            }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "VRC-LC";
     preferred-width: 820px;
@@ -352,6 +430,16 @@ export component MainWindow inherits Window {
     callback sign-in(string, string);
     callback verify(int, string);
     callback sign-out();
+
+    // Settings tab
+    in-out property <bool> notify-enabled: true;
+    in-out property <bool> notify-invites: true;
+    in-out property <bool> notify-invite-requests: true;
+    in-out property <bool> notify-friend-requests: true;
+    in-out property <bool> notify-friend-online;
+    in-out property <bool> notify-friend-offline;
+    in-out property <bool> notify-friendship: true;
+    callback notifications-changed();
 
     // Which tab is showing.
     in-out property <int> current-tab: 0;
@@ -398,6 +486,21 @@ export component MainWindow inherits Window {
                 FeedPage {
                     feed: root.feed;
                     friend-log: root.friend-log;
+                }
+            }
+            Tab {
+                title: "Settings";
+                SettingsPage {
+                    notify-enabled <=> root.notify-enabled;
+                    notify-invites <=> root.notify-invites;
+                    notify-invite-requests <=> root.notify-invite-requests;
+                    notify-friend-requests <=> root.notify-friend-requests;
+                    notify-friend-online <=> root.notify-friend-online;
+                    notify-friend-offline <=> root.notify-friend-offline;
+                    notify-friendship <=> root.notify-friendship;
+                    changed => {
+                        root.notifications-changed();
+                    }
                 }
             }
             Tab {

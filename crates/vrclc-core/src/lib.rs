@@ -11,6 +11,7 @@ pub mod friends;
 pub mod history;
 pub mod location;
 pub mod log;
+pub mod notify;
 pub mod pipeline;
 pub mod process;
 pub mod recorder;

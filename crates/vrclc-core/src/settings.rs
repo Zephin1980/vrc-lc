@@ -16,10 +16,39 @@ pub enum Theme {
     Dark,
 }
 
+/// Which events show a desktop notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationSettings {
+    pub enabled: bool,
+    pub invites: bool,
+    pub invite_requests: bool,
+    pub friend_requests: bool,
+    /// Off by default: with many friends this gets noisy.
+    pub friend_online: bool,
+    pub friend_offline: bool,
+    pub friendship_changes: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            invites: true,
+            invite_requests: true,
+            friend_requests: true,
+            friend_online: false,
+            friend_offline: false,
+            friendship_changes: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    pub notifications: NotificationSettings,
 }
 
 impl Settings {
@@ -61,10 +90,14 @@ mod tests {
         let path = dir.join("settings.toml");
         assert_eq!(Settings::load(&path), Settings::default());
 
-        let s = Settings { theme: Theme::Dark };
+        let s = Settings { theme: Theme::Dark, ..Settings::default() };
         s.save(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), r#"theme = "dark""#);
+        assert!(std::fs::read_to_string(&path).unwrap().starts_with(r#"theme = "dark""#));
         assert_eq!(Settings::load(&path), s);
+
+        // An older file without a [notifications] table gets the defaults for it.
+        std::fs::write(&path, "theme = \"light\"").unwrap();
+        assert_eq!(Settings::load(&path).notifications, NotificationSettings::default());
 
         // Unknown or broken values fall back to defaults instead of failing.
         std::fs::write(&path, "theme = \"purple\"").unwrap();

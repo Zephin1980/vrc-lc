@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{Local, NaiveDateTime};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -11,7 +12,8 @@ use vrclc_core::account::{self, AccountConfig, Command, FriendView, Update};
 use vrclc_core::api::TwoFactorMethod;
 use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
 use vrclc_core::friends::{FriendChange, Presence};
-use vrclc_core::History;
+use vrclc_core::notify::notices_for;
+use vrclc_core::{History, Settings};
 use vrclc_core::secrets::SecretStore;
 
 use crate::{EventRow, FriendRow, MainWindow};
@@ -29,7 +31,7 @@ struct UiState {
     friend_log: Vec<EventRow>,
 }
 
-pub fn start(ui: &MainWindow) {
+pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
     let (tx, rx) = mpsc::channel::<Command>(32);
     let state = Rc::new(RefCell::new(UiState::default()));
     load_saved(ui, &state);
@@ -42,6 +44,17 @@ pub fn start(ui: &MainWindow) {
             rt.block_on(async move {
                 let store = SecretStore::detect().await;
                 account::run(AccountConfig::default(), store, rx, move |update| {
+                    let rules = settings.lock().unwrap().notifications.clone();
+                    for notice in notices_for(&update, &rules) {
+                        // Sending talks to D-Bus and can block briefly; keep it off the runtime.
+                        tokio::task::spawn_blocking(move || {
+                            let _ = notify_rust::Notification::new()
+                                .appname("VRC-LC")
+                                .summary(&notice.title)
+                                .body(&notice.body)
+                                .show();
+                        });
+                    }
                     let _ = weak.upgrade_in_event_loop(move |ui| UPDATE_STATE.with(|s| apply(&ui, &s.borrow(), update)));
                 })
                 .await;

@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime};
@@ -194,22 +195,57 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
 
     let settings_path = Settings::default_path();
-    let settings = Rc::new(RefCell::new(settings_path.as_deref().map(Settings::load).unwrap_or_default()));
-    ui.set_theme_index(theme_index(settings.borrow().theme));
-    ui.invoke_apply_theme();
-    ui.on_theme_changed({
+    let settings = Arc::new(Mutex::new(settings_path.as_deref().map(Settings::load).unwrap_or_default()));
+    let save_settings = {
         let settings = settings.clone();
-        move |index| {
-            let mut s = settings.borrow_mut();
-            s.theme = theme_from_index(index);
+        move || {
             if let Some(path) = &settings_path {
-                if let Err(e) = s.save(path) {
+                if let Err(e) = settings.lock().unwrap().save(path) {
                     eprintln!("Couldn't save settings to {}: {e}", path.display());
                 }
             }
         }
+    };
+    {
+        let s = settings.lock().unwrap();
+        ui.set_theme_index(theme_index(s.theme));
+        let n = &s.notifications;
+        ui.set_notify_enabled(n.enabled);
+        ui.set_notify_invites(n.invites);
+        ui.set_notify_invite_requests(n.invite_requests);
+        ui.set_notify_friend_requests(n.friend_requests);
+        ui.set_notify_friend_online(n.friend_online);
+        ui.set_notify_friend_offline(n.friend_offline);
+        ui.set_notify_friendship(n.friendship_changes);
+    }
+    ui.invoke_apply_theme();
+    ui.on_theme_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        move |index| {
+            settings.lock().unwrap().theme = theme_from_index(index);
+            save();
+        }
     });
-    account_ui::start(&ui);
+    ui.on_notifications_changed({
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            {
+                let n = &mut settings.lock().unwrap().notifications;
+                n.enabled = ui.get_notify_enabled();
+                n.invites = ui.get_notify_invites();
+                n.invite_requests = ui.get_notify_invite_requests();
+                n.friend_requests = ui.get_notify_friend_requests();
+                n.friend_online = ui.get_notify_friend_online();
+                n.friend_offline = ui.get_notify_friend_offline();
+                n.friendship_changes = ui.get_notify_friendship();
+            }
+            save_settings();
+        }
+    });
+    account_ui::start(&ui, settings.clone());
 
     let app = Rc::new(RefCell::new(App::new()));
     app.borrow_mut().poll();
