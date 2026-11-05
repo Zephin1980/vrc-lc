@@ -701,7 +701,7 @@ fn save_settings(s: &Settings) {
 }
 
 /// Shows a short message in the status bar for a few seconds.
-fn toast(ui: &MainWindow, text: &str) {
+pub fn toast(ui: &MainWindow, text: &str) {
     ui.set_toast(text.into());
     let weak = ui.as_weak();
     with_state(|st| {

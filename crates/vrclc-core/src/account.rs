@@ -611,6 +611,7 @@ async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Updat
         PipelineEvent::Notification(n) => send(Update::Notification(n.clone())),
         PipelineEvent::UserUpdate => {
             if let Ok(Login::SignedIn(me)) = st.api.current_user().await {
+                crate::applog::info(&format!("your profile changed on VRChat: status {:?} {:?}", me.status, me.status_description));
                 st.me = Some(me.clone());
                 send(Update::Me(me));
             }

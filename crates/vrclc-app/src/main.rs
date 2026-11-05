@@ -268,6 +268,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 d.join_button = ui.get_discord_join_button();
             }
             save();
+            account_ui::toast(&ui, "Discord settings saved.");
             // Re-send the current presence under the new settings.
             account_ui::update_presence(last_presence.borrow().clone());
         }
