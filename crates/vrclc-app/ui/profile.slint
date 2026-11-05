@@ -1,12 +1,16 @@
-import { Button, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { Hint, ProfileView, StatusDot } from "common.slint";
 
 // The panel beside a list that shows one person and what you can do with them.
 export component ProfilePanel inherits VerticalBox {
     in property <ProfileView> profile;
+    // "No message" first, then your saved messages.
+    in property <[string]> invite-messages;
+    in property <[string]> request-messages;
     callback join();
-    callback invite();
-    callback request-invite();
+    // The argument is the picked message: 0 for none, otherwise its place in the list.
+    callback invite(int);
+    callback request-invite(int);
     callback add-friend();
     callback save-note(string);
     callback toggle-favorite();
@@ -66,23 +70,37 @@ export component ProfilePanel inherits VerticalBox {
                 root.join();
             }
         }
-        if root.profile.can-invite: Button {
-            text: "Invite here";
-            clicked => {
-                root.invite();
-            }
-        }
-        if root.profile.can-request: Button {
-            text: "Request invite";
-            clicked => {
-                root.request-invite();
-            }
-        }
         if !root.profile.is-friend: Button {
             text: "Add friend";
             clicked => {
                 root.add-friend();
             }
+        }
+    }
+    if root.profile.can-invite: HorizontalLayout {
+        spacing: 6px;
+        Button {
+            text: "Invite here";
+            clicked => {
+                root.invite(invite-msg.current-index);
+            }
+        }
+        invite-msg := ComboBox {
+            model: root.invite-messages;
+            horizontal-stretch: 1;
+        }
+    }
+    if root.profile.can-request: HorizontalLayout {
+        spacing: 6px;
+        Button {
+            text: "Request invite";
+            clicked => {
+                root.request-invite(request-msg.current-index);
+            }
+        }
+        request-msg := ComboBox {
+            model: root.request-messages;
+            horizontal-stretch: 1;
         }
     }
 

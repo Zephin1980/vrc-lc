@@ -10,8 +10,10 @@ export component FriendsPage inherits HorizontalLayout {
     callback refresh();
     callback friend-clicked(int);
     callback join();
-    callback invite();
-    callback request-invite();
+    in property <[string]> invite-messages;
+    in property <[string]> request-messages;
+    callback invite(int);
+    callback request-invite(int);
     callback save-note(string);
     callback close-profile();
     callback toggle-favorite();
@@ -78,14 +80,16 @@ export component FriendsPage inherits HorizontalLayout {
     if root.profile.open: ProfilePanel {
         horizontal-stretch: 2;
         profile: root.profile;
+        invite-messages: root.invite-messages;
+        request-messages: root.request-messages;
         join => {
             root.join();
         }
-        invite => {
-            root.invite();
+        invite(m) => {
+            root.invite(m);
         }
-        request-invite => {
-            root.request-invite();
+        request-invite(m) => {
+            root.request-invite(m);
         }
         save-note(n) => {
             root.save-note(n);

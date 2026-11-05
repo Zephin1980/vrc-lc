@@ -13,7 +13,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
 use vrclc_core::account::{self, AccountConfig, Command, FavoritesView, FriendView, GroupDetail, Update};
 use vrclc_core::api::{
-    Avatar, CurrentUser, FavoriteKind, GroupMember, LimitedUser, LimitedWorld, MyGroup, NewInstanceAccess, REGIONS, Status, TwoFactorMethod, World, user_ids_in,
+    Avatar, CurrentUser, FavoriteKind, GroupMember, LimitedUser, LimitedWorld, MessageKind, MyGroup, NewInstanceAccess, REGIONS, SavedMessage, Status,
+    TwoFactorMethod, World, user_ids_in,
 };
 use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
 use vrclc_core::friends::{FriendChange, Presence};
@@ -24,7 +25,7 @@ use vrclc_core::secrets::SecretStore;
 use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
-use crate::{EventRow, FriendRow, GroupView, MainWindow, NoticeRow, ProfileView, ResultRow, WorldView};
+use crate::{EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, WorldView};
 
 /// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
@@ -55,6 +56,8 @@ struct UiState {
     favorites: FavoritesView,
     my_avatars: Vec<Avatar>,
     my_groups: Vec<MyGroup>,
+    invite_messages: Vec<SavedMessage>,
+    request_messages: Vec<SavedMessage>,
     group: Option<GroupDetail>,
     /// Whether the last page of members was full, so there may be more.
     more_members: bool,
@@ -130,6 +133,8 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         favorites: FavoritesView::default(),
         my_avatars: Vec::new(),
         my_groups: Vec::new(),
+        invite_messages: Vec::new(),
+        request_messages: Vec::new(),
         group: None,
         more_members: false,
         notices: Vec::new(),
@@ -326,18 +331,18 @@ fn connect_callbacks(ui: &MainWindow) {
         toast(&ui, &format!("Starting a new {} instance…", access.label()));
     });
     let weak = ui.as_weak();
-    ui.on_profile_invite(move || {
+    ui.on_profile_invite(move |msg| {
         let Some(ui) = weak.upgrade() else { return };
         let target = with_state(|st| (st.profile.as_ref().map(|p| p.user.id.clone()), st.my_location.borrow().clone())).unwrap_or_default();
         match target {
-            (Some(user_id), Some(location)) => send(Command::InviteFriend { user_id, location }),
+            (Some(user_id), Some(location)) => send(Command::InviteFriend { user_id, location, message_slot: picked_slot(MessageKind::Invite, msg) }),
             (Some(_), None) => toast(&ui, "VRC-LC doesn't know which instance you're in yet. It reads that from VRChat's log once you join one."),
             _ => {}
         }
     });
-    ui.on_profile_request_invite(|| {
+    ui.on_profile_request_invite(|msg| {
         if let Some(Some(user_id)) = with_state(|st| st.profile.as_ref().map(|p| p.user.id.clone())) {
-            send(Command::RequestInvite { user_id });
+            send(Command::RequestInvite { user_id, message_slot: picked_slot(MessageKind::Request, msg) });
         }
     });
     ui.on_profile_add_friend(|| {
@@ -520,6 +525,10 @@ fn connect_callbacks(ui: &MainWindow) {
         }
     });
     ui.on_count_user_ids(|text| user_ids_in(&text).len() as i32);
+    ui.on_save_message(|kind, slot, text| {
+        let kind = if kind == 1 { MessageKind::Request } else { MessageKind::Invite };
+        send(Command::SetSavedMessage { kind, slot: slot.max(0) as u32, text: text.to_string() });
+    });
     ui.on_accept_notice(|i| {
         if let Some(Some(id)) = with_state(|st| st.notices.get(i.max(0) as usize).map(|n| n.id.clone())) {
             send(Command::AcceptFriendRequest { notification_id: id });
@@ -692,6 +701,18 @@ fn open_world(ui: &MainWindow, world: World) {
     send(Command::LoadWorld { world_id: id });
 }
 
+/// The slot for the message picked in a profile's dropdown (0 means none).
+fn picked_slot(kind: MessageKind, picked: i32) -> Option<u32> {
+    if picked <= 0 {
+        return None;
+    }
+    with_state(|st| {
+        let list = if kind == MessageKind::Invite { &st.invite_messages } else { &st.request_messages };
+        list.get(picked as usize - 1).map(|m| m.slot)
+    })
+    .flatten()
+}
+
 fn save_settings(s: &Settings) {
     if let Some(path) = Settings::default_path() {
         if let Err(e) = s.save(&path) {
@@ -763,6 +784,7 @@ fn apply(ui: &MainWindow, update: Update) {
             send(Command::LoadFavorites);
             send(Command::LoadMyAvatars);
             send(Command::LoadMyGroups);
+            send(Command::LoadSavedMessages);
         }
         Update::Me(user) => {
             show_me(ui, &user);
@@ -841,6 +863,33 @@ fn apply(ui: &MainWindow, update: Update) {
             show_favorites(ui);
             show_profile(ui);
             show_world(ui);
+        }
+        Update::SavedMessages { invite, request } => {
+            let options = |list: &[SavedMessage]| {
+                let mut v: Vec<SharedString> = vec!["No message".into()];
+                v.extend(list.iter().map(|m| SharedString::from(m.message.as_str())));
+                ModelRc::new(VecModel::from(v))
+            };
+            let rows = |list: &[SavedMessage]| {
+                let v: Vec<MessageRow> = list
+                    .iter()
+                    .map(|m| MessageRow {
+                        slot: m.slot as i32,
+                        text: m.message.clone().into(),
+                        can_edit: m.can_be_updated || m.remaining_cooldown_minutes == 0,
+                        note: if m.remaining_cooldown_minutes > 0 { format!("in {} min", m.remaining_cooldown_minutes).into() } else { SharedString::new() },
+                    })
+                    .collect();
+                ModelRc::new(VecModel::from(v))
+            };
+            ui.set_invite_message_options(options(&invite));
+            ui.set_request_message_options(options(&request));
+            ui.set_invite_messages(rows(&invite));
+            ui.set_request_messages(rows(&request));
+            with_state(|st| {
+                st.invite_messages = invite;
+                st.request_messages = request;
+            });
         }
         Update::MyGroups(list) => {
             let rows: Vec<ResultRow> = list

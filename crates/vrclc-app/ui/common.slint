@@ -56,6 +56,15 @@ export struct ProfileView {
     is-favorite: bool,
 }
 
+// One saved message slot.
+export struct MessageRow {
+    slot: int,
+    text: string,
+    can-edit: bool,
+    // "Can be changed again in 42 minutes", or empty.
+    note: string,
+}
+
 // Everything the world panel shows.
 export struct WorldView {
     open: bool,

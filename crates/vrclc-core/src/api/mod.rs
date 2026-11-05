@@ -13,7 +13,7 @@ mod social;
 pub use favorites::{Avatar, FavoriteGroup, FavoriteKind, Favorite, FavoritedThing};
 pub use groups::{Group, GroupMember, GroupPost, MyGroup, user_ids_in};
 pub use models::{CurrentUser, LimitedUser, TwoFactorMethod, World};
-pub use social::{InstanceInfo, LimitedWorld, NewInstanceAccess, REGIONS, Status};
+pub use social::{InstanceInfo, LimitedWorld, MessageKind, NewInstanceAccess, REGIONS, SavedMessage, Status};
 
 use std::sync::Arc;
 use std::time::Duration;

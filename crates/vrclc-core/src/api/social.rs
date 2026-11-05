@@ -103,6 +103,33 @@ impl NewInstanceAccess {
     }
 }
 
+/// Which list of saved messages: the ones sent with invites, or with invite requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    Invite,
+    Request,
+}
+
+impl MessageKind {
+    fn api_name(self) -> &'static str {
+        match self {
+            MessageKind::Invite => "message",
+            MessageKind::Request => "request",
+        }
+    }
+}
+
+/// One saved message slot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SavedMessage {
+    pub slot: u32,
+    pub message: String,
+    /// VRChat only lets a slot be changed about once an hour.
+    pub can_be_updated: bool,
+    pub remaining_cooldown_minutes: u32,
+}
+
 /// VRChat's server regions.
 pub const REGIONS: [(&str, &str); 4] = [("us", "US West"), ("use", "US East"), ("eu", "Europe"), ("jp", "Japan")];
 
@@ -122,19 +149,43 @@ impl ApiClient {
         Ok(())
     }
 
-    /// Invites a friend to an instance.
-    pub async fn invite_user(&self, user_id: &str, location: &str) -> ApiResult<()> {
+    /// Invites a friend to an instance, optionally with one of your saved messages.
+    pub async fn invite_user(&self, user_id: &str, location: &str, message_slot: Option<u32>) -> ApiResult<()> {
         let path = format!("invite/{}", utf8_percent_encode(user_id, URI_COMPONENT));
-        let body = serde_json::json!({ "instanceId": location });
+        let mut body = serde_json::json!({ "instanceId": location });
+        if let Some(slot) = message_slot {
+            body["messageSlot"] = slot.into();
+        }
         self.send(|| self.request(Method::POST, &path).json(&body)).await?;
         Ok(())
     }
 
-    /// Asks a friend to invite you to where they are.
-    pub async fn request_invite(&self, user_id: &str) -> ApiResult<()> {
+    /// Asks a friend to invite you to where they are, optionally with a saved message.
+    pub async fn request_invite(&self, user_id: &str, message_slot: Option<u32>) -> ApiResult<()> {
         let path = format!("requestInvite/{}", utf8_percent_encode(user_id, URI_COMPONENT));
-        self.send(|| self.request(Method::POST, &path).json(&serde_json::json!({}))).await?;
+        let body = match message_slot {
+            Some(slot) => serde_json::json!({ "messageSlot": slot }),
+            None => serde_json::json!({}),
+        };
+        self.send(|| self.request(Method::POST, &path).json(&body)).await?;
         Ok(())
+    }
+
+    /// Your saved messages of one kind, by slot.
+    pub async fn saved_messages(&self, my_id: &str, kind: MessageKind) -> ApiResult<Vec<SavedMessage>> {
+        let path = format!("message/{}/{}", utf8_percent_encode(my_id, URI_COMPONENT), kind.api_name());
+        let mut list: Vec<SavedMessage> = decode(self.send(|| self.request(Method::GET, &path)).await?).await?;
+        list.sort_by_key(|m| m.slot);
+        Ok(list)
+    }
+
+    /// Changes one saved message. Returns the updated list.
+    pub async fn set_saved_message(&self, my_id: &str, kind: MessageKind, slot: u32, text: &str) -> ApiResult<Vec<SavedMessage>> {
+        let path = format!("message/{}/{}/{slot}", utf8_percent_encode(my_id, URI_COMPONENT), kind.api_name());
+        let body = serde_json::json!({ "message": text });
+        let mut list: Vec<SavedMessage> = decode(self.send(|| self.request(Method::PUT, &path).json(&body)).await?).await?;
+        list.sort_by_key(|m| m.slot);
+        Ok(list)
     }
 
     /// Searches users by name. One page of up to `n` results.
@@ -252,7 +303,7 @@ mod tests {
         let me = api.set_status("usr_me", Status::AskMe, "editing").await.unwrap();
         assert_eq!(Status::from_api(&me.status), Some(Status::AskMe));
         api.invite_myself("wrld_a:1~region(eu)").await.unwrap();
-        api.invite_user("usr_f", "wrld_a:1").await.unwrap();
+        api.invite_user("usr_f", "wrld_a:1", None).await.unwrap();
         let worlds = api.search_worlds("cozy cabin", 20).await.unwrap();
         assert_eq!((worlds[0].name.as_str(), worlds[0].occupants), ("Cozy Cabin", 12));
         let inst = api.instance("wrld_a:1").await.unwrap();
@@ -292,6 +343,48 @@ mod tests {
         assert_eq!(crate::Location::parse(&inst.location).unwrap().access, crate::Access::InvitePlus);
         let public = api.create_instance("wrld_c", NewInstanceAccess::Public, "us", "usr_me").await.unwrap();
         assert_eq!(public.location, "wrld_c:1000~region(us)");
+    }
+
+    #[tokio::test]
+    async fn saved_messages() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/message/usr_me/message"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                { "slot": 1, "message": "Come see this", "canBeUpdated": false, "remainingCooldownMinutes": 42 },
+                { "slot": 0, "message": "Hey, join me!", "canBeUpdated": true }
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/1/message/usr_me/request/3"))
+            .and(body_json(json!({ "message": "Can I come?" })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "slot": 3, "message": "Can I come?" }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/1/invite/usr_f"))
+            .and(body_json(json!({ "instanceId": "wrld_a:1", "messageSlot": 0 })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/1/requestInvite/usr_f"))
+            .and(body_json(json!({ "messageSlot": 3 })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let api = client(&server).await;
+        let list = api.saved_messages("usr_me", MessageKind::Invite).await.unwrap();
+        assert_eq!(list.iter().map(|m| m.slot).collect::<Vec<_>>(), [0, 1], "sorted by slot");
+        assert_eq!(list[1].remaining_cooldown_minutes, 42);
+        let updated = api.set_saved_message("usr_me", MessageKind::Request, 3, "Can I come?").await.unwrap();
+        assert_eq!(updated[0].message, "Can I come?");
+        api.invite_user("usr_f", "wrld_a:1", Some(0)).await.unwrap();
+        api.request_invite("usr_f", Some(3)).await.unwrap();
     }
 
     #[tokio::test]

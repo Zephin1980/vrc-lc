@@ -1,4 +1,38 @@
 import { Button, ComboBox, LineEdit, Palette, VerticalBox } from "std-widgets.slint";
+import { MessageRow } from "common.slint";
+
+component MessageList inherits VerticalLayout {
+    in property <[MessageRow]> rows;
+    callback save(int, string);
+    spacing: 4px;
+    for m in root.rows: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "" + (m.slot + 1);
+            width: 20px;
+            vertical-alignment: center;
+            opacity: 0.7;
+        }
+        field := LineEdit {
+            text: m.text;
+            enabled: m.can-edit;
+            horizontal-stretch: 1;
+        }
+        if m.note != "": Text {
+            text: m.note;
+            font-size: 12px;
+            opacity: 0.7;
+            vertical-alignment: center;
+        }
+        Button {
+            text: "Save";
+            enabled: m.can-edit && field.text != m.text;
+            clicked => {
+                root.save(m.slot, field.text);
+            }
+        }
+    }
+}
 
 export component AccountPage inherits VerticalBox {
     // 0 signed out, 1 needs a 2FA code, 2 signed in, 3 working.
@@ -18,6 +52,10 @@ export component AccountPage inherits VerticalBox {
     callback save-preset(int, string);
     callback apply-preset(int);
     callback remove-preset(int);
+    in property <[MessageRow]> invite-messages;
+    in property <[MessageRow]> request-messages;
+    // kind: 0 invite messages, 1 invite-request messages.
+    callback save-message(int, int, string);
 
     alignment: start;
     spacing: 12px;
@@ -161,6 +199,38 @@ export component AccountPage inherits VerticalBox {
                     clicked => {
                         root.remove-preset(i);
                     }
+                }
+            }
+        }
+        if root.invite-messages.length > 0: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "Saved invite messages";
+                font-weight: 600;
+            }
+            Text {
+                text: "Pick one when you invite someone. VRChat lets each be changed about once an hour.";
+                wrap: word-wrap;
+                opacity: 0.7;
+                font-size: 12px;
+            }
+            MessageList {
+                rows: root.invite-messages;
+                save(slot, text) => {
+                    root.save-message(0, slot, text);
+                }
+            }
+        }
+        if root.request-messages.length > 0: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "Saved invite-request messages";
+                font-weight: 600;
+            }
+            MessageList {
+                rows: root.request-messages;
+                save(slot, text) => {
+                    root.save-message(1, slot, text);
                 }
             }
         }

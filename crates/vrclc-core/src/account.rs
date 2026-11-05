@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 
 use crate::api::{
     ApiClient, ApiConfig, ApiError, Avatar, CurrentUser, Favorite, FavoriteGroup, FavoriteKind, FavoritedThing, Group, GroupMember, GroupPost,
-    LimitedUser, LimitedWorld, Login, MyGroup, NewInstanceAccess, Status, TwoFactorMethod, World,
+    LimitedUser, LimitedWorld, Login, MessageKind, MyGroup, NewInstanceAccess, SavedMessage, Status, TwoFactorMethod, World,
 };
 use crate::friend_history::{FriendLogEntry, FriendSnapshot};
 use crate::history::History;
@@ -30,8 +30,10 @@ pub enum Command {
     SetStatus { status: Status, description: String },
     /// Join an instance: a self-invite while the game runs, otherwise the frontend launches.
     InviteMyself { location: String },
-    InviteFriend { user_id: String, location: String },
-    RequestInvite { user_id: String },
+    InviteFriend { user_id: String, location: String, message_slot: Option<u32> },
+    RequestInvite { user_id: String, message_slot: Option<u32> },
+    LoadSavedMessages,
+    SetSavedMessage { kind: MessageKind, slot: u32, text: String },
     SendFriendRequest { user_id: String },
     Search { query: String },
     LoadNotifications,
@@ -92,6 +94,8 @@ pub enum Update {
     Favorites(Box<FavoritesView>),
     MyAvatars(Vec<Avatar>),
     MyGroups(Vec<MyGroup>),
+    /// Your saved invite messages and invite-request messages, by slot.
+    SavedMessages { invite: Vec<SavedMessage>, request: Vec<SavedMessage> },
     GroupDetail(Box<GroupDetail>),
     /// More members for an open group, starting at `offset`.
     GroupMembers { group_id: String, offset: usize, members: Vec<GroupMember> },
@@ -284,11 +288,11 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Ok(()) => send(Update::Done("Invite sent to you in VRChat. Accept it in game to go there.".into())),
             Err(e) => report(st, e, "Couldn't send the invite", send).await,
         },
-        Command::InviteFriend { user_id, location } => match st.api.invite_user(&user_id, &location).await {
+        Command::InviteFriend { user_id, location, message_slot } => match st.api.invite_user(&user_id, &location, message_slot).await {
             Ok(()) => send(Update::Done("Invite sent.".into())),
             Err(e) => report(st, e, "Couldn't send the invite", send).await,
         },
-        Command::RequestInvite { user_id } => match st.api.request_invite(&user_id).await {
+        Command::RequestInvite { user_id, message_slot } => match st.api.request_invite(&user_id, message_slot).await {
             Ok(()) => send(Update::Done("Invite requested.".into())),
             Err(e) => report(st, e, "Couldn't request an invite", send).await,
         },
@@ -354,6 +358,27 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             st.discord.get_or_insert_with(crate::discord::DiscordPresence::start).show(settings.application_id.trim(), spec);
         }
         Command::LoadFavorites => load_favorites(st, send).await,
+        Command::LoadSavedMessages => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            let invite = st.api.saved_messages(&me, MessageKind::Invite).await;
+            let request = st.api.saved_messages(&me, MessageKind::Request).await;
+            match (invite, request) {
+                (Ok(invite), Ok(request)) => send(Update::SavedMessages { invite, request }),
+                (Err(e), _) | (_, Err(e)) => report(st, e, "Couldn't load your saved messages", send).await,
+            }
+        }
+        Command::SetSavedMessage { kind, slot, text } => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            match st.api.set_saved_message(&me, kind, slot, text.trim()).await {
+                Ok(_) => {
+                    send(Update::Done("Message saved.".into()));
+                    let invite = st.api.saved_messages(&me, MessageKind::Invite).await.unwrap_or_default();
+                    let request = st.api.saved_messages(&me, MessageKind::Request).await.unwrap_or_default();
+                    send(Update::SavedMessages { invite, request });
+                }
+                Err(e) => report(st, e, "Couldn't save the message", send).await,
+            }
+        }
         Command::LoadMyGroups => {
             let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
             match st.api.my_groups(&me).await {
@@ -369,7 +394,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             let posts = st.api.group_posts(&group_id).await.unwrap_or_default();
             let members = st.api.group_members(&group_id, 0).await.unwrap_or_default();
             // Seeing bans needs moderation rights; without them this simply fails.
-            let bans = all_bans(st, &group_id).await;
+            let bans = all_bans(&st.api, &group_id).await;
             send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans })));
         }
         Command::LoadMoreMembers { group_id, offset } => match st.api.group_members(&group_id, offset).await {
@@ -379,7 +404,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         Command::BanFromGroup { group_id, user_id } => match st.api.ban_from_group(&group_id, &user_id).await {
             Ok(()) => {
                 send(Update::Done("Banned.".into()));
-                let bans = all_bans(st, &group_id).await;
+                let bans = all_bans(&st.api, &group_id).await;
                 send(Update::GroupBans { group_id, bans });
             }
             Err(e) => report(st, e, "Couldn't ban that user", send).await,
@@ -387,13 +412,13 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         Command::UnbanFromGroup { group_id, user_id } => match st.api.unban_from_group(&group_id, &user_id).await {
             Ok(()) => {
                 send(Update::Done("Unbanned.".into()));
-                let bans = all_bans(st, &group_id).await;
+                let bans = all_bans(&st.api, &group_id).await;
                 send(Update::GroupBans { group_id, bans });
             }
             Err(e) => report(st, e, "Couldn't unban that user", send).await,
         },
         Command::ImportBans { group_id, user_ids } => {
-            let already: HashSet<String> = all_bans(st, &group_id).await.unwrap_or_default().into_iter().map(|b| b.user_id).collect();
+            let already: HashSet<String> = all_bans(&st.api, &group_id).await.unwrap_or_default().into_iter().map(|b| b.user_id).collect();
             let todo: Vec<&String> = user_ids.iter().filter(|id| !already.contains(*id)).collect();
             let (mut done, mut failed) = (0, 0);
             for (i, id) in todo.iter().enumerate() {
@@ -406,7 +431,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             let skipped = user_ids.len() - todo.len();
             send(Update::Done(format!("Import finished: {done} banned, {skipped} already banned, {failed} failed.")));
-            let bans = all_bans(st, &group_id).await;
+            let bans = all_bans(&st.api, &group_id).await;
             send(Update::GroupBans { group_id, bans });
         }
         Command::RepresentGroup { group_id, on } => match st.api.represent_group(&group_id, on).await {
@@ -475,10 +500,10 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
 }
 
 /// The whole ban list, or `None` if you can't see it.
-async fn all_bans(st: &State, group_id: &str) -> Option<Vec<GroupMember>> {
+async fn all_bans(api: &ApiClient, group_id: &str) -> Option<Vec<GroupMember>> {
     let mut all = Vec::new();
     loop {
-        let page = st.api.group_bans(group_id, all.len()).await.ok()?;
+        let page = api.group_bans(group_id, all.len()).await.ok()?;
         let done = page.len() < 100;
         all.extend(page);
         if done || all.len() >= 5000 {

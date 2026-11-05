@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{EventRow, FriendRow, GroupView, MainWindow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView};
+use crate::{EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -175,6 +175,13 @@ fn fill_sample(ui: &MainWindow) {
         ResultRow { title: "Example Club".into(), detail: "CLUB.1234 · 42 members · on your profile".into() },
         ResultRow { title: "Builders Guild".into(), detail: "BUILD.0042 · 310 members".into() },
     ])));
+    let msgs = vec![
+        MessageRow { slot: 0, text: "Come hang out!".into(), can_edit: true, note: "".into() },
+        MessageRow { slot: 1, text: "Movie night, join us".into(), can_edit: false, note: "in 42 min".into() },
+    ];
+    ui.set_invite_messages(ModelRc::new(VecModel::from(msgs)));
+    ui.set_invite_message_options(ModelRc::new(VecModel::from(vec![SharedString::from("No message"), SharedString::from("Come hang out!")])));
+    ui.set_request_message_options(ModelRc::new(VecModel::from(vec![SharedString::from("No message")])));
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));
