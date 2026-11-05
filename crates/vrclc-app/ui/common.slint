@@ -54,6 +54,10 @@ export struct ProfileView {
     can-invite: bool,
     can-request: bool,
     is-favorite: bool,
+    // 168 values, 0 to 100: Monday 00:00 first, an hour each.
+    heat: [int],
+    // "Most often online on Fridays around 21:00", or empty.
+    peak: string,
 }
 
 // One saved message slot.

@@ -1,8 +1,32 @@
 import { Button, ComboBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { Hint, ProfileView, StatusDot } from "common.slint";
+import { Palette } from "std-widgets.slint";
 
-// The panel beside a list that shows one person and what you can do with them.
-export component ProfilePanel inherits VerticalBox {
+// When someone tends to be online, by weekday and hour.
+component Heatmap inherits Rectangle {
+    in property <[int]> heat;
+    property <length> cell: (self.width - 28px) / 24;
+    height: 7 * root.cell;
+    for day[d] in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]: Text {
+        x: 0;
+        y: d * root.cell;
+        height: root.cell;
+        text: day;
+        font-size: 10px;
+        opacity: 0.7;
+        vertical-alignment: center;
+    }
+    for v[i] in root.heat: Rectangle {
+        x: 28px + mod(i, 24) * root.cell;
+        y: floor(i / 24) * root.cell;
+        width: root.cell - 1px;
+        height: root.cell - 1px;
+        border-radius: 2px;
+        background: v == 0 ? Palette.alternate-background : Palette.accent-background.with-alpha(0.25 + v / 100 * 0.75);
+    }
+}
+
+component ProfileBody inherits VerticalBox {
     in property <ProfileView> profile;
     // "No message" first, then your saved messages.
     in property <[string]> invite-messages;
@@ -16,7 +40,6 @@ export component ProfilePanel inherits VerticalBox {
     callback toggle-favorite();
     callback close();
 
-    min-width: 260px;
     alignment: start;
     spacing: 8px;
 
@@ -59,7 +82,6 @@ export component ProfilePanel inherits VerticalBox {
     if root.profile.met != "": Hint {
         text: root.profile.met;
     }
-
     HorizontalLayout {
         spacing: 6px;
         alignment: start;
@@ -104,6 +126,16 @@ export component ProfilePanel inherits VerticalBox {
         }
     }
 
+    if root.profile.peak != "": VerticalLayout {
+        spacing: 4px;
+        Hint {
+            text: root.profile.peak + " (from the times VRC-LC was running)";
+        }
+        Heatmap {
+            heat: root.profile.heat;
+        }
+    }
+
     if root.profile.bio != "": ScrollView {
         height: min(160px, body.preferred-height);
         body := Text {
@@ -131,6 +163,48 @@ export component ProfilePanel inherits VerticalBox {
             clicked => {
                 root.save-note(note-field.text);
             }
+        }
+    }
+}
+
+// The panel beside a list that shows one person and what you can do with them.
+export component ProfilePanel inherits ScrollView {
+    in property <ProfileView> profile;
+    in property <[string]> invite-messages;
+    in property <[string]> request-messages;
+    callback join();
+    callback invite(int);
+    callback request-invite(int);
+    callback add-friend();
+    callback save-note(string);
+    callback toggle-favorite();
+    callback close();
+    min-width: 280px;
+    ProfileBody {
+        width: parent.visible-width;
+        profile: root.profile;
+        invite-messages: root.invite-messages;
+        request-messages: root.request-messages;
+        join => {
+            root.join();
+        }
+        invite(m) => {
+            root.invite(m);
+        }
+        request-invite(m) => {
+            root.request-invite(m);
+        }
+        add-friend => {
+            root.add-friend();
+        }
+        save-note(n) => {
+            root.save-note(n);
+        }
+        toggle-favorite => {
+            root.toggle-favorite();
+        }
+        close => {
+            root.close();
         }
     }
 }

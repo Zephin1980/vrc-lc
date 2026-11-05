@@ -786,6 +786,15 @@ fn export_now() -> std::io::Result<std::path::PathBuf> {
     write_export(&base, &stamp, &files.iter().map(|(n, c)| (*n, c.clone())).collect::<Vec<_>>())
 }
 
+/// "45 min", "3 h 20 min", "26 h".
+fn duration_words(minutes: i64) -> String {
+    match minutes {
+        m if m < 60 => format!("{m} min"),
+        m if m < 24 * 60 && m % 60 != 0 => format!("{} h {} min", m / 60, m % 60),
+        m => format!("{} h", m / 60),
+    }
+}
+
 /// The slot for the message picked in a profile's dropdown (0 means none).
 fn picked_slot(kind: MessageKind, picked: i32) -> Option<u32> {
     if picked <= 0 {
@@ -1122,6 +1131,22 @@ fn show_profile(ui: &MainWindow) {
             })
             .unwrap_or_default();
         let my_note = st.history.as_ref().and_then(|h| h.note(&u.id).ok().flatten()).unwrap_or_default();
+        let together = st.history.as_ref().and_then(|h| h.minutes_together(&u.id).ok()).unwrap_or(0);
+        let met = match (met.is_empty(), together) {
+            (_, 0) => met,
+            (true, m) => format!("About {} together", duration_words(m)),
+            (false, m) => format!("{met} · about {} together", duration_words(m)),
+        };
+        let grid = st.history.as_ref().and_then(|h| h.activity(&u.id).ok()).unwrap_or([[0; 24]; 7]);
+        let max = grid.iter().flatten().copied().max().unwrap_or(0);
+        let heat: Vec<i32> = grid.iter().flatten().map(|&m| if max == 0 { 0 } else { (m as u64 * 100 / max as u64) as i32 }).collect();
+        let peak = (max > 0)
+            .then(|| {
+                let (d, h) = (0..7).flat_map(|d| (0..24).map(move |h| (d, h))).max_by_key(|&(d, h)| grid[d][h]).unwrap();
+                let day = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"][d];
+                format!("Most often online on {day} around {h:02}:00")
+            })
+            .unwrap_or_default();
         ProfileView {
             open: true,
             name: u.display_name.clone().into(),
@@ -1138,6 +1163,8 @@ fn show_profile(ui: &MainWindow) {
             can_invite: p.is_friend,
             can_request: p.is_friend && in_game,
             is_favorite: st.favorites.friends.iter().any(|f| f.favorite_id == u.id),
+            heat: ModelRc::new(VecModel::from(heat)),
+            peak: peak.into(),
         }
     })
     .unwrap_or_default();

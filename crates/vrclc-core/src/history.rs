@@ -502,6 +502,65 @@ impl History {
         Ok(())
     }
 
+    /// How long you've spent in the same instance as this user, in minutes.
+    pub fn minutes_together(&self, user_id: &str) -> Result<i64> {
+        // A visit ends when they left, or when you left the instance.
+        let mut stmt = self.conn.prepare(
+            "SELECT pv.joined_at, COALESCE(pv.left_at, i.left_at) FROM player_visits pv
+             JOIN instances i ON i.id = pv.instance_id WHERE pv.user_id = ?1",
+        )?;
+        let rows = stmt.query_map([user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+        let mut total = 0;
+        for row in rows {
+            let (from, to) = row?;
+            if let (Some(a), Some(b)) = (parse_time(&from), to.as_deref().and_then(parse_time)) {
+                total += (b - a).num_minutes().max(0);
+            }
+        }
+        Ok(total)
+    }
+
+    /// When a friend tends to be online: minutes per weekday (Monday first) and hour,
+    /// from the online/offline changes VRC-LC saw. Sessions without a seen end count
+    /// for at most two hours.
+    pub fn activity(&self, user_id: &str) -> Result<[[u32; 24]; 7]> {
+        use chrono::{Datelike, Duration, Timelike};
+        let mut grid = [[0u32; 24]; 7];
+        let mut stmt = self.conn.prepare("SELECT time, kind FROM friend_feed WHERE user_id = ?1 ORDER BY time, id")?;
+        let rows = stmt.query_map([user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut add = |from: NaiveDateTime, to: NaiveDateTime| {
+            let mut t = from;
+            while t < to {
+                let next = (t + Duration::minutes(1)).min(to);
+                grid[t.weekday().num_days_from_monday() as usize][t.hour() as usize] += 1;
+                t = next;
+            }
+        };
+        let cap = Duration::hours(2);
+        let mut online_since: Option<NaiveDateTime> = None;
+        for row in rows {
+            let (time, kind) = row?;
+            let Some(t) = parse_time(&time) else { continue };
+            match kind.as_str() {
+                "online" | "moved" | "status" => {
+                    if online_since.is_none() {
+                        online_since = Some(t);
+                    }
+                }
+                "offline" => {
+                    if let Some(start) = online_since.take() {
+                        add(start, t.min(start + cap * 6));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(start) = online_since {
+            add(start, start + cap);
+        }
+        Ok(grid)
+    }
+
     /// When you were last in the same instance as this user, and how often.
     pub fn times_met(&self, user_id: &str) -> Result<(usize, Option<NaiveDateTime>)> {
         let (count, last): (i64, Option<String>) = self.conn.query_row(
@@ -756,6 +815,24 @@ mod tests {
         assert_eq!(found[0].path, "/real/a.png");
         assert!(h.screenshots("nobody", 10).unwrap().is_empty());
         assert_eq!(h.screenshots("", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn time_together_and_activity() {
+        use crate::friends::FriendChange;
+        let mut h = History::open_in_memory().unwrap();
+        h.record("log1", 100, &events(SESSION)).unwrap();
+        // Friend: joined 09:30, left 09:35.
+        assert_eq!(h.minutes_together("usr_friend").unwrap(), 5);
+
+        let t = |s: &str| parse_time(s).unwrap();
+        // Wednesday 2026-11-04, online 21:30 to 22:15.
+        h.record_friend_change(t("2026-11-04 21:30:00"), &FriendChange::CameOnline { user_id: "usr_a".into(), name: "A".into(), location: String::new() }).unwrap();
+        h.record_friend_change(t("2026-11-04 22:15:00"), &FriendChange::WentOffline { user_id: "usr_a".into(), name: "A".into() }).unwrap();
+        let grid = h.activity("usr_a").unwrap();
+        assert_eq!(grid[2][21], 30);
+        assert_eq!(grid[2][22], 15);
+        assert_eq!(grid.iter().flatten().sum::<u32>(), 45);
     }
 
     #[test]

@@ -85,6 +85,9 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             can_invite: true,
             can_request: true,
             is_favorite: false,
+            // Made-up evenings, busiest on Friday.
+            heat: ModelRc::new(VecModel::from((0..168).map(|i| { let (d, h) = (i / 24, i % 24); if (19..=23).contains(&h) { 30 + d * 8 + (h - 19) * 5 } else { 0 } }).collect::<Vec<i32>>())),
+            peak: "Most often online on Sundays around 23:00".into(),
         });
     }
     ui.set_current_tab(tab);
