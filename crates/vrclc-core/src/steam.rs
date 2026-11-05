@@ -48,6 +48,21 @@ impl VrchatInstall {
         self.prefix.join("user.reg")
     }
 
+    /// Turns a path as the game sees it (`C:\users\steamuser\…`, any drive letter) into
+    /// the real path, through the prefix's drive links.
+    pub fn real_path(&self, windows_path: &str) -> Option<PathBuf> {
+        let (drive, rest) = windows_path.split_once(':')?;
+        let drive = drive.trim();
+        if drive.len() != 1 || !drive.chars().all(|c| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let mut path = self.prefix.join("dosdevices").join(format!("{}:", drive.to_ascii_lowercase()));
+        for part in rest.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            path.push(part);
+        }
+        Some(path)
+    }
+
     /// Log files, oldest first. VRChat names them `output_log_YYYY-MM-DD_HH-MM-SS.txt`,
     /// so sorting by name sorts by start time.
     pub fn log_files(&self) -> Vec<PathBuf> {
@@ -153,6 +168,17 @@ mod tests {
                 PathBuf::from("/mnt/games/SteamLibrary"),
             ]
         );
+    }
+
+    #[test]
+    fn maps_windows_paths_into_the_prefix() {
+        let install = VrchatInstall { prefix: PathBuf::from("/games/pfx") };
+        assert_eq!(
+            install.real_path(r"C:\users\steamuser\Pictures\VRChat\a.png"),
+            Some(PathBuf::from("/games/pfx/dosdevices/c:/users/steamuser/Pictures/VRChat/a.png"))
+        );
+        assert_eq!(install.real_path(r"Z:\home\me\shots\b.png"), Some(PathBuf::from("/games/pfx/dosdevices/z:/home/me/shots/b.png")));
+        assert_eq!(install.real_path("no drive"), None);
     }
 
     #[test]

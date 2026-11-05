@@ -8,6 +8,7 @@ import { SettingsPage } from "settings.slint";
 import { FavoritesPage } from "favorites.slint";
 import { AvatarsPage } from "avatars.slint";
 import { GroupsPage } from "groups.slint";
+import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
 export { EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView }
@@ -86,6 +87,19 @@ export component MainWindow inherits Window {
     callback group-import-bans(string);
     pure callback count-user-ids(string) -> int;
     callback group-close();
+
+    // Screenshots tab
+    in property <[ResultRow]> shots;
+    in property <image> shot-preview;
+    in property <string> shot-title;
+    in property <string> shot-detail;
+    in property <bool> shot-has-preview;
+    callback shots-search(string);
+    callback shot-clicked(int);
+    callback open-shot();
+    callback open-shot-folder();
+    in-out property <bool> annotate-screenshots: true;
+    callback annotate-changed(bool);
 
     // Feed tab
     in property <[EventRow]> feed;
@@ -333,6 +347,28 @@ export component MainWindow inherits Window {
                 }
             }
             Tab {
+                title: "Screenshots";
+                ScreenshotsPage {
+                    shots: root.shots;
+                    preview: root.shot-preview;
+                    preview-title: root.shot-title;
+                    preview-detail: root.shot-detail;
+                    has-preview: root.shot-has-preview;
+                    search(q) => {
+                        root.shots-search(q);
+                    }
+                    shot-clicked(i) => {
+                        root.shot-clicked(i);
+                    }
+                    open-shot => {
+                        root.open-shot();
+                    }
+                    open-folder => {
+                        root.open-shot-folder();
+                    }
+                }
+            }
+            Tab {
                 title: "Feed";
                 FeedPage {
                     feed: root.feed;
@@ -352,6 +388,10 @@ export component MainWindow inherits Window {
                 ScrollView {
                 SettingsPage {
                     width: parent.visible-width;
+                    annotate-screenshots <=> root.annotate-screenshots;
+                    annotate-changed(on) => {
+                        root.annotate-changed(on);
+                    }
                     overlay-enabled <=> root.overlay-enabled;
                     overlay-right-hand <=> root.overlay-right-hand;
                     overlay-panel <=> root.overlay-panel;

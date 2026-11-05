@@ -15,6 +15,7 @@ slint::include_modules!();
 mod account_ui;
 mod screenshot;
 mod tray;
+mod screenshots_ui;
 mod overlay_ui;
 
 /// How many game-log rows to show.
@@ -200,6 +201,7 @@ fn describe(event: &Event) -> String {
         Event::PlayerJoined { name, .. } => format!("{name} joined"),
         Event::PlayerLeft { name, .. } => format!("{name} left"),
         Event::AvatarChanged { player, avatar } => format!("{player} switched to avatar {avatar}"),
+        Event::Screenshot { .. } => "Took a screenshot".to_string(),
     }
 }
 
@@ -322,6 +324,15 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_overlay_status(overlay_ui::status().into());
         }
     });
+    ui.set_annotate_screenshots(settings.lock().unwrap().screenshots.annotate);
+    ui.on_annotate_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        move |on| {
+            settings.lock().unwrap().screenshots.annotate = on;
+            save();
+        }
+    });
     ui.on_notifications_changed({
         let settings = settings.clone();
         let save = save_settings.clone();
@@ -367,17 +378,24 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let app = Rc::new(RefCell::new(App::new(my_location, last_presence)));
+    screenshots_ui::start(&ui);
     app.borrow_mut().poll();
     app.borrow().show(&ui);
 
     let timer = Timer::default();
     let weak = ui.as_weak();
     let app_for_timer = app.clone();
+    let settings_for_timer = settings.clone();
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let Some(ui) = weak.upgrade() else { return };
         let mut app = app_for_timer.borrow_mut();
+        let annotate = settings_for_timer.lock().unwrap().screenshots.annotate;
+        if let Some(rec) = &mut app.recorder {
+            rec.annotate_screenshots = annotate;
+        }
         if app.poll() {
             app.show(&ui);
+            screenshots_ui::refresh(&ui);
         }
     });
 

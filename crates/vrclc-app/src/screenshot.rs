@@ -182,6 +182,20 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_invite_messages(ModelRc::new(VecModel::from(msgs)));
     ui.set_invite_message_options(ModelRc::new(VecModel::from(vec![SharedString::from("No message"), SharedString::from("Come hang out!")])));
     ui.set_request_message_options(ModelRc::new(VecModel::from(vec![SharedString::from("No message")])));
+    ui.set_shots(ModelRc::new(VecModel::from(vec![
+        ResultRow { title: "Example Cabin".into(), detail: "Nov 4, 2026 21:51 · Example Friend, Sleepy and 5 more".into() },
+        ResultRow { title: "Sample World".into(), detail: "Nov 3, 2026 09:30 · Busy Bee".into() },
+    ])));
+    // A made-up picture: a simple gradient.
+    let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(320, 180);
+    for (i, p) in px.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i % 320 * 255 / 320) as u8, (i / 320 * 255 / 180) as u8);
+        *p = slint::Rgba8Pixel { r: 40 + x / 2, g: 70 + y / 2, b: 140, a: 255 };
+    }
+    ui.set_shot_preview(slint::Image::from_rgba8(px));
+    ui.set_shot_title("Example Cabin · Nov 4, 2026 21:51".into());
+    ui.set_shot_detail("There: Example Friend, Sleepy, Another Person, Third Example, Busy Bee, Web Watcher, Sample User".into());
+    ui.set_shot_has_preview(true);
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));

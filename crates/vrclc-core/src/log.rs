@@ -43,6 +43,8 @@ pub enum Event {
     PlayerJoined { name: String, user_id: String },
     PlayerLeft { name: String, user_id: String },
     AvatarChanged { player: String, avatar: String },
+    /// VRChat saved a screenshot. The path is the game's Windows path (`C:\…`).
+    Screenshot { windows_path: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +56,9 @@ pub struct TimedEvent {
 /// Parses one log line into an event, if it is one we track.
 pub fn parse_line(line: &str) -> Option<TimedEvent> {
     let raw = split_line(line)?;
+    if let Some(path) = raw.message.strip_prefix("[VRC Camera] Took screenshot to: ") {
+        return Some(TimedEvent { time: raw.time, event: Event::Screenshot { windows_path: path.trim().to_string() } });
+    }
     let message = raw.message.strip_prefix("[Behaviour] ")?;
     Some(TimedEvent { time: raw.time, event: parse_behaviour(message)? })
 }
@@ -156,6 +161,14 @@ mod tests {
         );
         assert!(parse_line("2026.11.03 09:29:39 Debug      -  [Behaviour] OnPlayerJoinComplete Some Body").is_none());
         assert!(parse_line("2026.11.04 21:05:27 Debug      -  [Behaviour] OnPlayerLeftRoom").is_none(), "logged for anyone leaving");
+    }
+
+    #[test]
+    fn screenshot() {
+        assert_eq!(
+            event(r"2026.11.04 21:51:11 Debug      -  [VRC Camera] Took screenshot to: C:\users\steamuser\Pictures\VRChat\2026-11\VRChat_2026-11-04_21-51-11.431_1920x1080.png"),
+            Event::Screenshot { windows_path: r"C:\users\steamuser\Pictures\VRChat\2026-11\VRChat_2026-11-04_21-51-11.431_1920x1080.png".into() }
+        );
     }
 
     #[test]

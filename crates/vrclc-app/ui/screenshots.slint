@@ -1,0 +1,91 @@
+import { Button, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
+import { Hint, ResultRow } from "common.slint";
+
+export component ScreenshotsPage inherits HorizontalLayout {
+    in property <[ResultRow]> shots;
+    in property <image> preview;
+    in property <string> preview-title;
+    in property <string> preview-detail;
+    in property <bool> has-preview;
+    callback search(string);
+    callback shot-clicked(int);
+    callback open-shot();
+    callback open-folder();
+
+    spacing: 8px;
+    VerticalBox {
+        horizontal-stretch: 2;
+        HorizontalLayout {
+            spacing: 8px;
+            query := LineEdit {
+                placeholder-text: "Search by world or by someone who was there";
+                edited => {
+                    root.search(self.text);
+                }
+            }
+        }
+        if root.shots.length == 0: Hint {
+            text: "Screenshots you take in VRChat appear here, with the world and everyone who was in the instance.";
+        }
+        ListView {
+            vertical-stretch: 1;
+            for s[i] in root.shots: TouchArea {
+                height: line.preferred-height;
+                clicked => {
+                    root.shot-clicked(i);
+                }
+                Rectangle {
+                    background: parent.has-hover ? #8882 : transparent;
+                    border-radius: 4px;
+                }
+                line := VerticalLayout {
+                    padding: 6px;
+                    Text {
+                        text: s.title;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: s.detail;
+                        font-size: 12px;
+                        opacity: 0.7;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+    if root.has-preview: VerticalBox {
+        horizontal-stretch: 3;
+        Image {
+            source: root.preview;
+            image-fit: contain;
+            vertical-stretch: 1;
+        }
+        Text {
+            text: root.preview-title;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.preview-detail;
+            wrap: word-wrap;
+            opacity: 0.8;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                text: "Open";
+                clicked => {
+                    root.open-shot();
+                }
+            }
+            Button {
+                text: "Show in folder";
+                clicked => {
+                    root.open-folder();
+                }
+            }
+        }
+    }
+}

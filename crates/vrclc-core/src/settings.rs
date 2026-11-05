@@ -62,6 +62,20 @@ pub struct Settings {
     pub status_presets: Vec<StatusPreset>,
     pub discord: crate::discord::DiscordSettings,
     pub overlay: crate::overlay_protocol::OverlaySettings,
+    pub screenshots: ScreenshotSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenshotSettings {
+    /// Write the instance and players into new screenshots.
+    pub annotate: bool,
+}
+
+impl Default for ScreenshotSettings {
+    fn default() -> Self {
+        Self { annotate: true }
+    }
 }
 
 impl Settings {

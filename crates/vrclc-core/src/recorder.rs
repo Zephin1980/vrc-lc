@@ -42,11 +42,16 @@ pub struct Recorder {
     pub history: History,
     install: VrchatInstall,
     tail: Option<LogTail>,
+    /// Write VRC-LC's metadata into new screenshots (they're indexed either way).
+    pub annotate_screenshots: bool,
 }
+
+/// Tries before giving up on a screenshot file that's missing or unreadable.
+const SCREENSHOT_ATTEMPTS: u32 = 10;
 
 impl Recorder {
     pub fn new(history: History, install: VrchatInstall) -> Self {
-        Self { history, install, tail: None }
+        Self { history, install, tail: None, annotate_screenshots: true }
     }
 
     pub fn install(&self) -> &VrchatInstall {
@@ -87,7 +92,35 @@ impl Recorder {
         let mut tail = self.tail.take().expect("tail set above");
         let result = self.import(&mut tail);
         self.tail = Some(tail);
-        Ok(recorded + result?)
+        let recorded = recorded + result?;
+        self.process_screenshots()?;
+        Ok(recorded)
+    }
+
+    /// Indexes new screenshots and writes VRC-LC's metadata into them.
+    fn process_screenshots(&mut self) -> Result<(), RecordError> {
+        for shot in self.history.pending_screenshots()? {
+            let real = self.install.real_path(&shot.windows_path);
+            let last_try = shot.attempts + 1 >= SCREENSHOT_ATTEMPTS;
+            let state = match &real {
+                None => "missing",
+                Some(path) if !path.is_file() => {
+                    if last_try { "missing" } else { "pending" }
+                }
+                Some(_) if !self.annotate_screenshots => "done",
+                Some(path) => match crate::screenshots::annotate_file(path, &shot.info) {
+                    Ok(_) => "done",
+                    // Most likely VRChat is still writing it; try again shortly.
+                    Err(_) if !last_try => "pending",
+                    Err(e) => {
+                        crate::applog::warn(&format!("couldn't add metadata to {}: {e}", path.display()));
+                        "failed"
+                    }
+                },
+            };
+            self.history.screenshot_result(&shot, real.as_deref(), state)?;
+        }
+        Ok(())
     }
 
     fn import(&mut self, tail: &mut LogTail) -> Result<usize, RecordError> {
@@ -142,6 +175,43 @@ mod tests {
         let cur = rec.history.current_instance(&key).unwrap().unwrap();
         assert_eq!(rec.history.players(cur.id, true).unwrap().len(), 1);
 
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn annotates_screenshots_from_the_log() {
+        let home = std::env::temp_dir().join(format!("vrclc-recorder-shot-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let prefix = home.join("pfx");
+        let install = VrchatInstall { prefix: prefix.clone() };
+        std::fs::create_dir_all(install.log_dir()).unwrap();
+        // The prefix's drive link, as Wine makes it.
+        std::fs::create_dir_all(prefix.join("drive_c/shots")).unwrap();
+        std::fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+        std::os::unix::fs::symlink("../drive_c", prefix.join("dosdevices/c:")).unwrap();
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 1, 1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.write_header().unwrap().write_image_data(&[0, 0, 0, 255]).unwrap();
+        }
+        let shot = prefix.join("drive_c/shots/a.png");
+        std::fs::write(&shot, &png_bytes).unwrap();
+        std::fs::write(
+            install.log_dir().join("output_log_2026-11-02_10-00-00.txt"),
+            "2026.11.02 10:00:00 Debug      -  [Behaviour] Joining wrld_b:2\n\
+             2026.11.02 10:00:01 Debug      -  [Behaviour] Joining or Creating Room: Shot World\n\
+             2026.11.02 10:00:05 Debug      -  [Behaviour] OnPlayerJoined Me (usr_me)\n\
+             2026.11.02 10:01:00 Debug      -  [VRC Camera] Took screenshot to: C:\\shots\\a.png\n",
+        )
+        .unwrap();
+
+        let mut rec = Recorder::new(History::open_in_memory().unwrap(), install);
+        rec.sync().unwrap();
+        let info = crate::screenshots::read_info(&std::fs::read(&shot).unwrap()).expect("metadata written");
+        assert_eq!(info.world_name, "Shot World");
+        assert_eq!(info.players.len(), 1);
+        assert_eq!(rec.history.screenshots("shot", 10).unwrap().len(), 1);
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

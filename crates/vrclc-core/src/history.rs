@@ -180,23 +180,31 @@ impl History {
             )?;
         }
         if version < 4 {
-            // Versions before 4 ended an instance whenever anyone left it. Forget what was
-            // imported from logs that are still on disk so they are read again correctly;
-            // logs VRChat already deleted keep their rows as they are.
-            let paths: Vec<String> = {
-                let mut stmt = conn.prepare("SELECT path FROM log_files")?;
-                let rows = stmt.query_map([], |r| r.get(0))?;
-                rows.filter_map(|r| r.ok()).collect()
-            };
-            for path in paths.iter().filter(|p| Path::new(p).exists()) {
-                conn.execute("DELETE FROM feed WHERE instance_id IN (SELECT id FROM instances WHERE log_file = ?1)", [path])?;
-                conn.execute("DELETE FROM player_visits WHERE instance_id IN (SELECT id FROM instances WHERE log_file = ?1)", [path])?;
-                conn.execute("DELETE FROM instances WHERE log_file = ?1", [path])?;
-                conn.execute("DELETE FROM log_files WHERE path = ?1", [path])?;
-            }
-            // World names announced before their join line have no instance row to clean up.
-            conn.execute("DELETE FROM feed WHERE instance_id IS NULL AND kind = 'world'", [])?;
+            // Versions before 4 ended an instance whenever anyone left it.
+            forget_logs_on_disk(&conn)?;
             conn.pragma_update(None, "user_version", 4)?;
+        }
+        if version < 5 {
+            conn.execute_batch(
+                r#"
+                CREATE TABLE screenshots (
+                    windows_path TEXT PRIMARY KEY,
+                    taken_at     TEXT NOT NULL,
+                    instance_id  INTEGER REFERENCES instances(id),
+                    real_path    TEXT,
+                    world_name   TEXT,
+                    -- JSON list of {id, name} for everyone there at the time
+                    players      TEXT NOT NULL DEFAULT '[]',
+                    -- pending, done, missing or failed
+                    state        TEXT NOT NULL DEFAULT 'pending',
+                    attempts     INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX screenshots_by_time ON screenshots(taken_at);
+                "#,
+            )?;
+            // Screenshot lines weren't read before; read logs still on disk again.
+            forget_logs_on_disk(&conn)?;
+            conn.pragma_update(None, "user_version", 5)?;
         }
         Ok(History { conn })
     }
@@ -315,6 +323,7 @@ impl History {
                 "player_joined" => Some(Event::PlayerJoined { name: name.unwrap_or_default(), user_id: user_id.unwrap_or_default() }),
                 "player_left" => Some(Event::PlayerLeft { name: name.unwrap_or_default(), user_id: user_id.unwrap_or_default() }),
                 "avatar" => Some(Event::AvatarChanged { player: name.unwrap_or_default(), avatar: detail.unwrap_or_default() }),
+                "screenshot" => detail.map(|windows_path| Event::Screenshot { windows_path }),
                 _ => None,
             };
             Ok(event.zip(parse_time(&time)).map(|(event, time)| FeedEvent { time, event }))
@@ -323,7 +332,138 @@ impl History {
     }
 }
 
+/// Forgets what was imported from logs that are still on disk so they are read again;
+/// logs VRChat already deleted keep their rows as they are.
+fn forget_logs_on_disk(conn: &Connection) -> Result<()> {
+    let paths: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT path FROM log_files")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    let has_screenshots: bool =
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'screenshots')", [], |r| r.get(0))?;
+    for path in paths.iter().filter(|p| Path::new(p).exists()) {
+        let ids = "SELECT id FROM instances WHERE log_file = ?1";
+        conn.execute(&format!("DELETE FROM feed WHERE instance_id IN ({ids})"), [path])?;
+        conn.execute(&format!("DELETE FROM player_visits WHERE instance_id IN ({ids})"), [path])?;
+        if has_screenshots {
+            // Keep what was already written into the pictures; only unlink the instance.
+            conn.execute(&format!("UPDATE screenshots SET instance_id = NULL WHERE instance_id IN ({ids})"), [path])?;
+        }
+        conn.execute("DELETE FROM instances WHERE log_file = ?1", [path])?;
+        conn.execute("DELETE FROM log_files WHERE path = ?1", [path])?;
+    }
+    // World names announced before their join line have no instance row to clean up.
+    conn.execute("DELETE FROM feed WHERE instance_id IS NULL AND kind = 'world'", [])?;
+    Ok(())
+}
+
+/// A screenshot waiting for its metadata.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingScreenshot {
+    pub windows_path: String,
+    pub taken_at: NaiveDateTime,
+    pub info: crate::screenshots::ScreenshotInfo,
+    pub attempts: u32,
+}
+
+/// A screenshot for the browser.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenshotRow {
+    pub path: String,
+    pub taken_at: NaiveDateTime,
+    pub world_name: String,
+    pub players: Vec<String>,
+}
+
 impl History {
+    /// Screenshots not yet annotated, oldest first, with what to write into each.
+    pub fn pending_screenshots(&self) -> Result<Vec<PendingScreenshot>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.windows_path, s.taken_at, s.attempts, i.world_id, i.world_name, i.location, s.instance_id
+             FROM screenshots s LEFT JOIN instances i ON i.id = s.instance_id
+             WHERE s.state = 'pending' ORDER BY s.taken_at",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u32>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (windows_path, taken, attempts, world_id, world_name, location, instance_id) = row?;
+            let Some(taken_at) = parse_time(&taken) else { continue };
+            let mut players = Vec::new();
+            if let Some(id) = instance_id {
+                let mut p = self.conn.prepare(
+                    "SELECT user_id, name FROM player_visits
+                     WHERE instance_id = ?1 AND joined_at <= ?2 AND (left_at IS NULL OR left_at >= ?2)
+                     ORDER BY joined_at, id",
+                )?;
+                let list = p.query_map(params![id, taken], |r| {
+                    Ok(crate::screenshots::ScreenshotPlayer { id: r.get(0)?, name: r.get(1)? })
+                })?;
+                players = list.collect::<Result<_>>()?;
+            }
+            out.push(PendingScreenshot {
+                windows_path,
+                taken_at,
+                attempts,
+                info: crate::screenshots::ScreenshotInfo {
+                    application: "VRC-LC".into(),
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    taken_at: taken,
+                    world_id: world_id.unwrap_or_default(),
+                    world_name: world_name.unwrap_or_default(),
+                    instance: location.unwrap_or_default(),
+                    players,
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    /// Records how annotating a screenshot went: `done`, `missing`, `failed`, or `pending`
+    /// to try again later.
+    pub fn screenshot_result(&mut self, shot: &PendingScreenshot, real_path: Option<&Path>, state: &str) -> Result<()> {
+        let players = serde_json::to_string(&shot.info.players).unwrap_or_else(|_| "[]".into());
+        self.conn.execute(
+            "UPDATE screenshots SET state = ?2, attempts = attempts + 1, real_path = COALESCE(?3, real_path),
+                 world_name = ?4, players = ?5
+             WHERE windows_path = ?1",
+            params![shot.windows_path, state, real_path.map(|p| p.to_string_lossy().into_owned()), shot.info.world_name, players],
+        )?;
+        Ok(())
+    }
+
+    /// Screenshots newest first, optionally only those whose world or players match `query`.
+    pub fn screenshots(&self, query: &str, limit: usize) -> Result<Vec<ScreenshotRow>> {
+        let like = format!("%{}%", query.trim().replace('%', "").replace('_', ""));
+        let mut stmt = self.conn.prepare(
+            "SELECT real_path, taken_at, COALESCE(world_name, ''), players FROM screenshots
+             WHERE real_path IS NOT NULL AND state != 'missing'
+               AND (?1 = '%%' OR world_name LIKE ?1 OR players LIKE ?1)
+             ORDER BY taken_at DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![like, limit as i64], |r| {
+            let taken: String = r.get(1)?;
+            let players: String = r.get(3)?;
+            let names = serde_json::from_str::<Vec<crate::screenshots::ScreenshotPlayer>>(&players)
+                .map(|v| v.into_iter().map(|p| p.name).collect())
+                .unwrap_or_default();
+            let path: String = r.get(0)?;
+            let world_name: String = r.get(2)?;
+            Ok(parse_time(&taken).map(|taken_at| ScreenshotRow { path, taken_at, world_name, players: names }))
+        })?;
+        rows.filter_map(|r| r.transpose()).collect()
+    }
+
     /// Your private note about a user, if any.
     pub fn note(&self, user_id: &str) -> Result<Option<String>> {
         self.conn.query_row("SELECT note FROM user_notes WHERE user_id = ?1", [user_id], |r| r.get(0)).optional()
@@ -478,6 +618,14 @@ fn apply(tx: &Transaction<'_>, log_file: &str, ev: &TimedEvent) -> Result<()> {
         Event::AvatarChanged { player, avatar } => {
             feed(tx, &time, "avatar", open, None, Some(player), Some(avatar))?;
         }
+        Event::Screenshot { windows_path } => {
+            tx.execute(
+                "INSERT INTO screenshots(windows_path, taken_at, instance_id) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(windows_path) DO UPDATE SET instance_id = COALESCE(screenshots.instance_id, excluded.instance_id)",
+                params![windows_path, time, open],
+            )?;
+            feed(tx, &time, "screenshot", open, None, None, Some(windows_path))?;
+        }
     }
     Ok(())
 }
@@ -570,6 +718,29 @@ mod tests {
     }
 
     #[test]
+    fn screenshots_get_the_players_present() {
+        let mut h = History::open_in_memory().unwrap();
+        let mut lines = SESSION.to_vec();
+        lines.insert(5, r"2026.11.03 09:32:00 Debug      -  [VRC Camera] Took screenshot to: C:\shots\a.png");
+        h.record("log1", 100, &events(&lines)).unwrap();
+        let pending = h.pending_screenshots().unwrap();
+        assert_eq!(pending.len(), 1);
+        let p = &pending[0];
+        assert_eq!(p.info.world_name, "Test World");
+        assert_eq!(p.info.instance, "wrld_a:1~private(usr_me)~region(us)");
+        let names: Vec<_> = p.info.players.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["Me", "Friend"], "Friend left at 09:35, after the picture");
+
+        h.screenshot_result(p, Some(Path::new("/real/a.png")), "done").unwrap();
+        assert!(h.pending_screenshots().unwrap().is_empty());
+        let found = h.screenshots("friend", 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "/real/a.png");
+        assert!(h.screenshots("nobody", 10).unwrap().is_empty());
+        assert_eq!(h.screenshots("", 10).unwrap().len(), 1);
+    }
+
+    #[test]
     fn notes_and_meetings() {
         let mut h = History::open_in_memory().unwrap();
         let now = parse_time("2026-11-05 10:00:00").unwrap();
@@ -598,6 +769,7 @@ mod tests {
             h.record(&kept_key, 100, &events(SESSION)).unwrap();
             h.record("/gone/output_log_old.txt", 50, &events(SESSION)).unwrap();
             h.conn.pragma_update(None, "user_version", 3).unwrap();
+            h.conn.execute("DROP TABLE screenshots", []).unwrap();
         }
         let h = History::open(&db).unwrap();
         assert_eq!(h.imported_offset(&kept_key).unwrap(), 0, "to be read again");

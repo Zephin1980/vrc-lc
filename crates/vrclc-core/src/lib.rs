@@ -19,6 +19,7 @@ pub mod overlay_protocol;
 pub mod pipeline;
 pub mod process;
 pub mod recorder;
+pub mod screenshots;
 pub mod secrets;
 pub mod settings;
 pub mod steam;
