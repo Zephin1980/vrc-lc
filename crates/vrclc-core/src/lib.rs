@@ -19,6 +19,7 @@ pub mod log;
 pub mod notify;
 pub mod overlay_protocol;
 pub mod pipeline;
+pub mod playerprefs;
 pub mod process;
 pub mod recorder;
 pub mod screenshots;

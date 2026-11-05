@@ -104,6 +104,10 @@ export component MainWindow inherits Window {
     callback open-shot-folder();
     in-out property <bool> annotate-screenshots: true;
     in property <[ResultRow]> launch-apps;
+    in property <[ResultRow]> vrchat-backups;
+    in property <bool> vrchat-closed;
+    callback backup-vrchat-settings();
+    callback restore-vrchat-settings(int);
     in-out property <bool> restart-after-crash;
     in-out property <bool> rejoin-after-crash: true;
     callback automation-changed(bool, bool);
@@ -399,6 +403,14 @@ export component MainWindow inherits Window {
                 SettingsPage {
                     width: parent.visible-width;
                     launch-apps: root.launch-apps;
+                    vrchat-backups: root.vrchat-backups;
+                    vrchat-closed: root.vrchat-closed;
+                    backup-vrchat-settings => {
+                        root.backup-vrchat-settings();
+                    }
+                    restore-vrchat-settings(i) => {
+                        root.restore-vrchat-settings(i);
+                    }
                     restart-after-crash <=> root.restart-after-crash;
                     rejoin-after-crash <=> root.rejoin-after-crash;
                     automation-changed(r, j) => {

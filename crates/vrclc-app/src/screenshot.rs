@@ -199,6 +199,8 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_shot_title("Example Cabin · Nov 4, 2026 21:51".into());
     ui.set_shot_detail("There: Example Friend, Sleepy, Another Person, Third Example, Busy Bee, Web Watcher, Sample User".into());
     ui.set_shot_has_preview(true);
+    ui.set_vrchat_backups(ModelRc::new(VecModel::from(vec![ResultRow { title: "Saved 2026-11-05 10:00:00".into(), detail: "526 settings".into() }])));
+    ui.set_vrchat_closed(true);
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));

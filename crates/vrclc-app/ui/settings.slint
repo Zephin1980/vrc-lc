@@ -3,6 +3,10 @@ import { ResultRow } from "common.slint";
 import { ActionList } from "favorites.slint";
 
 export component SettingsPage inherits VerticalBox {
+    in property <[ResultRow]> vrchat-backups;
+    in property <bool> vrchat-closed;
+    callback backup-vrchat-settings();
+    callback restore-vrchat-settings(int);
     in property <[ResultRow]> launch-apps;
     in-out property <bool> restart-after-crash;
     in-out property <bool> rejoin-after-crash;
@@ -112,6 +116,42 @@ export component SettingsPage inherits VerticalBox {
     Text {
         text: "A crash is recognised by the crash report VRChat leaves behind; quitting normally never restarts it. After two crashes in 15 minutes VRC-LC stops trying.";
         wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    Rectangle {
+        height: 8px;
+    }
+    Text {
+        text: "VRChat's own settings";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    Text {
+        text: "Save the game's settings (audio, graphics, comfort, safety and so on) and put them back later. Saved sign-in details are never copied. Restoring needs VRChat closed, and keeps a copy of the previous settings.";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Back up now";
+            clicked => {
+                root.backup-vrchat-settings();
+            }
+        }
+    }
+    ActionList {
+        rows: root.vrchat-backups;
+        first-label: root.vrchat-closed ? "Restore" : "";
+        first(i) => {
+            root.restore-vrchat-settings(i);
+        }
+        height: min(4, root.vrchat-backups.length) * 46px;
+    }
+    if !root.vrchat-closed && root.vrchat-backups.length > 0: Text {
+        text: "Close VRChat to restore a backup.";
         opacity: 0.7;
         font-size: 12px;
     }

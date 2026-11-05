@@ -15,6 +15,7 @@ slint::include_modules!();
 mod account_ui;
 mod screenshot;
 mod tray;
+mod prefs_ui;
 mod automation_ui;
 mod screenshots_ui;
 mod overlay_ui;
@@ -444,6 +445,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let app = Rc::new(RefCell::new(App::new(my_location, last_presence)));
     screenshots_ui::start(&ui);
+    prefs_ui::start(&ui);
     app.borrow_mut().poll();
     app.borrow().show(&ui);
 
@@ -474,6 +476,7 @@ fn main() -> Result<(), slint::PlatformError> {
         overlay_ui::tick();
         let Some(ui) = weak.upgrade() else { return };
         ui.set_overlay_status(overlay_ui::status().into());
+        prefs_ui::refresh(&ui);
         let automation = settings_for_automation.lock().unwrap().automation.clone();
         let app = app_for_automation.borrow();
         let rec = app.recorder.as_ref();
