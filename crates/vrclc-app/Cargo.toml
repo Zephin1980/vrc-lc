@@ -1,0 +1,12 @@
+[package]
+name = "vrc-lc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+slint = { version = "1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+vrclc-core = { version = "0.1.0", path = "../vrclc-core" }
+
+[build-dependencies]
+slint-build = "1.18.1"

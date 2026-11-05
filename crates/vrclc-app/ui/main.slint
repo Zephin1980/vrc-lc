@@ -1,0 +1,92 @@
+import { GroupBox, ListView, VerticalBox } from "std-widgets.slint";
+
+export struct PlayerRow {
+    name: string,
+    since: string,
+}
+
+export struct EventRow {
+    time: string,
+    text: string,
+}
+
+export component MainWindow inherits Window {
+    title: "VRC-LC";
+    preferred-width: 760px;
+    preferred-height: 520px;
+    min-width: 480px;
+    min-height: 320px;
+
+    in property <string> world-name: "Not in a world";
+    in property <string> instance-details;
+    in property <string> status;
+    in property <string> players-title: "Players here";
+    in property <[PlayerRow]> players;
+    in property <[EventRow]> events;
+
+    VerticalBox {
+        Text {
+            text: root.world-name;
+            font-size: 20px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.instance-details;
+            opacity: 0.7;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+
+            GroupBox {
+                title: root.players-title;
+                horizontal-stretch: 1;
+                ListView {
+                    for p in root.players: HorizontalLayout {
+                        padding: 4px;
+                        spacing: 8px;
+                        Text {
+                            text: p.name;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: p.since;
+                            opacity: 0.7;
+                        }
+                    }
+                }
+            }
+
+            GroupBox {
+                title: "Game log";
+                horizontal-stretch: 2;
+                ListView {
+                    for e in root.events: HorizontalLayout {
+                        padding: 4px;
+                        spacing: 8px;
+                        Text {
+                            text: e.time;
+                            opacity: 0.7;
+                        }
+                        Text {
+                            text: e.text;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.status;
+            opacity: 0.7;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+}

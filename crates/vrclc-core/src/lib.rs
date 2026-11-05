@@ -1,0 +1,18 @@
+//! VRC-LC core: everything that isn't UI.
+//!
+//! Finds VRChat's Proton prefix, reads its logs and turns them into a picture of where
+//! the player is and who is with them. Frontends (the desktop app, the VR overlay, a
+//! CLI) build on this crate.
+
+pub mod location;
+pub mod log;
+pub mod process;
+pub mod session;
+pub mod steam;
+pub mod tail;
+
+pub use location::{Access, Location};
+pub use log::{Event, TimedEvent, parse_line};
+pub use session::{Instance, Player, Session};
+pub use steam::{VrchatInstall, find_vrchat};
+pub use tail::LogTail;
