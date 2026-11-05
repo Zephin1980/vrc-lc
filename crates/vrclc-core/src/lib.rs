@@ -8,11 +8,13 @@ pub mod location;
 pub mod log;
 pub mod process;
 pub mod session;
+pub mod settings;
 pub mod steam;
 pub mod tail;
 
 pub use location::{Access, Location};
 pub use log::{Event, TimedEvent, parse_line};
 pub use session::{Instance, Player, Session};
+pub use settings::{Settings, Theme};
 pub use steam::{VrchatInstall, find_vrchat};
 pub use tail::LogTail;

@@ -1,4 +1,4 @@
-import { GroupBox, ListView, VerticalBox } from "std-widgets.slint";
+import { ComboBox, GroupBox, ListView, Palette, VerticalBox } from "std-widgets.slint";
 
 export struct PlayerRow {
     name: string,
@@ -23,6 +23,16 @@ export component MainWindow inherits Window {
     in property <string> players-title: "Players here";
     in property <[PlayerRow]> players;
     in property <[EventRow]> events;
+
+    // 0 = follow the system, 1 = light, 2 = dark. Same order as the Theme dropdown.
+    in-out property <int> theme-index: 0;
+    callback theme-changed(int);
+
+    public function apply-theme() {
+        Palette.color-scheme = root.theme-index == 1 ? ColorScheme.light
+            : root.theme-index == 2 ? ColorScheme.dark
+            : ColorScheme.unknown;
+    }
 
     VerticalBox {
         Text {
@@ -82,11 +92,29 @@ export component MainWindow inherits Window {
             }
         }
 
-        Text {
-            text: root.status;
-            opacity: 0.7;
-            font-size: 12px;
-            overflow: elide;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.status;
+                opacity: 0.7;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "Theme";
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            ComboBox {
+                model: ["System", "Light", "Dark"];
+                current-index <=> root.theme-index;
+                selected => {
+                    root.apply-theme();
+                    root.theme-changed(root.theme-index);
+                }
+            }
         }
     }
 }

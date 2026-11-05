@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use vrclc_core::process::vrchat_running;
-use vrclc_core::{Event, LogTail, Session, VrchatInstall, find_vrchat, parse_line};
+use vrclc_core::{Event, LogTail, Session, Settings, Theme, VrchatInstall, find_vrchat, parse_line};
 
 slint::include_modules!();
 
@@ -151,8 +151,41 @@ fn describe(event: &Event) -> Option<String> {
     })
 }
 
+fn theme_index(theme: Theme) -> i32 {
+    match theme {
+        Theme::System => 0,
+        Theme::Light => 1,
+        Theme::Dark => 2,
+    }
+}
+
+fn theme_from_index(index: i32) -> Theme {
+    match index {
+        1 => Theme::Light,
+        2 => Theme::Dark,
+        _ => Theme::System,
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
+
+    let settings_path = Settings::default_path();
+    let settings = Rc::new(RefCell::new(settings_path.as_deref().map(Settings::load).unwrap_or_default()));
+    ui.set_theme_index(theme_index(settings.borrow().theme));
+    ui.invoke_apply_theme();
+    ui.on_theme_changed({
+        let settings = settings.clone();
+        move |index| {
+            let mut s = settings.borrow_mut();
+            s.theme = theme_from_index(index);
+            if let Some(path) = &settings_path {
+                if let Err(e) = s.save(path) {
+                    eprintln!("Couldn't save settings to {}: {e}", path.display());
+                }
+            }
+        }
+    });
     let app = Rc::new(RefCell::new(App::new()));
     app.borrow_mut().poll();
     app.borrow().show(&ui);
