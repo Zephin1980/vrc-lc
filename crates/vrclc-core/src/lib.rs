@@ -15,6 +15,7 @@ pub mod launch;
 pub mod location;
 pub mod log;
 pub mod notify;
+pub mod overlay_protocol;
 pub mod pipeline;
 pub mod process;
 pub mod recorder;

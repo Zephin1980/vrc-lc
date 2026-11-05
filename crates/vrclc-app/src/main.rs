@@ -15,6 +15,7 @@ slint::include_modules!();
 mod account_ui;
 mod screenshot;
 mod tray;
+mod overlay_ui;
 
 /// How many game-log rows to show.
 const MAX_EVENTS: usize = 500;
@@ -24,6 +25,8 @@ struct App {
     my_location: Rc<RefCell<Option<String>>>,
     /// The last presence sent to Discord, so unchanged ones aren't resent.
     last_presence: Rc<RefCell<Option<vrclc_core::discord::PresenceInput>>>,
+    /// The newest game-log event already sent to the VR overlay.
+    overlay_seen: RefCell<Option<(NaiveDateTime, String)>>,
     recorder: Option<Recorder>,
     running: bool,
     first_poll: bool,
@@ -47,7 +50,7 @@ impl App {
             }
         };
         let recorder = find_vrchat().into_iter().next().map(|install| Recorder::new(history, install));
-        Self { my_location, last_presence, recorder, running: false, first_poll: true, error: None, history_warning }
+        Self { my_location, last_presence, overlay_seen: RefCell::new(None), recorder, running: false, first_poll: true, error: None, history_warning }
     }
 
     /// Imports anything new. Returns true if the window needs redrawing.
@@ -94,7 +97,17 @@ impl App {
         });
         if *self.last_presence.borrow() != presence {
             account_ui::update_presence(presence.clone());
-            *self.last_presence.borrow_mut() = presence;
+            *self.last_presence.borrow_mut() = presence.clone();
+        }
+        match &presence {
+            Some(p) => {
+                let region = p.location.region.as_deref().map(|r| format!(" · {}", r.to_uppercase())).unwrap_or_default();
+                overlay_ui::set_where(
+                    p.world_name.clone().unwrap_or_else(|| "Unknown world".into()),
+                    format!("{}{region} · {} here", p.location.access, p.players),
+                );
+            }
+            None => overlay_ui::set_where(String::new(), String::new()),
         }
         match instance {
             Some((rec, inst)) => {
@@ -129,14 +142,23 @@ impl App {
             }
         }
 
-        let events: Vec<EventRow> = self
-            .recorder
-            .as_ref()
-            .and_then(|rec| rec.history.recent_feed(MAX_EVENTS).ok())
-            .unwrap_or_default()
-            .iter()
-            .map(|f| EventRow { time: short_time(f.time).into(), text: describe(&f.event).into() })
-            .collect();
+        let feed = self.recorder.as_ref().and_then(|rec| rec.history.recent_feed(MAX_EVENTS).ok()).unwrap_or_default();
+        // Send events newer than the last one the overlay got, oldest first. The first
+        // time, only remember where we are, so old history isn't replayed into VR.
+        if let Some(newest) = feed.first() {
+            let key = |f: &vrclc_core::FeedEvent| (f.time, describe(&f.event));
+            let seen = self.overlay_seen.borrow().clone();
+            if let Some(seen) = seen {
+                let fresh: Vec<_> = feed.iter().take_while(|f| key(f) != seen).take(8).collect();
+                if self.running {
+                    for f in fresh.iter().rev() {
+                        overlay_ui::feed(f.time.format("%H:%M").to_string(), describe(&f.event));
+                    }
+                }
+            }
+            *self.overlay_seen.borrow_mut() = Some(key(newest));
+        }
+        let events: Vec<EventRow> = feed.iter().map(|f| EventRow { time: short_time(f.time).into(), text: describe(&f.event).into() }).collect();
         ui.set_events(ModelRc::new(VecModel::from(events)));
         ui.set_status(self.status().into());
     }
@@ -273,6 +295,33 @@ fn main() -> Result<(), slint::PlatformError> {
             account_ui::update_presence(last_presence.borrow().clone());
         }
     });
+    {
+        let o = settings.lock().unwrap().overlay.clone();
+        ui.set_overlay_enabled(o.enabled);
+        ui.set_overlay_right_hand(o.hand == vrclc_core::overlay_protocol::Hand::Right);
+        ui.set_overlay_panel(o.panel);
+        ui.set_overlay_toasts(o.toasts);
+    }
+    ui.on_overlay_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let o = {
+                let o = &mut settings.lock().unwrap().overlay;
+                o.enabled = ui.get_overlay_enabled();
+                o.hand = if ui.get_overlay_right_hand() { vrclc_core::overlay_protocol::Hand::Right } else { vrclc_core::overlay_protocol::Hand::Left };
+                o.panel = ui.get_overlay_panel();
+                o.toasts = ui.get_overlay_toasts();
+                o.clone()
+            };
+            save();
+            overlay_ui::configure(o);
+            overlay_ui::tick();
+            ui.set_overlay_status(overlay_ui::status().into());
+        }
+    });
     ui.on_notifications_changed({
         let settings = settings.clone();
         let save = save_settings.clone();
@@ -331,6 +380,18 @@ fn main() -> Result<(), slint::PlatformError> {
             app.show(&ui);
         }
     });
+
+    // Start or stop the VR overlay to match SteamVR.
+    overlay_ui::configure(settings.lock().unwrap().overlay.clone());
+    let overlay_timer = Timer::default();
+    let weak = ui.as_weak();
+    overlay_timer.start(TimerMode::Repeated, Duration::from_secs(3), move || {
+        overlay_ui::tick();
+        if let Some(ui) = weak.upgrade() {
+            ui.set_overlay_status(overlay_ui::status().into());
+        }
+    });
+    overlay_ui::tick();
 
     ui.show()?;
     slint::run_event_loop_until_quit()

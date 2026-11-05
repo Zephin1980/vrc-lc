@@ -1,6 +1,12 @@
-import { CheckBox, LineEdit, VerticalBox } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, VerticalBox } from "std-widgets.slint";
 
 export component SettingsPage inherits VerticalBox {
+    in-out property <bool> overlay-enabled;
+    in-out property <bool> overlay-right-hand;
+    in-out property <bool> overlay-panel;
+    in-out property <bool> overlay-toasts;
+    in property <string> overlay-status;
+    callback overlay-changed();
     in-out property <bool> discord-enabled;
     in-out property <string> discord-app-id;
     in-out property <bool> discord-show-private;
@@ -36,6 +42,64 @@ export component SettingsPage inherits VerticalBox {
         wrap: word-wrap;
         opacity: 0.7;
         font-size: 12px;
+    }
+    Rectangle {
+        height: 8px;
+    }
+    Text {
+        text: "VR overlay";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    CheckBox {
+        text: "Show VRC-LC in SteamVR";
+        checked <=> root.overlay-enabled;
+        toggled => {
+            root.overlay-changed();
+        }
+    }
+    VerticalLayout {
+        padding-left: 24px;
+        spacing: 6px;
+        CheckBox {
+            text: "A panel on your wrist with your world and recent events";
+            enabled: root.overlay-enabled;
+            checked <=> root.overlay-panel;
+            toggled => {
+                root.overlay-changed();
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: "Wrist";
+                vertical-alignment: center;
+            }
+            ComboBox {
+                model: ["Left hand", "Right hand"];
+                enabled: root.overlay-enabled && root.overlay-panel;
+                current-index: root.overlay-right-hand ? 1 : 0;
+                selected => {
+                    root.overlay-right-hand = self.current-index == 1;
+                    root.overlay-changed();
+                }
+            }
+        }
+        CheckBox {
+            text: "Pop-ups in front of you for invites and friend requests";
+            enabled: root.overlay-enabled;
+            checked <=> root.overlay-toasts;
+            toggled => {
+                root.overlay-changed();
+            }
+        }
+        Text {
+            text: "Status: " + root.overlay-status;
+            wrap: word-wrap;
+            opacity: 0.7;
+            font-size: 12px;
+        }
     }
     Rectangle {
         height: 8px;

@@ -11,18 +11,28 @@ happened, without Wine, .NET or Electron.
 - the current or last world, instance type and players, plus a game-log feed
 - signing in to VRChat (with authenticator, email or recovery codes), kept in the system keyring
 - a live friends list and a feed of friends coming online, moving and inviting you
+- profiles, search, world pages with live instances, joining and starting instances
+- favorites, your avatars, groups (with ban-list import), saved invite messages, status presets
+- Discord Rich Presence (with your own Discord application ID)
+- a SteamVR overlay: a wrist panel with your world and recent events, and pop-ups for invites
 - light, dark or system theme
 
-The planned feature set covers notifications, the VR overlay and much more.
+Still to come: screenshot metadata, image uploads, automation, exports, an activity heatmap,
+dashboards and more.
 
 ## Building
 
 You need Rust (stable) plus a few development packages. On Debian or Ubuntu:
 
 ```sh
-sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev
-cargo run --release -p vrc-lc
+sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev cmake clang libclang-dev
+cargo build --release && ./target/release/vrc-lc
 ```
+
+This builds two programs: `vrc-lc`, the desktop app, and `vrc-lc-overlay`, the SteamVR overlay,
+which the app starts by itself while SteamVR runs (Settings > VR overlay).
+`vrc-lc-overlay --render-sample <dir>` draws the overlay with sample data into PNG files,
+without VR.
 
 `cargo run -p vrclc-core --example summary` prints what VRC-LC reads from your logs in the
 terminal. `vrc-lc --screenshot out.png [--tab N] [--dark]` renders the window offscreen with
@@ -32,6 +42,7 @@ sample data, for checking layouts without opening a window.
 
 - `crates/vrclc-core`: everything that isn't UI (Steam/Proton paths, log parsing, session tracking)
 - `crates/vrclc-app`: the desktop app, built with [Slint](https://slint.dev)
+- `crates/vrclc-overlay`: the SteamVR overlay (uses Valve's OpenVR SDK, BSD-3-Clause)
 
 ## Clean-room implementation
 

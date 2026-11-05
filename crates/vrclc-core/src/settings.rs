@@ -61,6 +61,7 @@ pub struct Settings {
     pub run_in_tray: bool,
     pub status_presets: Vec<StatusPreset>,
     pub discord: crate::discord::DiscordSettings,
+    pub overlay: crate::overlay_protocol::OverlaySettings,
 }
 
 impl Settings {

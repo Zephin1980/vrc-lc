@@ -808,6 +808,14 @@ fn apply(ui: &MainWindow, update: Update) {
         }
         Update::FriendChange { time, change } => push_feed(ui, time, describe_change(&change)),
         Update::Notification(n) => {
+            let world = n.details.get("worldName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (title, body) = match n.kind.as_str() {
+                "invite" => (format!("{} invited you", n.sender_username), if world.is_empty() { String::new() } else { format!("to {world}") }),
+                "requestInvite" => (format!("{} asked for an invite", n.sender_username), n.message.clone()),
+                "friendRequest" => (format!("{} sent a friend request", n.sender_username), String::new()),
+                _ => (describe_notification(&n), String::new()),
+            };
+            crate::overlay_ui::toast(title, body);
             push_feed(ui, Local::now().naive_local(), describe_notification(&n));
             send(Command::LoadNotifications);
         }
@@ -1108,6 +1116,7 @@ fn log_row(e: &FriendLogEntry) -> EventRow {
 }
 
 fn push_feed(ui: &MainWindow, time: NaiveDateTime, text: String) {
+    crate::overlay_ui::feed(time.format("%H:%M").to_string(), text.clone());
     let rows = with_state(|st| {
         st.feed.insert(0, EventRow { time: day_time(time).into(), text: text.into() });
         st.feed.truncate(MAX_FEED);

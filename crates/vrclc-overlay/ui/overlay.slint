@@ -1,0 +1,95 @@
+// What the VR overlays show. Drawn offscreen and handed to SteamVR as pictures.
+
+export struct FeedLine {
+    time: string,
+    text: string,
+}
+
+export component OverlayView inherits Window {
+    // 0 = the wrist panel, 1 = a pop-up.
+    in property <int> mode;
+    in property <string> world: "Not in a world";
+    in property <string> details;
+    in property <string> clock;
+    in property <[FeedLine]> feed;
+    in property <string> toast-title;
+    in property <string> toast-body;
+
+    background: transparent;
+    default-font-size: 22px;
+
+    if root.mode == 0: Rectangle {
+        border-radius: 28px;
+        background: #11161ce8;
+        VerticalLayout {
+            padding: 26px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 16px;
+                Text {
+                    text: root.world;
+                    font-size: 32px;
+                    font-weight: 700;
+                    color: white;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.clock;
+                    font-size: 28px;
+                    color: #ffffffb0;
+                }
+            }
+            Text {
+                text: root.details;
+                color: #ffffffb0;
+                overflow: elide;
+            }
+            Rectangle {
+                height: 2px;
+                background: #ffffff30;
+            }
+            for line in root.feed: HorizontalLayout {
+                spacing: 14px;
+                Text {
+                    text: line.time;
+                    color: #ffffff90;
+                }
+                Text {
+                    text: line.text;
+                    color: white;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            Rectangle { }
+        }
+    }
+
+    if root.mode == 1: Rectangle {
+        border-radius: 28px;
+        background: #172440ee;
+        border-width: 3px;
+        border-color: #6aa0ff;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 6px;
+            alignment: center;
+            Text {
+                text: root.toast-title;
+                font-size: 34px;
+                font-weight: 700;
+                color: white;
+                overflow: elide;
+                horizontal-alignment: center;
+            }
+            if root.toast-body != "": Text {
+                text: root.toast-body;
+                font-size: 26px;
+                color: #ffffffc8;
+                overflow: elide;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

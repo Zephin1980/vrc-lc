@@ -12,3 +12,11 @@ pub fn vrchat_running() -> bool {
             })
     })
 }
+
+/// True if SteamVR is running (its server or compositor process is up).
+pub fn steamvr_running() -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return false };
+    entries.filter_map(|e| e.ok()).any(|e| {
+        std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| matches!(c.trim(), "vrserver" | "vrcompositor"))
+    })
+}
