@@ -36,6 +36,8 @@ pub enum Command {
     HideNotification { notification_id: String },
     /// Load a user's full profile (for a profile panel).
     LoadUser { user_id: String },
+    /// Where you are now, for Discord Rich Presence (`None`: not in a world).
+    Presence { input: Option<crate::discord::PresenceInput>, settings: crate::discord::DiscordSettings },
 }
 
 /// A friend with the name of the world they're in, when known.
@@ -95,6 +97,8 @@ struct State {
     pipeline_was_connected: bool,
     history: Option<History>,
     me: Option<Box<CurrentUser>>,
+    discord: Option<crate::discord::DiscordPresence>,
+    world_details: HashMap<String, crate::discord::WorldDetails>,
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
@@ -115,6 +119,8 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         pipeline_was_connected: false,
         history,
         me: None,
+        discord: None,
+        world_details: HashMap::new(),
     };
 
     restore(&mut st, &send).await;
@@ -267,6 +273,26 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             Err(e) => report(st, e, "Couldn't dismiss the notification", send).await,
         },
+        Command::Presence { input, settings } => {
+            if !settings.enabled || settings.application_id.trim().is_empty() {
+                if let Some(d) = &st.discord {
+                    d.show(settings.application_id.trim(), None);
+                }
+                return;
+            }
+            // World size and picture come from the API, once per world.
+            if let Some(world_id) = input.as_ref().map(|i| i.location.world_id.clone()) {
+                if st.me.is_some() && !st.world_details.contains_key(&world_id) {
+                    if let Ok(w) = st.api.world(&world_id).await {
+                        st.world_names.insert(world_id.clone(), w.name.clone());
+                        st.world_details.insert(world_id, crate::discord::WorldDetails { capacity: w.capacity, thumbnail_url: w.thumbnail_image_url });
+                    }
+                }
+            }
+            let world = input.as_ref().and_then(|i| st.world_details.get(&i.location.world_id));
+            let spec = crate::discord::presence_for(input.as_ref(), world, &settings);
+            st.discord.get_or_insert_with(crate::discord::DiscordPresence::start).show(settings.application_id.trim(), spec);
+        }
         Command::LoadUser { user_id } => match st.api.user(&user_id).await {
             Ok(user) => send(Update::UserProfile(Box::new(user))),
             Err(e) => report(st, e, "Couldn't load that profile", send).await,

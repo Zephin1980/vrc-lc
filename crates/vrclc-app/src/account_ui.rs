@@ -126,6 +126,14 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
     connect_callbacks(ui);
 }
 
+/// Tells the account task where you are, for Discord Rich Presence.
+pub fn update_presence(input: Option<vrclc_core::discord::PresenceInput>) {
+    let settings = with_state(|st| st.settings.lock().unwrap().discord.clone());
+    if let Some(settings) = settings {
+        send(Command::Presence { input, settings });
+    }
+}
+
 fn send(cmd: Command) {
     with_state(|st| {
         let _ = st.tx.try_send(cmd);

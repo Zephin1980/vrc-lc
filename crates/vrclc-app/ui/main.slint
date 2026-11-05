@@ -80,6 +80,11 @@ export component MainWindow inherits Window {
     in-out property <bool> notify-friend-offline;
     in-out property <bool> notify-friendship: true;
     callback notifications-changed();
+    in-out property <bool> discord-enabled;
+    in-out property <string> discord-app-id;
+    in-out property <bool> discord-show-private;
+    in-out property <bool> discord-join-button: true;
+    callback discord-changed();
 
     // Which tab is showing.
     in-out property <int> current-tab: 0;
@@ -191,6 +196,13 @@ export component MainWindow inherits Window {
             Tab {
                 title: "Settings";
                 SettingsPage {
+                    discord-enabled <=> root.discord-enabled;
+                    discord-app-id <=> root.discord-app-id;
+                    discord-show-private <=> root.discord-show-private;
+                    discord-join-button <=> root.discord-join-button;
+                    discord-changed => {
+                        root.discord-changed();
+                    }
                     run-in-tray <=> root.run-in-tray;
                     run-in-tray-changed(on) => {
                         root.run-in-tray-changed(on);

@@ -22,6 +22,8 @@ const MAX_EVENTS: usize = 500;
 struct App {
     /// Your current instance, shared with the Friends tab's "Invite here".
     my_location: Rc<RefCell<Option<String>>>,
+    /// The last presence sent to Discord, so unchanged ones aren't resent.
+    last_presence: Rc<RefCell<Option<vrclc_core::discord::PresenceInput>>>,
     recorder: Option<Recorder>,
     running: bool,
     first_poll: bool,
@@ -31,7 +33,7 @@ struct App {
 }
 
 impl App {
-    fn new(my_location: Rc<RefCell<Option<String>>>) -> Self {
+    fn new(my_location: Rc<RefCell<Option<String>>>, last_presence: Rc<RefCell<Option<vrclc_core::discord::PresenceInput>>>) -> Self {
         let mut history_warning = None;
         let history = match History::default_path().map(|p| (History::open(&p), p)) {
             Some((Ok(h), _)) => h,
@@ -45,7 +47,7 @@ impl App {
             }
         };
         let recorder = find_vrchat().into_iter().next().map(|install| Recorder::new(history, install));
-        Self { my_location, recorder, running: false, first_poll: true, error: None, history_warning }
+        Self { my_location, last_presence, recorder, running: false, first_poll: true, error: None, history_warning }
     }
 
     /// Imports anything new. Returns true if the window needs redrawing.
@@ -84,6 +86,16 @@ impl App {
     fn show(&self, ui: &MainWindow) {
         let instance = self.recorder.as_ref().and_then(|rec| Some((rec, self.shown_instance(rec)?)));
         *self.my_location.borrow_mut() = instance.as_ref().filter(|_| self.running).map(|(_, inst)| inst.location.raw.clone());
+        let presence = instance.as_ref().filter(|_| self.running).map(|(rec, inst)| vrclc_core::discord::PresenceInput {
+            location: inst.location.clone(),
+            world_name: inst.world_name.clone(),
+            players: rec.history.players(inst.id, true).map(|p| p.len()).unwrap_or(0),
+            since: inst.joined_at,
+        });
+        if *self.last_presence.borrow() != presence {
+            account_ui::update_presence(presence.clone());
+            *self.last_presence.borrow_mut() = presence;
+        }
         match instance {
             Some((rec, inst)) => {
                 let name = inst.world_name.as_deref().unwrap_or("Unknown world");
@@ -233,6 +245,33 @@ fn main() -> Result<(), slint::PlatformError> {
             save();
         }
     });
+    let last_presence = Rc::new(RefCell::new(None));
+    {
+        let d = settings.lock().unwrap().discord.clone();
+        ui.set_discord_enabled(d.enabled);
+        ui.set_discord_app_id(d.application_id.into());
+        ui.set_discord_show_private(d.show_private_worlds);
+        ui.set_discord_join_button(d.join_button);
+    }
+    ui.on_discord_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        let last_presence = last_presence.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            {
+                let d = &mut settings.lock().unwrap().discord;
+                d.enabled = ui.get_discord_enabled();
+                d.application_id = ui.get_discord_app_id().trim().to_string();
+                d.show_private_worlds = ui.get_discord_show_private();
+                d.join_button = ui.get_discord_join_button();
+            }
+            save();
+            // Re-send the current presence under the new settings.
+            account_ui::update_presence(last_presence.borrow().clone());
+        }
+    });
     ui.on_notifications_changed({
         let settings = settings.clone();
         let save = save_settings.clone();
@@ -277,7 +316,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let app = Rc::new(RefCell::new(App::new(my_location)));
+    let app = Rc::new(RefCell::new(App::new(my_location, last_presence)));
     app.borrow_mut().poll();
     app.borrow().show(&ui);
 

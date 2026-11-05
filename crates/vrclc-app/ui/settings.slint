@@ -1,6 +1,11 @@
-import { CheckBox, VerticalBox } from "std-widgets.slint";
+import { CheckBox, LineEdit, VerticalBox } from "std-widgets.slint";
 
 export component SettingsPage inherits VerticalBox {
+    in-out property <bool> discord-enabled;
+    in-out property <string> discord-app-id;
+    in-out property <bool> discord-show-private;
+    in-out property <bool> discord-join-button;
+    callback discord-changed();
     in-out property <bool> run-in-tray;
     callback run-in-tray-changed(bool);
     in-out property <bool> notify-enabled;
@@ -96,6 +101,56 @@ export component SettingsPage inherits VerticalBox {
             checked <=> root.notify-friend-offline;
             toggled => {
                 root.changed();
+            }
+        }
+    }
+    Rectangle {
+        height: 8px;
+    }
+    Text {
+        text: "Discord";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    CheckBox {
+        text: "Show the world you're in on your Discord profile";
+        checked <=> root.discord-enabled;
+        toggled => {
+            root.discord-changed();
+        }
+    }
+    VerticalLayout {
+        padding-left: 24px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Application ID";
+                vertical-alignment: center;
+            }
+            LineEdit {
+                text <=> root.discord-app-id;
+                enabled: root.discord-enabled;
+                placeholder-text: "From discord.com/developers/applications";
+                edited => {
+                    root.discord-changed();
+                }
+            }
+        }
+        CheckBox {
+            text: "Name the world in Invite and Invite+ instances too";
+            enabled: root.discord-enabled;
+            checked <=> root.discord-show-private;
+            toggled => {
+                root.discord-changed();
+            }
+        }
+        CheckBox {
+            text: "Add a Join button in public instances";
+            enabled: root.discord-enabled;
+            checked <=> root.discord-join-button;
+            toggled => {
+                root.discord-changed();
             }
         }
     }

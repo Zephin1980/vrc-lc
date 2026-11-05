@@ -60,6 +60,7 @@ pub struct Settings {
     /// Show a tray icon and keep running (and recording history) when the window closes.
     pub run_in_tray: bool,
     pub status_presets: Vec<StatusPreset>,
+    pub discord: crate::discord::DiscordSettings,
 }
 
 impl Settings {
