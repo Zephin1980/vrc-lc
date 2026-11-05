@@ -11,6 +11,9 @@ use vrclc_core::{Event, History, InstanceVisit, Recorder, Settings, Theme, find_
 
 slint::include_modules!();
 
+mod account_ui;
+mod screenshot;
+
 /// How many game-log rows to show.
 const MAX_EVENTS: usize = 500;
 
@@ -179,6 +182,15 @@ fn theme_from_index(index: i32) -> Theme {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--screenshot") {
+        if let Err(e) = screenshot::run(&args[1..]) {
+            eprintln!("Screenshot failed: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     let ui = MainWindow::new()?;
 
     let settings_path = Settings::default_path();
@@ -197,6 +209,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
+    account_ui::start(&ui);
+
     let app = Rc::new(RefCell::new(App::new()));
     app.borrow_mut().poll();
     app.borrow().show(&ui);

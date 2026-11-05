@@ -1,4 +1,4 @@
-import { ComboBox, GroupBox, ListView, Palette, VerticalBox } from "std-widgets.slint";
+import { Button, ComboBox, GroupBox, LineEdit, ListView, Palette, TabWidget, VerticalBox } from "std-widgets.slint";
 
 export struct PlayerRow {
     name: string,
@@ -10,20 +10,322 @@ export struct EventRow {
     text: string,
 }
 
+export struct FriendRow {
+    name: string,
+    // VRChat status: "active", "join me", "ask me", "busy", or "offline".
+    status: string,
+    // Where they are, in words.
+    place: string,
+    // Their status message.
+    note: string,
+    in-game: bool,
+}
+
+// A small coloured dot for a VRChat status.
+component StatusDot inherits Rectangle {
+    in property <string> status;
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background: status == "join me" ? #3b82f6
+        : status == "active" ? #22c55e
+        : status == "ask me" ? #f59e0b
+        : status == "busy" ? #ef4444
+        : #9ca3af;
+}
+
+component InstancePage inherits VerticalBox {
+    in property <string> world-name;
+    in property <string> instance-details;
+    in property <string> players-title;
+    in property <[PlayerRow]> players;
+    in property <[EventRow]> events;
+
+    Text {
+        text: root.world-name;
+        font-size: 20px;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        text: root.instance-details;
+        opacity: 0.7;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        vertical-stretch: 1;
+        GroupBox {
+            title: root.players-title;
+            horizontal-stretch: 1;
+            ListView {
+                for p in root.players: HorizontalLayout {
+                    padding: 4px;
+                    spacing: 8px;
+                    Text {
+                        text: p.name;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: p.since;
+                        opacity: 0.7;
+                    }
+                }
+            }
+        }
+        GroupBox {
+            title: "Game log";
+            horizontal-stretch: 2;
+            ListView {
+                for e in root.events: HorizontalLayout {
+                    padding: 4px;
+                    spacing: 8px;
+                    Text {
+                        text: e.time;
+                        opacity: 0.7;
+                    }
+                    Text {
+                        text: e.text;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component FriendsPage inherits VerticalBox {
+    in property <string> summary;
+    in property <bool> signed-in;
+    in property <[FriendRow]> friends;
+    callback refresh();
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.summary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Button {
+            text: "Refresh";
+            enabled: root.signed-in;
+            clicked => {
+                root.refresh();
+            }
+        }
+    }
+    ListView {
+        vertical-stretch: 1;
+        for f in root.friends: HorizontalLayout {
+            padding: 6px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                StatusDot {
+                    status: f.status;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text {
+                    text: f.name;
+                    font-weight: f.in-game ? 600 : 400;
+                    overflow: elide;
+                }
+                Text {
+                    text: f.note == "" ? f.place : f.place + " · " + f.note;
+                    font-size: 12px;
+                    opacity: 0.7;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+component FeedPage inherits VerticalBox {
+    in property <[EventRow]> feed;
+    if root.feed.length == 0: Text {
+        text: "Friends coming online, moving between worlds and invites appear here while you're signed in.";
+        wrap: word-wrap;
+        opacity: 0.7;
+    }
+    ListView {
+        vertical-stretch: 1;
+        for e in root.feed: HorizontalLayout {
+            padding: 4px;
+            spacing: 8px;
+            Text {
+                text: e.time;
+                opacity: 0.7;
+            }
+            Text {
+                text: e.text;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+component AccountPage inherits VerticalBox {
+    // 0 signed out, 1 needs a 2FA code, 2 signed in, 3 working.
+    in property <int> state;
+    in property <string> message;
+    in property <string> busy-text;
+    in property <string> signed-in-name;
+    in property <string> storage;
+    in property <[string]> two-factor-options;
+    callback sign-in(string, string);
+    callback verify(int, string);
+    callback sign-out();
+
+    alignment: start;
+    spacing: 12px;
+
+    if root.state == 0: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Sign in to VRChat";
+            font-size: 18px;
+            font-weight: 600;
+        }
+        Text {
+            text: "VRC-LC signs in the same way the VRChat website does. Your password goes only to VRChat and is never saved. VRC-LC keeps just the sign-in session, in your system keyring when you have one.";
+            wrap: word-wrap;
+            opacity: 0.7;
+        }
+        user-field := LineEdit {
+            placeholder-text: "Username or email";
+        }
+        pass-field := LineEdit {
+            placeholder-text: "Password";
+            input-type: InputType.password;
+            accepted => {
+                root.sign-in(user-field.text, pass-field.text);
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Sign in";
+                primary: true;
+                enabled: user-field.text != "" && pass-field.text != "";
+                clicked => {
+                    root.sign-in(user-field.text, pass-field.text);
+                }
+            }
+        }
+    }
+
+    if root.state == 1: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Two-factor code";
+            font-size: 18px;
+            font-weight: 600;
+        }
+        Text {
+            text: "VRChat needs a second step. Choose where the code comes from and enter it.";
+            wrap: word-wrap;
+            opacity: 0.7;
+        }
+        method-box := ComboBox {
+            model: root.two-factor-options;
+        }
+        code-field := LineEdit {
+            placeholder-text: "Code";
+            accepted => {
+                root.verify(method-box.current-index, code-field.text);
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Verify";
+                primary: true;
+                enabled: code-field.text != "";
+                clicked => {
+                    root.verify(method-box.current-index, code-field.text);
+                }
+            }
+        }
+    }
+
+    if root.state == 2: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Signed in as " + root.signed-in-name;
+            font-size: 18px;
+            font-weight: 600;
+        }
+        Text {
+            text: "Your sign-in is kept in " + root.storage + ".";
+            wrap: word-wrap;
+            opacity: 0.7;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Sign out";
+                clicked => {
+                    root.sign-out();
+                }
+            }
+        }
+    }
+
+    if root.state == 3: Text {
+        text: root.busy-text;
+    }
+
+    if root.message != "": Text {
+        text: root.message;
+        wrap: word-wrap;
+        color: Palette.accent-background;
+    }
+}
+
 export component MainWindow inherits Window {
     title: "VRC-LC";
-    preferred-width: 760px;
-    preferred-height: 520px;
-    min-width: 480px;
-    min-height: 320px;
+    preferred-width: 820px;
+    preferred-height: 560px;
+    min-width: 520px;
+    min-height: 360px;
 
+    // Instance tab
     in property <string> world-name: "Not in a world";
     in property <string> instance-details;
-    in property <string> status;
     in property <string> players-title: "Players here";
     in property <[PlayerRow]> players;
     in property <[EventRow]> events;
 
+    // Friends and feed tabs
+    in property <string> friends-summary: "Sign in on the Account tab to see your friends.";
+    in property <[FriendRow]> friends;
+    in property <[EventRow]> feed;
+    callback refresh-friends();
+
+    // Account tab
+    in property <int> account-state: 3;
+    in property <string> account-message;
+    in property <string> account-busy-text: "Starting…";
+    in property <string> signed-in-name;
+    in property <string> sign-in-storage;
+    in property <[string]> two-factor-options;
+    callback sign-in(string, string);
+    callback verify(int, string);
+    callback sign-out();
+
+    // Which tab is showing.
+    in-out property <int> current-tab: 0;
+
+    // Status bar
+    in property <string> status;
     // 0 = follow the system, 1 = light, 2 = dark. Same order as the Theme dropdown.
     in-out property <int> theme-index: 0;
     callback theme-changed(int);
@@ -35,58 +337,53 @@ export component MainWindow inherits Window {
     }
 
     VerticalBox {
-        Text {
-            text: root.world-name;
-            font-size: 20px;
-            font-weight: 600;
-            overflow: elide;
-        }
-        Text {
-            text: root.instance-details;
-            opacity: 0.7;
-            overflow: elide;
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
+        TabWidget {
             vertical-stretch: 1;
-
-            GroupBox {
-                title: root.players-title;
-                horizontal-stretch: 1;
-                ListView {
-                    for p in root.players: HorizontalLayout {
-                        padding: 4px;
-                        spacing: 8px;
-                        Text {
-                            text: p.name;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: p.since;
-                            opacity: 0.7;
-                        }
+            current-index <=> root.current-tab;
+            Tab {
+                title: "Instance";
+                InstancePage {
+                    world-name: root.world-name;
+                    instance-details: root.instance-details;
+                    players-title: root.players-title;
+                    players: root.players;
+                    events: root.events;
+                }
+            }
+            Tab {
+                title: "Friends";
+                FriendsPage {
+                    summary: root.friends-summary;
+                    signed-in: root.account-state == 2;
+                    friends: root.friends;
+                    refresh => {
+                        root.refresh-friends();
                     }
                 }
             }
-
-            GroupBox {
-                title: "Game log";
-                horizontal-stretch: 2;
-                ListView {
-                    for e in root.events: HorizontalLayout {
-                        padding: 4px;
-                        spacing: 8px;
-                        Text {
-                            text: e.time;
-                            opacity: 0.7;
-                        }
-                        Text {
-                            text: e.text;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
+            Tab {
+                title: "Feed";
+                FeedPage {
+                    feed: root.feed;
+                }
+            }
+            Tab {
+                title: "Account";
+                AccountPage {
+                    state: root.account-state;
+                    message: root.account-message;
+                    busy-text: root.account-busy-text;
+                    signed-in-name: root.signed-in-name;
+                    storage: root.sign-in-storage;
+                    two-factor-options: root.two-factor-options;
+                    sign-in(u, p) => {
+                        root.sign-in(u, p);
+                    }
+                    verify(m, c) => {
+                        root.verify(m, c);
+                    }
+                    sign-out => {
+                        root.sign-out();
                     }
                 }
             }

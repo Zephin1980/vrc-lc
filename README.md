@@ -4,9 +4,16 @@ A companion app for VRChat players on Linux. VRChat runs under Proton; VRC-LC re
 the game writes inside its Proton prefix and shows where you are, who is with you and what
 happened, without Wine, .NET or Electron.
 
-**Status: early development.** Today it finds VRChat's Proton prefix, follows the newest game
-log and shows the current world, instance type and players. The planned feature set covers
-friends, notifications, the VR overlay and more.
+**Status: early development.** Working today:
+
+- finds VRChat's Proton prefix and imports every game log into a local history database
+  (VRChat deletes its own logs quickly), then follows the live log
+- the current or last world, instance type and players, plus a game-log feed
+- signing in to VRChat (with authenticator, email or recovery codes), kept in the system keyring
+- a live friends list and a feed of friends coming online, moving and inviting you
+- light, dark or system theme
+
+The planned feature set covers notifications, the VR overlay and much more.
 
 ## Building
 
@@ -17,7 +24,9 @@ sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev
 cargo run --release -p vrc-lc
 ```
 
-`cargo run -p vrclc-core --example summary` prints the same information in the terminal.
+`cargo run -p vrclc-core --example summary` prints what VRC-LC reads from your logs in the
+terminal. `vrc-lc --screenshot out.png [--tab N] [--dark]` renders the window offscreen with
+sample data, for checking layouts without opening a window.
 
 ## Layout
 
