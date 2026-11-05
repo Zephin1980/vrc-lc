@@ -58,6 +58,8 @@ impl Status {
 pub struct LimitedWorld {
     pub id: String,
     pub name: String,
+    /// `public` or `private`.
+    pub release_status: String,
     pub author_name: String,
     pub capacity: u32,
     pub occupants: u32,
@@ -200,6 +202,20 @@ impl ApiClient {
         decode(self.send(|| self.request(Method::GET, "worlds").query(&q)).await?).await
     }
 
+    /// Your own uploaded worlds, public and private. World search only finds public ones.
+    pub async fn my_worlds(&self) -> ApiResult<Vec<LimitedWorld>> {
+        let mut all = Vec::new();
+        loop {
+            let q = [("user", "me".to_string()), ("releaseStatus", "all".to_string()), ("n", "100".to_string()), ("offset", all.len().to_string())];
+            let page: Vec<LimitedWorld> = decode(self.send(|| self.request(Method::GET, "worlds").query(&q)).await?).await?;
+            let done = page.len() < 100;
+            all.extend(page);
+            if done || all.len() >= 1000 {
+                return Ok(all);
+            }
+        }
+    }
+
     /// Details of a live instance (`wrld_…:…`), such as how many people are in it.
     pub async fn instance(&self, location: &str) -> ApiResult<InstanceInfo> {
         let path = format!("instances/{}", utf8_percent_encode(location, LOCATION));
@@ -289,6 +305,13 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/api/1/worlds"))
+            .and(query_param("user", "me"))
+            .and(query_param("releaseStatus", "all"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "wrld_mine", "name": "Secret Build", "releaseStatus": "private" }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/worlds"))
             .and(query_param("search", "cozy cabin"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "wrld_c", "name": "Cozy Cabin", "occupants": 12 }])))
             .mount(&server)
@@ -305,6 +328,8 @@ mod tests {
         api.invite_myself("wrld_a:1~region(eu)").await.unwrap();
         api.invite_user("usr_f", "wrld_a:1", None).await.unwrap();
         let worlds = api.search_worlds("cozy cabin", 20).await.unwrap();
+        let mine = api.my_worlds().await.unwrap();
+        assert_eq!((mine[0].name.as_str(), mine[0].release_status.as_str()), ("Secret Build", "private"));
         assert_eq!((worlds[0].name.as_str(), worlds[0].occupants), ("Cozy Cabin", 12));
         let inst = api.instance("wrld_a:1").await.unwrap();
         assert_eq!((inst.user_count, inst.capacity), (7, 32));

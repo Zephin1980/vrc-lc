@@ -153,6 +153,8 @@ struct State {
     pipeline_was_connected: bool,
     history: Option<History>,
     me: Option<Box<CurrentUser>>,
+    /// Your own worlds, loaded on the first search.
+    my_worlds: Option<Vec<LimitedWorld>>,
     discord: Option<crate::discord::DiscordPresence>,
     world_details: HashMap<String, crate::discord::WorldDetails>,
 }
@@ -175,6 +177,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         pipeline_was_connected: false,
         history,
         me: None,
+        my_worlds: None,
         discord: None,
         world_details: HashMap::new(),
     };
@@ -260,6 +263,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             st.friends = Friends::default();
             st.me = None;
+            st.my_worlds = None;
             send(Update::Friends(Vec::new()));
             send(Update::SignedOut { message: None });
         }
@@ -310,8 +314,22 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             send(Update::Busy(format!("Searching for \"{query}\"…")));
             let users = st.api.search_users(&query, 30).await;
             let worlds = st.api.search_worlds(&query, 30).await;
+            // Search only finds public worlds, so look through your own too (loaded once).
+            if st.my_worlds.is_none() {
+                st.my_worlds = st.api.my_worlds().await.ok();
+            }
             match (users, worlds) {
-                (Ok(users), Ok(worlds)) => send(Update::SearchResults { query, users, worlds }),
+                (Ok(users), Ok(public)) => {
+                    let q = query.to_lowercase();
+                    let mut worlds: Vec<LimitedWorld> =
+                        st.my_worlds.iter().flatten().filter(|w| w.name.to_lowercase().contains(&q) || w.id == query).cloned().collect();
+                    for w in public {
+                        if !worlds.iter().any(|m| m.id == w.id) {
+                            worlds.push(w);
+                        }
+                    }
+                    send(Update::SearchResults { query, users, worlds })
+                }
                 (Err(e), _) | (_, Err(e)) => report(st, e, "Search failed", send).await,
             }
         }

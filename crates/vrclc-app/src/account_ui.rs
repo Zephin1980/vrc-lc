@@ -936,11 +936,17 @@ fn apply(ui: &MainWindow, update: Update) {
                     ResultRow { title: u.display_name.clone().into(), detail: detail.into() }
                 })
                 .collect();
+            let my_name = with_state(|st| st.me.as_ref().map(|m| m.display_name.clone())).flatten().unwrap_or_default();
             let world_rows: Vec<ResultRow> = worlds
                 .iter()
-                .map(|w| ResultRow {
-                    title: w.name.clone().into(),
-                    detail: format!("by {} · {} people now · capacity {}", w.author_name, w.occupants, w.capacity).into(),
+                .map(|w| {
+                    let mine = !my_name.is_empty() && w.author_name == my_name;
+                    let detail = match (mine, w.release_status.as_str()) {
+                        (true, "private") => format!("Yours · Private · {} people now", w.occupants),
+                        (true, _) => format!("Yours · Public · {} people now · capacity {}", w.occupants, w.capacity),
+                        _ => format!("by {} · {} people now · capacity {}", w.author_name, w.occupants, w.capacity),
+                    };
+                    ResultRow { title: w.name.clone().into(), detail: detail.into() }
                 })
                 .collect();
             ui.set_people(ModelRc::new(VecModel::from(people)));
