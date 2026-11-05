@@ -166,7 +166,6 @@ fn describe(event: &Event) -> String {
         Event::PlayerJoined { name, .. } => format!("{name} joined"),
         Event::PlayerLeft { name, .. } => format!("{name} left"),
         Event::AvatarChanged { player, avatar } => format!("{player} switched to avatar {avatar}"),
-        Event::LeftInstance => "Left the instance".to_string(),
     }
 }
 
@@ -196,6 +195,9 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
+    if let Some(path) = vrclc_core::applog::default_path() {
+        vrclc_core::applog::init(&path);
+    }
     let ui = MainWindow::new()?;
 
     let settings_path = Settings::default_path();

@@ -5,7 +5,7 @@ use percent_encoding::utf8_percent_encode;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
-use super::{ApiClient, ApiResult, CurrentUser, LimitedUser, URI_COMPONENT, decode};
+use super::{ApiClient, ApiResult, CurrentUser, LOCATION, LimitedUser, URI_COMPONENT, decode};
 use crate::pipeline::Notification;
 
 /// A VRChat status a user can pick.
@@ -90,7 +90,7 @@ impl ApiClient {
     /// Sends yourself an invite to an instance (`wrld_…:…`); accepting it in game takes
     /// you there. The way to "join" from outside the game while it's running.
     pub async fn invite_myself(&self, location: &str) -> ApiResult<()> {
-        let path = format!("invite/myself/to/{}", utf8_percent_encode(location, URI_COMPONENT));
+        let path = format!("invite/myself/to/{}", utf8_percent_encode(location, LOCATION));
         self.send(|| self.request(Method::POST, &path)).await?;
         Ok(())
     }
@@ -124,7 +124,7 @@ impl ApiClient {
 
     /// Details of a live instance (`wrld_…:…`), such as how many people are in it.
     pub async fn instance(&self, location: &str) -> ApiResult<InstanceInfo> {
-        let path = format!("instances/{}", utf8_percent_encode(location, URI_COMPONENT));
+        let path = format!("instances/{}", utf8_percent_encode(location, LOCATION));
         decode(self.send(|| self.request(Method::GET, &path)).await?).await
     }
 
@@ -178,9 +178,9 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "status": "ask me", "statusDescription": "editing" })))
             .mount(&server)
             .await;
-        // The location's ":" and "~" must reach the server intact enough to route.
+        // VRChat rejects an encoded ":" in locations, so it must arrive as is.
         Mock::given(method("POST"))
-            .and(path("/api/1/invite/myself/to/wrld_a%3A1~region(eu)"))
+            .and(path("/api/1/invite/myself/to/wrld_a:1~region(eu)"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
             .expect(1)
             .mount(&server)
@@ -199,7 +199,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/1/instances/wrld_a%3A1"))
+            .and(path("/api/1/instances/wrld_a:1"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "1", "n_users": 7, "capacity": 32, "region": "eu" })))
             .mount(&server)
             .await;

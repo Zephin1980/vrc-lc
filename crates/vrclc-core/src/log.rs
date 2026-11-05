@@ -42,8 +42,6 @@ pub enum Event {
     EnteredWorld { name: String },
     PlayerJoined { name: String, user_id: String },
     PlayerLeft { name: String, user_id: String },
-    /// The local player left the instance (`OnPlayerLeftRoom`), e.g. before moving on.
-    LeftInstance,
     AvatarChanged { player: String, avatar: String },
 }
 
@@ -76,9 +74,8 @@ fn parse_behaviour(message: &str) -> Option<Event> {
         let (name, user_id) = name_and_user_id(rest)?;
         return Some(Event::PlayerJoined { name, user_id });
     }
-    if message == "OnPlayerLeftRoom" {
-        return Some(Event::LeftInstance);
-    }
+    // Note: "OnPlayerLeftRoom" is logged whenever *anyone* leaves (next to their
+    // "OnPlayerLeft" line), so it says nothing about the local player and is ignored.
     if let Some(rest) = message.strip_prefix("OnPlayerLeft ") {
         let (name, user_id) = name_and_user_id(rest)?;
         return Some(Event::PlayerLeft { name, user_id });
@@ -158,7 +155,7 @@ mod tests {
             Event::PlayerLeft { name: "Some Body".into(), user_id: "usr_1234".into() }
         );
         assert!(parse_line("2026.11.03 09:29:39 Debug      -  [Behaviour] OnPlayerJoinComplete Some Body").is_none());
-        assert_eq!(event("2026.11.04 21:05:27 Debug      -  [Behaviour] OnPlayerLeftRoom"), Event::LeftInstance);
+        assert!(parse_line("2026.11.04 21:05:27 Debug      -  [Behaviour] OnPlayerLeftRoom").is_none(), "logged for anyone leaving");
     }
 
     #[test]

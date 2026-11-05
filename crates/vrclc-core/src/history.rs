@@ -179,6 +179,25 @@ impl History {
                 "#,
             )?;
         }
+        if version < 4 {
+            // Versions before 4 ended an instance whenever anyone left it. Forget what was
+            // imported from logs that are still on disk so they are read again correctly;
+            // logs VRChat already deleted keep their rows as they are.
+            let paths: Vec<String> = {
+                let mut stmt = conn.prepare("SELECT path FROM log_files")?;
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                rows.filter_map(|r| r.ok()).collect()
+            };
+            for path in paths.iter().filter(|p| Path::new(p).exists()) {
+                conn.execute("DELETE FROM feed WHERE instance_id IN (SELECT id FROM instances WHERE log_file = ?1)", [path])?;
+                conn.execute("DELETE FROM player_visits WHERE instance_id IN (SELECT id FROM instances WHERE log_file = ?1)", [path])?;
+                conn.execute("DELETE FROM instances WHERE log_file = ?1", [path])?;
+                conn.execute("DELETE FROM log_files WHERE path = ?1", [path])?;
+            }
+            // World names announced before their join line have no instance row to clean up.
+            conn.execute("DELETE FROM feed WHERE instance_id IS NULL AND kind = 'world'", [])?;
+            conn.pragma_update(None, "user_version", 4)?;
+        }
         Ok(History { conn })
     }
 
@@ -296,7 +315,6 @@ impl History {
                 "player_joined" => Some(Event::PlayerJoined { name: name.unwrap_or_default(), user_id: user_id.unwrap_or_default() }),
                 "player_left" => Some(Event::PlayerLeft { name: name.unwrap_or_default(), user_id: user_id.unwrap_or_default() }),
                 "avatar" => Some(Event::AvatarChanged { player: name.unwrap_or_default(), avatar: detail.unwrap_or_default() }),
-                "left_instance" => Some(Event::LeftInstance),
                 _ => None,
             };
             Ok(event.zip(parse_time(&time)).map(|(event, time)| FeedEvent { time, event }))
@@ -460,12 +478,6 @@ fn apply(tx: &Transaction<'_>, log_file: &str, ev: &TimedEvent) -> Result<()> {
         Event::AvatarChanged { player, avatar } => {
             feed(tx, &time, "avatar", open, None, Some(player), Some(avatar))?;
         }
-        Event::LeftInstance => {
-            if let Some(id) = open {
-                close_instance(tx, id, &time)?;
-                feed(tx, &time, "left_instance", Some(id), None, None, None)?;
-            }
-        }
     }
     Ok(())
 }
@@ -536,15 +548,14 @@ mod tests {
     }
 
     #[test]
-    fn leaving_the_room_closes_the_instance() {
+    fn someone_else_leaving_keeps_you_in_the_instance() {
         let mut h = History::open_in_memory().unwrap();
         let mut lines = SESSION.to_vec();
+        // VRChat logs this pair whenever any player leaves.
         lines.push("2026.11.03 09:40:00 Debug      -  [Behaviour] OnPlayerLeftRoom");
         h.record("log1", 100, &events(&lines)).unwrap();
-        assert!(h.current_instance("log1").unwrap().is_none());
-        let visit = &h.recent_instances(1).unwrap()[0];
-        assert_eq!(visit.left_at.map(fmt_time).as_deref(), Some("2026-11-03 09:40:00"));
-        assert!(h.players(visit.id, true).unwrap().is_empty());
+        let cur = h.current_instance("log1").unwrap().expect("still in the instance");
+        assert_eq!(h.players(cur.id, true).unwrap().len(), 1);
     }
 
     #[test]
@@ -572,6 +583,27 @@ mod tests {
         let (count, last) = h.times_met("usr_friend").unwrap();
         assert_eq!(count, 1);
         assert_eq!(last.map(fmt_time).as_deref(), Some("2026-11-03 09:30:00"));
+    }
+
+    #[test]
+    fn v4_migration_reimports_logs_still_on_disk() {
+        let dir = std::env::temp_dir().join(format!("vrclc-history-v4-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("history.sqlite3");
+        let kept = dir.join("output_log_kept.txt");
+        std::fs::write(&kept, "").unwrap();
+        let kept_key = kept.to_string_lossy().into_owned();
+        {
+            let mut h = History::open(&db).unwrap();
+            h.record(&kept_key, 100, &events(SESSION)).unwrap();
+            h.record("/gone/output_log_old.txt", 50, &events(SESSION)).unwrap();
+            h.conn.pragma_update(None, "user_version", 3).unwrap();
+        }
+        let h = History::open(&db).unwrap();
+        assert_eq!(h.imported_offset(&kept_key).unwrap(), 0, "to be read again");
+        assert_eq!(h.imported_offset("/gone/output_log_old.txt").unwrap(), 50, "kept as is");
+        assert_eq!(h.recent_instances(10).unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

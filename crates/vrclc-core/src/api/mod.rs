@@ -102,6 +102,10 @@ pub enum Login {
 const URI_COMPONENT: &AsciiSet =
     &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'!').remove(b'~').remove(b'*').remove(b'\'').remove(b'(').remove(b')');
 
+/// For instance locations in a path (`wrld_…:12345~region(eu)`): VRChat expects the `:`
+/// between world and instance as is, and rejects it percent-encoded ("malformed url").
+const LOCATION: &AsciiSet = &URI_COMPONENT.remove(b':');
+
 pub struct ApiClient {
     http: reqwest::Client,
     jar: Arc<Jar>,
@@ -230,9 +234,18 @@ impl ApiClient {
         let mut attempt = 0;
         loop {
             self.wait_turn().await;
-            let resp = build().send().await.map_err(ApiError::Network)?;
+            let request = build().build().map_err(ApiError::Network)?;
+            let what = format!("{} /{}", request.method(), request.url().path().trim_start_matches(self.base.path()));
+            let resp = match self.http.execute(request).await {
+                Ok(r) => r,
+                Err(e) => {
+                    crate::applog::warn(&format!("{what}: no response: {e}"));
+                    return Err(ApiError::Network(e));
+                }
+            };
             let status = resp.status();
             if status == StatusCode::TOO_MANY_REQUESTS {
+                crate::applog::warn(&format!("{what}: 429, slowing down"));
                 if attempt >= self.config.max_retries {
                     return Err(ApiError::RateLimited);
                 }
@@ -245,6 +258,7 @@ impl ApiClient {
                 return Ok(resp);
             }
             let message = error_message(resp).await;
+            crate::applog::warn(&format!("{what}: {} {message}", status.as_u16()));
             return Err(if status == StatusCode::UNAUTHORIZED {
                 ApiError::Unauthorized(message)
             } else {

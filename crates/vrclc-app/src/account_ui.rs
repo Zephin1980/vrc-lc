@@ -246,14 +246,21 @@ fn connect_callbacks(ui: &MainWindow) {
         } else {
             match vrclc_core::launch::launch_vrchat(Some(&location)) {
                 Ok(()) => toast(&ui, "Starting VRChat in that instance…"),
-                Err(e) => toast(&ui, &format!("Couldn't start VRChat: {e}")),
+                Err(e) => {
+                    vrclc_core::applog::warn(&format!("launching VRChat into {location}: {e}"));
+                    toast(&ui, &format!("Couldn't start VRChat: {e}"));
+                }
             }
         }
     });
-    ui.on_profile_invite(|| {
-        let target = with_state(|st| Some((st.profile.as_ref()?.user.id.clone(), st.my_location.borrow().clone()?))).flatten();
-        if let Some((user_id, location)) = target {
-            send(Command::InviteFriend { user_id, location });
+    let weak = ui.as_weak();
+    ui.on_profile_invite(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let target = with_state(|st| (st.profile.as_ref().map(|p| p.user.id.clone()), st.my_location.borrow().clone())).unwrap_or_default();
+        match target {
+            (Some(user_id), Some(location)) => send(Command::InviteFriend { user_id, location }),
+            (Some(_), None) => toast(&ui, "VRC-LC doesn't know which instance you're in yet. It reads that from VRChat's log once you join one."),
+            _ => {}
         }
     });
     ui.on_profile_request_invite(|| {
@@ -439,6 +446,7 @@ fn apply(ui: &MainWindow, update: Update) {
             ui.set_friend_log(ModelRc::new(VecModel::from(rows)));
         }
         Update::Problem(text) => {
+            vrclc_core::applog::warn(&text);
             ui.set_account_message(text.clone().into());
             toast(ui, &text);
         }
@@ -521,7 +529,7 @@ fn show_profile(ui: &MainWindow) {
             my_note: my_note.into(),
             is_friend: p.is_friend,
             can_join: joinable_location(p).is_some(),
-            can_invite: p.is_friend && st.my_location.borrow().is_some(),
+            can_invite: p.is_friend,
             can_request: p.is_friend && in_game,
         }
     })
