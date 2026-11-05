@@ -259,9 +259,19 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         }
         Command::RefreshFriends => refresh_friends(st, send).await,
         Command::SetStatus { status, description } => {
-            let Some(id) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            let Some(id) = st.me.as_ref().map(|m| m.id.clone()) else {
+                crate::applog::warn("set status: not signed in yet, nothing sent");
+                return send(Update::Problem("Not signed in yet.".into()));
+            };
             match st.api.set_status(&id, status, &description).await {
                 Ok(me) => {
+                    crate::applog::info(&format!(
+                        "set status: asked for {:?} {:?}; VRChat now reports {:?} {:?}",
+                        status.api_name(),
+                        description,
+                        me.status,
+                        me.status_description
+                    ));
                     let me = Box::new(me);
                     st.me = Some(me.clone());
                     send(Update::Me(me));

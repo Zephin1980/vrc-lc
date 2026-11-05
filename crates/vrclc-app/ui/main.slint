@@ -1,4 +1,4 @@
-import { ComboBox, Palette, TabWidget, VerticalBox } from "std-widgets.slint";
+import { ComboBox, Palette, ScrollView, TabWidget, VerticalBox } from "std-widgets.slint";
 import { EventRow, FriendRow, GroupView, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView } from "common.slint";
 import { InstancePage } from "instance.slint";
 import { FriendsPage } from "friends.slint";
@@ -333,7 +333,10 @@ export component MainWindow inherits Window {
             }
             Tab {
                 title: "Settings";
+                // Settings grow over time; scroll when the window is short.
+                ScrollView {
                 SettingsPage {
+                    width: parent.visible-width;
                     discord-enabled <=> root.discord-enabled;
                     discord-app-id <=> root.discord-app-id;
                     discord-show-private <=> root.discord-show-private;
@@ -355,6 +358,7 @@ export component MainWindow inherits Window {
                     changed => {
                         root.notifications-changed();
                     }
+                }
                 }
             }
             Tab {
