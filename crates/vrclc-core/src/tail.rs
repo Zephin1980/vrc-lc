@@ -19,8 +19,19 @@ impl LogTail {
         Self { path: path.into(), offset: 0, partial: Vec::new() }
     }
 
+    /// Starts `offset` bytes into the file, e.g. where an earlier import stopped.
+    pub fn from_offset(path: impl Into<PathBuf>, offset: u64) -> Self {
+        Self { path: path.into(), offset, partial: Vec::new() }
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Bytes fully handed out as lines so far. An unfinished last line isn't counted,
+    /// so resuming from here never loses or repeats a line.
+    pub fn consumed(&self) -> u64 {
+        self.offset - self.partial.len() as u64
     }
 
     /// Returns the complete lines written since the last call.
@@ -73,6 +84,10 @@ mod tests {
         write!(f, "ee\r\nfour\n").unwrap();
         f.flush().unwrap();
         assert_eq!(tail.poll().unwrap(), vec!["three", "four"]);
+        assert_eq!(tail.consumed(), 20);
+
+        let mut resumed = LogTail::from_offset(&path, 8);
+        assert_eq!(resumed.poll().unwrap(), vec!["three", "four"]);
 
         std::fs::remove_file(&path).unwrap();
     }

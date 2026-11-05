@@ -1,32 +1,22 @@
-//! Prints what VRC-LC reads from your newest VRChat log.
+//! Prints what VRC-LC reads from your VRChat logs, without touching the history database.
 //!
 //! cargo run -p vrclc-core --example summary
 
-use vrclc_core::{LogTail, Session, find_vrchat, parse_line};
+use vrclc_core::{History, Recorder, find_vrchat};
 
 fn main() {
-    let installs = find_vrchat();
-    let Some(install) = installs.first() else {
+    let Some(install) = find_vrchat().into_iter().next() else {
         eprintln!("No VRChat Proton prefix found.");
         std::process::exit(1);
     };
     println!("Prefix: {}", install.prefix.display());
-    let Some(log) = install.latest_log() else {
-        eprintln!("No VRChat logs in {}", install.log_dir().display());
-        std::process::exit(1);
-    };
-    println!("Log:    {}", log.display());
+    println!("Logs:   {}", install.log_files().len());
 
-    let mut session = Session::new();
-    let lines = LogTail::new(&log).poll().expect("read log");
-    let mut events = 0;
-    for ev in lines.iter().filter_map(|l| parse_line(l)) {
-        events += 1;
-        session.apply(&ev);
-    }
-    println!("Lines:  {}, tracked events: {events}\n", lines.len());
+    let mut rec = Recorder::new(History::open_in_memory().expect("in-memory database"), install);
+    let events = rec.sync().expect("import logs");
+    println!("Tracked events: {events}\n");
 
-    for inst in &session.instances {
+    for inst in rec.history.recent_instances(50).expect("read history") {
         println!(
             "{}  {}  ({}, region {})",
             inst.joined_at.format("%Y-%m-%d %H:%M"),
@@ -34,7 +24,7 @@ fn main() {
             inst.location.access,
             inst.location.region.as_deref().unwrap_or("?"),
         );
-        for p in &inst.players {
+        for p in rec.history.players(inst.id, false).expect("read players") {
             println!("    {}  {}", p.joined_at.format("%H:%M:%S"), p.name);
         }
     }

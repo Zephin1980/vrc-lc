@@ -4,75 +4,59 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use chrono::{Local, NaiveDateTime};
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use vrclc_core::process::vrchat_running;
-use vrclc_core::{Event, LogTail, Session, Settings, Theme, VrchatInstall, find_vrchat, parse_line};
+use vrclc_core::{Event, History, InstanceVisit, Recorder, Settings, Theme, find_vrchat};
 
 slint::include_modules!();
 
-/// How many game-log rows to keep on screen.
+/// How many game-log rows to show.
 const MAX_EVENTS: usize = 500;
 
 struct App {
-    install: Option<VrchatInstall>,
-    tail: Option<LogTail>,
-    session: Session,
-    /// Newest first.
-    events: Vec<EventRow>,
+    recorder: Option<Recorder>,
     running: bool,
+    first_poll: bool,
     error: Option<String>,
+    /// Set when the history file couldn't be opened and history lives in memory only.
+    history_warning: Option<String>,
 }
 
 impl App {
     fn new() -> Self {
-        Self {
-            install: find_vrchat().into_iter().next(),
-            tail: None,
-            session: Session::new(),
-            events: Vec::new(),
-            running: false,
-            error: None,
-        }
+        let mut history_warning = None;
+        let history = match History::default_path().map(|p| (History::open(&p), p)) {
+            Some((Ok(h), _)) => h,
+            Some((Err(e), p)) => {
+                history_warning = Some(format!("History isn't being saved ({}: {e})", p.display()));
+                History::open_in_memory().expect("in-memory database")
+            }
+            None => {
+                history_warning = Some("History isn't being saved (no home folder)".into());
+                History::open_in_memory().expect("in-memory database")
+            }
+        };
+        let recorder = find_vrchat().into_iter().next().map(|install| Recorder::new(history, install));
+        Self { recorder, running: false, first_poll: true, error: None, history_warning }
     }
 
-    /// Reads anything new. Returns true if the window needs redrawing.
+    /// Imports anything new. Returns true if the window needs redrawing.
     fn poll(&mut self) -> bool {
-        let mut changed = false;
-
+        let mut changed = std::mem::take(&mut self.first_poll);
         let running = vrchat_running();
         if running != self.running {
             self.running = running;
             changed = true;
         }
-
-        let Some(install) = &self.install else { return changed };
-
-        // VRChat starts a new log file each time it launches.
-        if let Some(latest) = install.latest_log() {
-            if self.tail.as_ref().map(|t| t.path()) != Some(latest.as_path()) {
-                if self.tail.is_some() {
-                    self.session.end_of_log();
-                }
-                self.tail = Some(LogTail::new(latest));
-                changed = true;
-            }
-        }
-        let Some(tail) = &mut self.tail else { return changed };
-
-        match tail.poll() {
-            Ok(lines) => {
+        let Some(rec) = &mut self.recorder else { return changed };
+        match rec.sync() {
+            Ok(n) => {
+                changed |= n > 0 || self.error.is_some();
                 self.error = None;
-                for ev in lines.iter().filter_map(|l| parse_line(l)) {
-                    self.session.apply(&ev);
-                    if let Some(text) = describe(&ev.event) {
-                        self.events.insert(0, EventRow { time: ev.time.format("%H:%M").to_string().into(), text: text.into() });
-                    }
-                    changed = true;
-                }
-                self.events.truncate(MAX_EVENTS);
             }
             Err(e) => {
-                let msg = format!("Can't read the log: {e}");
+                let msg = e.to_string();
                 changed |= self.error.as_deref() != Some(msg.as_str());
                 self.error = Some(msg);
             }
@@ -80,12 +64,20 @@ impl App {
         changed
     }
 
-    fn show(&self, ui: &MainWindow) {
-        // While VRChat is closed, the newest log describes the last session, not the present.
-        let instance = if self.running { self.session.current() } else { self.session.instances.last() };
+    /// The instance to show: the live one while VRChat runs, otherwise the last one visited.
+    fn shown_instance(&self, rec: &Recorder) -> Option<InstanceVisit> {
+        if self.running {
+            let key = rec.current_log_key()?;
+            rec.history.current_instance(&key).ok().flatten()
+        } else {
+            rec.history.recent_instances(1).ok()?.into_iter().next()
+        }
+    }
 
+    fn show(&self, ui: &MainWindow) {
+        let instance = self.recorder.as_ref().and_then(|rec| Some((rec, self.shown_instance(rec)?)));
         match instance {
-            Some(inst) => {
+            Some((rec, inst)) => {
                 let name = inst.world_name.as_deref().unwrap_or("Unknown world");
                 let title = if self.running { name.to_string() } else { format!("Last visited: {name}") };
                 ui.set_world_name(title.into());
@@ -99,10 +91,11 @@ impl App {
                     )
                     .into(),
                 );
-                let label = if self.running { "Players here" } else { "Players at the end" };
-                ui.set_players_title(format!("{label} ({})", inst.players.len()).into());
-                let rows: Vec<PlayerRow> = inst
-                    .players
+                // While VRChat runs, list who is here now; afterwards, everyone who was there.
+                let players = rec.history.players(inst.id, self.running).unwrap_or_default();
+                let label = if self.running { "Players here" } else { "Players seen" };
+                ui.set_players_title(format!("{label} ({})", players.len()).into());
+                let rows: Vec<PlayerRow> = players
                     .iter()
                     .map(|p| PlayerRow { name: p.name.clone().into(), since: p.joined_at.format("%H:%M").to_string().into() })
                     .collect();
@@ -116,39 +109,57 @@ impl App {
             }
         }
 
-        ui.set_events(ModelRc::new(VecModel::from(self.events.clone())));
+        let events: Vec<EventRow> = self
+            .recorder
+            .as_ref()
+            .and_then(|rec| rec.history.recent_feed(MAX_EVENTS).ok())
+            .unwrap_or_default()
+            .iter()
+            .map(|f| EventRow { time: short_time(f.time).into(), text: describe(&f.event).into() })
+            .collect();
+        ui.set_events(ModelRc::new(VecModel::from(events)));
         ui.set_status(self.status().into());
     }
 
     fn status(&self) -> String {
         if let Some(err) = &self.error {
-            return err.clone();
+            return format!("Problem: {err}");
         }
-        let Some(install) = &self.install else {
+        let Some(rec) = &self.recorder else {
             return "VRChat not found. Install it through Steam with Proton, then restart VRC-LC.".into();
         };
-        let file = self
-            .tail
-            .as_ref()
-            .and_then(|t| t.path().file_name())
-            .map(|n| n.to_string_lossy().into_owned());
-        match (self.running, file) {
+        let file = rec.current_log().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let base = match (self.running, file) {
             (true, Some(f)) => format!("VRChat is running · reading {f}"),
-            (false, Some(f)) => format!("VRChat isn't running · showing {f}"),
-            (_, None) => format!("No VRChat logs yet in {}", install.log_dir().display()),
+            (false, Some(_)) => "VRChat isn't running · showing your history".to_string(),
+            (_, None) => format!("No VRChat logs yet in {}", rec.install().log_dir().display()),
+        };
+        match &self.history_warning {
+            Some(w) => format!("{base} · {w}"),
+            None => base,
         }
     }
 }
 
-/// One line of text for the game log, or `None` for events not shown there.
-fn describe(event: &Event) -> Option<String> {
-    Some(match event {
-        Event::JoiningInstance(loc) => format!("Joining an instance ({})", loc.access),
+/// "14:05" for today, "Nov 3 14:05" for earlier days.
+fn short_time(t: NaiveDateTime) -> String {
+    if t.date() == Local::now().date_naive() {
+        t.format("%H:%M").to_string()
+    } else {
+        t.format("%b %-d %H:%M").to_string()
+    }
+}
+
+/// One line of text for the game log.
+fn describe(event: &Event) -> String {
+    match event {
+        Event::JoiningInstance(loc) => format!("Joined an instance ({})", loc.access),
         Event::EnteredWorld { name } => format!("World: {name}"),
         Event::PlayerJoined { name, .. } => format!("{name} joined"),
         Event::PlayerLeft { name, .. } => format!("{name} left"),
         Event::AvatarChanged { player, avatar } => format!("{player} switched to avatar {avatar}"),
-    })
+        Event::LeftInstance => "Left the instance".to_string(),
+    }
 }
 
 fn theme_index(theme: Theme) -> i32 {

@@ -1,0 +1,492 @@
+//! The history database: every instance visited, who was there, and the game-log feed.
+//!
+//! VRChat deletes its own logs after a short time, so VRC-LC copies what matters into
+//! SQLite (`$XDG_DATA_HOME/vrc-lc/history.sqlite3`). Each log file is imported once, from
+//! where the last import stopped, so reopening the app never duplicates anything.
+//!
+//! This is the single place where log events become state; the UI reads from here.
+
+use std::path::{Path, PathBuf};
+
+use chrono::NaiveDateTime;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+use crate::location::Location;
+use crate::log::{Event, TimedEvent};
+
+pub type Result<T> = rusqlite::Result<T>;
+
+const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+
+fn fmt_time(t: NaiveDateTime) -> String {
+    t.format(TIME_FORMAT).to_string()
+}
+
+fn parse_time(s: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(s, TIME_FORMAT).ok()
+}
+
+/// One visit to an instance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstanceVisit {
+    pub id: i64,
+    pub location: Location,
+    pub world_name: Option<String>,
+    pub joined_at: NaiveDateTime,
+    pub left_at: Option<NaiveDateTime>,
+}
+
+/// One player's time in an instance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerVisit {
+    pub user_id: String,
+    pub name: String,
+    pub joined_at: NaiveDateTime,
+    pub left_at: Option<NaiveDateTime>,
+}
+
+/// One row of the game-log feed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeedEvent {
+    pub time: NaiveDateTime,
+    pub event: Event,
+}
+
+pub struct History {
+    conn: Connection,
+}
+
+impl History {
+    pub fn default_path() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+        Some(base.join("vrc-lc/history.sqlite3"))
+    }
+
+    pub fn open(path: &Path) -> Result<History> {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<History> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<History> {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version < 1 {
+            conn.execute_batch(
+                r#"
+                CREATE TABLE log_files (
+                    path               TEXT PRIMARY KEY,
+                    imported_offset    INTEGER NOT NULL DEFAULT 0,
+                    pending_world_name TEXT,
+                    ended              INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE instances (
+                    id            INTEGER PRIMARY KEY,
+                    log_file      TEXT NOT NULL REFERENCES log_files(path),
+                    location      TEXT NOT NULL,
+                    world_id      TEXT NOT NULL,
+                    instance_name TEXT NOT NULL,
+                    access        TEXT NOT NULL,
+                    owner_id      TEXT,
+                    region        TEXT,
+                    world_name    TEXT,
+                    joined_at     TEXT NOT NULL,
+                    left_at       TEXT
+                );
+                CREATE INDEX instances_by_time ON instances(joined_at);
+                CREATE INDEX instances_by_world ON instances(world_id);
+                CREATE TABLE player_visits (
+                    id          INTEGER PRIMARY KEY,
+                    instance_id INTEGER NOT NULL REFERENCES instances(id),
+                    user_id     TEXT NOT NULL,
+                    name        TEXT NOT NULL,
+                    joined_at   TEXT NOT NULL,
+                    left_at     TEXT
+                );
+                CREATE INDEX player_visits_by_user ON player_visits(user_id);
+                CREATE INDEX player_visits_by_instance ON player_visits(instance_id);
+                CREATE TABLE feed (
+                    id          INTEGER PRIMARY KEY,
+                    time        TEXT NOT NULL,
+                    kind        TEXT NOT NULL,
+                    instance_id INTEGER REFERENCES instances(id),
+                    user_id     TEXT,
+                    name        TEXT,
+                    detail      TEXT
+                );
+                CREATE INDEX feed_by_time ON feed(time);
+                PRAGMA user_version = 1;
+                "#,
+            )?;
+        }
+        Ok(History { conn })
+    }
+
+    /// How many bytes of `log_file` are already imported.
+    pub fn imported_offset(&self, log_file: &str) -> Result<u64> {
+        let off: Option<i64> = self
+            .conn
+            .query_row("SELECT imported_offset FROM log_files WHERE path = ?1", [log_file], |r| r.get(0))
+            .optional()?;
+        Ok(off.unwrap_or(0) as u64)
+    }
+
+    /// Records events read from `log_file`, which now has `end_offset` bytes imported.
+    /// All-or-nothing: on error, nothing is stored and the offset doesn't move.
+    pub fn record(&mut self, log_file: &str, end_offset: u64, events: &[TimedEvent]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("INSERT OR IGNORE INTO log_files(path) VALUES (?1)", [log_file])?;
+        for ev in events {
+            apply(&tx, log_file, ev)?;
+        }
+        tx.execute("UPDATE log_files SET imported_offset = ?2 WHERE path = ?1", params![log_file, end_offset as i64])?;
+        tx.commit()
+    }
+
+    /// Marks a log file as finished (VRChat closed or restarted): its open instance and
+    /// player visits end at the time of the last thing that happened in it.
+    pub fn end_log(&mut self, log_file: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let last: Option<String> = tx
+            .query_row(
+                "SELECT MAX(t) FROM (
+                    SELECT MAX(joined_at) AS t FROM instances WHERE log_file = ?1
+                    UNION ALL
+                    SELECT MAX(pv.joined_at) FROM player_visits pv JOIN instances i ON i.id = pv.instance_id WHERE i.log_file = ?1
+                    UNION ALL
+                    SELECT MAX(f.time) FROM feed f JOIN instances i ON i.id = f.instance_id WHERE i.log_file = ?1
+                )",
+                [log_file],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(last) = last {
+            if let Some(id) = open_instance(&tx, log_file)? {
+                close_instance(&tx, id, &last)?;
+            }
+        }
+        tx.execute("UPDATE log_files SET ended = 1 WHERE path = ?1", [log_file])?;
+        tx.commit()
+    }
+
+    pub fn is_ended(&self, log_file: &str) -> Result<bool> {
+        let ended: Option<bool> =
+            self.conn.query_row("SELECT ended FROM log_files WHERE path = ?1", [log_file], |r| r.get(0)).optional()?;
+        Ok(ended.unwrap_or(false))
+    }
+
+    /// The instance the player is in according to `log_file`, if one is still open.
+    pub fn current_instance(&self, log_file: &str) -> Result<Option<InstanceVisit>> {
+        self.conn
+            .query_row(
+                &format!("{INSTANCE_SELECT} WHERE log_file = ?1 AND left_at IS NULL ORDER BY id DESC LIMIT 1"),
+                [log_file],
+                instance_from_row,
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    /// Instances visited, newest first.
+    pub fn recent_instances(&self, limit: usize) -> Result<Vec<InstanceVisit>> {
+        let mut stmt = self.conn.prepare(&format!("{INSTANCE_SELECT} ORDER BY joined_at DESC, id DESC LIMIT ?1"))?;
+        let rows = stmt.query_map([limit as i64], instance_from_row)?;
+        rows.filter_map(|r| r.transpose()).collect()
+    }
+
+    /// Players in an instance. With `only_present`, just those who haven't left.
+    pub fn players(&self, instance_id: i64, only_present: bool) -> Result<Vec<PlayerVisit>> {
+        let sql = if only_present {
+            "SELECT user_id, name, joined_at, left_at FROM player_visits WHERE instance_id = ?1 AND left_at IS NULL ORDER BY joined_at, id"
+        } else {
+            "SELECT user_id, name, joined_at, left_at FROM player_visits WHERE instance_id = ?1 ORDER BY joined_at, id"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map([instance_id], |r| {
+            let joined: String = r.get(2)?;
+            let left: Option<String> = r.get(3)?;
+            Ok(PlayerVisit {
+                user_id: r.get(0)?,
+                name: r.get(1)?,
+                joined_at: parse_time(&joined).unwrap_or_default(),
+                left_at: left.as_deref().and_then(parse_time),
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// The game-log feed, newest first.
+    pub fn recent_feed(&self, limit: usize) -> Result<Vec<FeedEvent>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.time, f.kind, f.user_id, f.name, f.detail, i.location
+             FROM feed f LEFT JOIN instances i ON i.id = f.instance_id
+             ORDER BY f.time DESC, f.id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit as i64], |r| {
+            let time: String = r.get(0)?;
+            let kind: String = r.get(1)?;
+            let user_id: Option<String> = r.get(2)?;
+            let name: Option<String> = r.get(3)?;
+            let detail: Option<String> = r.get(4)?;
+            let location: Option<String> = r.get(5)?;
+            let event = match kind.as_str() {
+                "join_instance" => location.as_deref().and_then(Location::parse).map(Event::JoiningInstance),
+                "world" => detail.map(|name| Event::EnteredWorld { name }),
+                "player_joined" => Some(Event::PlayerJoined { name: name.unwrap_or_default(), user_id: user_id.unwrap_or_default() }),
+                "player_left" => Some(Event::PlayerLeft { name: name.unwrap_or_default(), user_id: user_id.unwrap_or_default() }),
+                "avatar" => Some(Event::AvatarChanged { player: name.unwrap_or_default(), avatar: detail.unwrap_or_default() }),
+                "left_instance" => Some(Event::LeftInstance),
+                _ => None,
+            };
+            Ok(event.zip(parse_time(&time)).map(|(event, time)| FeedEvent { time, event }))
+        })?;
+        rows.filter_map(|r| r.transpose()).collect()
+    }
+}
+
+const INSTANCE_SELECT: &str =
+    "SELECT id, location, world_name, joined_at, left_at FROM instances";
+
+fn instance_from_row(r: &rusqlite::Row<'_>) -> Result<Option<InstanceVisit>> {
+    let location: String = r.get(1)?;
+    let joined: String = r.get(3)?;
+    let left: Option<String> = r.get(4)?;
+    let (Some(location), Some(joined_at)) = (Location::parse(&location), parse_time(&joined)) else {
+        return Ok(None);
+    };
+    Ok(Some(InstanceVisit {
+        id: r.get(0)?,
+        location,
+        world_name: r.get(2)?,
+        joined_at,
+        left_at: left.as_deref().and_then(parse_time),
+    }))
+}
+
+fn open_instance(tx: &Transaction<'_>, log_file: &str) -> Result<Option<i64>> {
+    tx.query_row(
+        "SELECT id FROM instances WHERE log_file = ?1 AND left_at IS NULL ORDER BY id DESC LIMIT 1",
+        [log_file],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+fn close_instance(tx: &Transaction<'_>, id: i64, time: &str) -> Result<()> {
+    tx.execute("UPDATE instances SET left_at = ?2 WHERE id = ?1 AND left_at IS NULL", params![id, time])?;
+    tx.execute("UPDATE player_visits SET left_at = ?2 WHERE instance_id = ?1 AND left_at IS NULL", params![id, time])?;
+    Ok(())
+}
+
+fn feed(tx: &Transaction<'_>, time: &str, kind: &str, instance: Option<i64>, user_id: Option<&str>, name: Option<&str>, detail: Option<&str>) -> Result<()> {
+    tx.execute(
+        "INSERT INTO feed(time, kind, instance_id, user_id, name, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![time, kind, instance, user_id, name, detail],
+    )?;
+    Ok(())
+}
+
+fn apply(tx: &Transaction<'_>, log_file: &str, ev: &TimedEvent) -> Result<()> {
+    let time = fmt_time(ev.time);
+    let open = open_instance(tx, log_file)?;
+    match &ev.event {
+        Event::JoiningInstance(loc) => {
+            if let Some(id) = open {
+                close_instance(tx, id, &time)?;
+            }
+            let pending: Option<String> = tx
+                .query_row("SELECT pending_world_name FROM log_files WHERE path = ?1", [log_file], |r| r.get(0))
+                .optional()?
+                .flatten();
+            tx.execute(
+                "INSERT INTO instances(log_file, location, world_id, instance_name, access, owner_id, region, world_name, joined_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    log_file,
+                    loc.raw,
+                    loc.world_id,
+                    loc.instance_name,
+                    loc.access.to_string(),
+                    loc.owner_id,
+                    loc.region,
+                    pending,
+                    time
+                ],
+            )?;
+            let id = tx.last_insert_rowid();
+            tx.execute("UPDATE log_files SET pending_world_name = NULL WHERE path = ?1", [log_file])?;
+            feed(tx, &time, "join_instance", Some(id), None, None, None)?;
+        }
+        Event::EnteredWorld { name } => {
+            let current: Option<(i64, Option<String>)> = match open {
+                Some(id) => Some(tx.query_row("SELECT id, world_name FROM instances WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?),
+                None => None,
+            };
+            match current {
+                // The name arrived after the join line.
+                Some((id, None)) => {
+                    tx.execute("UPDATE instances SET world_name = ?2 WHERE id = ?1", params![id, name])?;
+                    feed(tx, &time, "world", Some(id), None, None, Some(name))?;
+                }
+                // A repeat of the current world's name.
+                Some((_, Some(existing))) if &existing == name => {}
+                // The next world's name, before its join line.
+                _ => {
+                    tx.execute("UPDATE log_files SET pending_world_name = ?2 WHERE path = ?1", params![log_file, name])?;
+                    feed(tx, &time, "world", None, None, None, Some(name))?;
+                }
+            }
+        }
+        Event::PlayerJoined { name, user_id } => {
+            if let Some(id) = open {
+                let already: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM player_visits WHERE instance_id = ?1 AND user_id = ?2 AND left_at IS NULL)",
+                    params![id, user_id],
+                    |r| r.get(0),
+                )?;
+                if !already {
+                    tx.execute(
+                        "INSERT INTO player_visits(instance_id, user_id, name, joined_at) VALUES (?1, ?2, ?3, ?4)",
+                        params![id, user_id, name, time],
+                    )?;
+                    feed(tx, &time, "player_joined", Some(id), Some(user_id), Some(name), None)?;
+                }
+            }
+        }
+        Event::PlayerLeft { name, user_id } => {
+            if let Some(id) = open {
+                let changed = tx.execute(
+                    "UPDATE player_visits SET left_at = ?3 WHERE instance_id = ?1 AND user_id = ?2 AND left_at IS NULL",
+                    params![id, user_id, time],
+                )?;
+                if changed > 0 {
+                    feed(tx, &time, "player_left", Some(id), Some(user_id), Some(name), None)?;
+                }
+            }
+        }
+        Event::AvatarChanged { player, avatar } => {
+            feed(tx, &time, "avatar", open, None, Some(player), Some(avatar))?;
+        }
+        Event::LeftInstance => {
+            if let Some(id) = open {
+                close_instance(tx, id, &time)?;
+                feed(tx, &time, "left_instance", Some(id), None, None, None)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::parse_line;
+
+    fn events(lines: &[&str]) -> Vec<TimedEvent> {
+        lines.iter().filter_map(|l| parse_line(l)).collect()
+    }
+
+    const SESSION: &[&str] = &[
+        "2026.11.03 09:29:28 Debug      -  [Behaviour] Entering Room: Test World",
+        "2026.11.03 09:29:28 Debug      -  [Behaviour] Joining wrld_a:1~private(usr_me)~region(us)",
+        "2026.11.03 09:29:28 Debug      -  [Behaviour] Joining or Creating Room: Test World",
+        "2026.11.03 09:29:39 Debug      -  [Behaviour] OnPlayerJoined Me (usr_me)",
+        "2026.11.03 09:30:00 Debug      -  [Behaviour] OnPlayerJoined Friend (usr_friend)",
+        "2026.11.03 09:30:00 Debug      -  [Behaviour] OnPlayerJoined Friend (usr_friend)",
+        "2026.11.03 09:31:00 Debug      -  [Behaviour] Switching Friend to avatar Fox",
+        "2026.11.03 09:35:00 Debug      -  [Behaviour] OnPlayerLeft Friend (usr_friend)",
+    ];
+
+    #[test]
+    fn records_a_session() {
+        let mut h = History::open_in_memory().unwrap();
+        h.record("log1", 100, &events(SESSION)).unwrap();
+
+        let cur = h.current_instance("log1").unwrap().unwrap();
+        // "Entering Room" came before "Joining", as in a real log.
+        assert_eq!(cur.world_name.as_deref(), Some("Test World"));
+        let present = h.players(cur.id, true).unwrap();
+        assert_eq!(present.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Me"]);
+        let all = h.players(cur.id, false).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all[1].left_at.is_some());
+
+        let feed = h.recent_feed(10).unwrap();
+        assert_eq!(feed.len(), 6, "{feed:#?}");
+        assert!(matches!(feed[0].event, Event::PlayerLeft { .. }));
+        assert_eq!(h.imported_offset("log1").unwrap(), 100);
+    }
+
+    #[test]
+    fn import_resumes_across_calls_and_handles_name_after_join() {
+        let mut h = History::open_in_memory().unwrap();
+        h.record("log1", 10, &events(&SESSION[..2])).unwrap();
+        h.record("log1", 20, &events(&SESSION[2..])).unwrap();
+        let cur = h.current_instance("log1").unwrap().unwrap();
+        assert_eq!(cur.world_name.as_deref(), Some("Test World"));
+
+        h.record(
+            "log1",
+            30,
+            &events(&[
+                "2026.11.03 10:00:00 Debug      -  [Behaviour] Joining wrld_b:2~hidden(usr_x)",
+                "2026.11.03 10:00:01 Debug      -  [Behaviour] Joining or Creating Room: Second",
+            ]),
+        )
+        .unwrap();
+        let visits = h.recent_instances(10).unwrap();
+        assert_eq!(visits.len(), 2);
+        assert_eq!(visits[0].world_name.as_deref(), Some("Second"));
+        assert_eq!(visits[1].left_at.map(fmt_time).as_deref(), Some("2026-11-03 10:00:00"));
+        // Everyone still in the old instance left with the player.
+        assert!(h.players(visits[1].id, true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn leaving_the_room_closes_the_instance() {
+        let mut h = History::open_in_memory().unwrap();
+        let mut lines = SESSION.to_vec();
+        lines.push("2026.11.03 09:40:00 Debug      -  [Behaviour] OnPlayerLeftRoom");
+        h.record("log1", 100, &events(&lines)).unwrap();
+        assert!(h.current_instance("log1").unwrap().is_none());
+        let visit = &h.recent_instances(1).unwrap()[0];
+        assert_eq!(visit.left_at.map(fmt_time).as_deref(), Some("2026-11-03 09:40:00"));
+        assert!(h.players(visit.id, true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ending_a_log_closes_the_open_instance() {
+        let mut h = History::open_in_memory().unwrap();
+        h.record("log1", 100, &events(SESSION)).unwrap();
+        h.end_log("log1").unwrap();
+        assert!(h.current_instance("log1").unwrap().is_none());
+        assert!(h.is_ended("log1").unwrap());
+        let visit = &h.recent_instances(1).unwrap()[0];
+        assert_eq!(visit.left_at.map(fmt_time).as_deref(), Some("2026-11-03 09:35:00"));
+    }
+
+    #[test]
+    fn survives_reopening_the_file() {
+        let path = std::env::temp_dir().join(format!("vrclc-history-test-{}.sqlite3", std::process::id()));
+        {
+            let mut h = History::open(&path).unwrap();
+            h.record("log1", 100, &events(SESSION)).unwrap();
+        }
+        let h = History::open(&path).unwrap();
+        assert_eq!(h.imported_offset("log1").unwrap(), 100);
+        assert_eq!(h.recent_instances(10).unwrap().len(), 1);
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+        }
+    }
+}

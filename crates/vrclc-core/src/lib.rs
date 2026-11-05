@@ -4,17 +4,19 @@
 //! the player is and who is with them. Frontends (the desktop app, the VR overlay, a
 //! CLI) build on this crate.
 
+pub mod history;
 pub mod location;
 pub mod log;
 pub mod process;
-pub mod session;
+pub mod recorder;
 pub mod settings;
 pub mod steam;
 pub mod tail;
 
 pub use location::{Access, Location};
 pub use log::{Event, TimedEvent, parse_line};
-pub use session::{Instance, Player, Session};
+pub use history::{FeedEvent, History, InstanceVisit, PlayerVisit};
+pub use recorder::{RecordError, Recorder};
 pub use settings::{Settings, Theme};
 pub use steam::{VrchatInstall, find_vrchat};
 pub use tail::LogTail;
