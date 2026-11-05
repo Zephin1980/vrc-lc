@@ -69,6 +69,22 @@ export struct WorldView {
     is-favorite: bool,
 }
 
+// Everything the group panel shows.
+export struct GroupView {
+    open: bool,
+    name: string,
+    code: string,
+    stats: string,
+    description: string,
+    representing: bool,
+    posts: [ResultRow],
+    members: [ResultRow],
+    more-members: bool,
+    // False when you can't see the ban list (no moderation rights).
+    can-moderate: bool,
+    bans: [ResultRow],
+}
+
 // A small coloured dot for a VRChat status.
 export component StatusDot inherits Rectangle {
     in property <string> status;

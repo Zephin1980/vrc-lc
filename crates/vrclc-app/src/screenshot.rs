@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{EventRow, FriendRow, MainWindow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView};
+use crate::{EventRow, FriendRow, GroupView, MainWindow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -26,6 +26,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let dark = args.iter().any(|a| a == "--dark");
     let with_profile = args.iter().any(|a| a == "--profile");
     let with_world = args.iter().any(|a| a == "--world");
+    let with_group = args.iter().any(|a| a == "--group");
     let account_state: i32 = args.iter().position(|a| a == "--account").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(2);
 
     let (w, h) = (900u32, 600u32);
@@ -35,6 +36,22 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = MainWindow::new()?;
     fill_sample(&ui);
+    if with_group {
+        let rows = |v: Vec<(&str, &str)>| ModelRc::new(VecModel::from(v.into_iter().map(|(t, d)| ResultRow { title: t.into(), detail: d.into() }).collect::<Vec<_>>()));
+        ui.set_group(GroupView {
+            open: true,
+            name: "Example Club".into(),
+            code: "CLUB.1234".into(),
+            stats: "42 members, 7 online".into(),
+            description: "A made-up group for the screenshot.".into(),
+            representing: false,
+            posts: rows(vec![("Nov 1 · Movie night", "Friday at 8, the usual cabin")]),
+            members: rows(vec![("Example Friend", "Joined Jan 1, 2026"), ("Sleepy", "Joined Mar 3, 2026")]),
+            more_members: true,
+            can_moderate: true,
+            bans: rows(vec![("Rule Breaker", "Banned Oct 2, 2026")]),
+        });
+    }
     if with_world {
         ui.set_world(WorldView {
             open: true,
@@ -154,6 +171,10 @@ fn fill_sample(ui: &MainWindow) {
     ])));
     ui.set_my_avatars(ModelRc::new(VecModel::from(vec![ResultRow { title: "Example Avatar".into(), detail: "Private".into() }])));
     ui.set_fav_avatars(ModelRc::new(VecModel::from(vec![ResultRow { title: "Borrowed Look".into(), detail: "Avatars 1 · by Someone Else".into() }])));
+    ui.set_my_groups(ModelRc::new(VecModel::from(vec![
+        ResultRow { title: "Example Club".into(), detail: "CLUB.1234 · 42 members · on your profile".into() },
+        ResultRow { title: "Builders Guild".into(), detail: "BUILD.0042 · 310 members".into() },
+    ])));
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));

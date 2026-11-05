@@ -8,8 +8,8 @@ use chrono::{Local, NaiveDateTime};
 use tokio::sync::mpsc;
 
 use crate::api::{
-    ApiClient, ApiConfig, ApiError, Avatar, CurrentUser, Favorite, FavoriteGroup, FavoriteKind, FavoritedThing, LimitedUser, LimitedWorld, Login,
-    NewInstanceAccess, Status, TwoFactorMethod, World,
+    ApiClient, ApiConfig, ApiError, Avatar, CurrentUser, Favorite, FavoriteGroup, FavoriteKind, FavoritedThing, Group, GroupMember, GroupPost,
+    LimitedUser, LimitedWorld, Login, MyGroup, NewInstanceAccess, Status, TwoFactorMethod, World,
 };
 use crate::friend_history::{FriendLogEntry, FriendSnapshot};
 use crate::history::History;
@@ -46,6 +46,14 @@ pub enum Command {
     /// Removes a favorite by its own ID (`fvrt_…`).
     RemoveFavorite { favorite_id: String },
     LoadMyAvatars,
+    LoadMyGroups,
+    LoadGroup { group_id: String },
+    LoadMoreMembers { group_id: String, offset: usize },
+    BanFromGroup { group_id: String, user_id: String },
+    UnbanFromGroup { group_id: String, user_id: String },
+    /// Bans every listed user who isn't banned already, one at a time.
+    ImportBans { group_id: String, user_ids: Vec<String> },
+    RepresentGroup { group_id: String, on: bool },
     SelectAvatar { avatar_id: String },
     CreateInstance { world_id: String, access: NewInstanceAccess, region: String },
     /// Where you are now, for Discord Rich Presence (`None`: not in a world).
@@ -83,10 +91,26 @@ pub enum Update {
     WorldInfo(Box<World>),
     Favorites(Box<FavoritesView>),
     MyAvatars(Vec<Avatar>),
+    MyGroups(Vec<MyGroup>),
+    GroupDetail(Box<GroupDetail>),
+    /// More members for an open group, starting at `offset`.
+    GroupMembers { group_id: String, offset: usize, members: Vec<GroupMember> },
+    /// The group's ban list changed (`None`: you can't see it).
+    GroupBans { group_id: String, bans: Option<Vec<GroupMember>> },
     /// A new instance was started; join it at `location`.
     InstanceCreated { location: String },
     /// Something went wrong but the account is still usable.
     Problem(String),
+}
+
+/// One group's page.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GroupDetail {
+    pub group: Group,
+    pub posts: Vec<GroupPost>,
+    pub members: Vec<GroupMember>,
+    /// `None` when you don't have the right to see bans.
+    pub bans: Option<Vec<GroupMember>>,
 }
 
 /// All favorites, for the Favorites and Avatars tabs.
@@ -320,6 +344,72 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             st.discord.get_or_insert_with(crate::discord::DiscordPresence::start).show(settings.application_id.trim(), spec);
         }
         Command::LoadFavorites => load_favorites(st, send).await,
+        Command::LoadMyGroups => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            match st.api.my_groups(&me).await {
+                Ok(list) => send(Update::MyGroups(list)),
+                Err(e) => report(st, e, "Couldn't load your groups", send).await,
+            }
+        }
+        Command::LoadGroup { group_id } => {
+            let group = match st.api.group(&group_id).await {
+                Ok(g) => g,
+                Err(e) => return report(st, e, "Couldn't load that group", send).await,
+            };
+            let posts = st.api.group_posts(&group_id).await.unwrap_or_default();
+            let members = st.api.group_members(&group_id, 0).await.unwrap_or_default();
+            // Seeing bans needs moderation rights; without them this simply fails.
+            let bans = all_bans(st, &group_id).await;
+            send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans })));
+        }
+        Command::LoadMoreMembers { group_id, offset } => match st.api.group_members(&group_id, offset).await {
+            Ok(members) => send(Update::GroupMembers { group_id, offset, members }),
+            Err(e) => report(st, e, "Couldn't load more members", send).await,
+        },
+        Command::BanFromGroup { group_id, user_id } => match st.api.ban_from_group(&group_id, &user_id).await {
+            Ok(()) => {
+                send(Update::Done("Banned.".into()));
+                let bans = all_bans(st, &group_id).await;
+                send(Update::GroupBans { group_id, bans });
+            }
+            Err(e) => report(st, e, "Couldn't ban that user", send).await,
+        },
+        Command::UnbanFromGroup { group_id, user_id } => match st.api.unban_from_group(&group_id, &user_id).await {
+            Ok(()) => {
+                send(Update::Done("Unbanned.".into()));
+                let bans = all_bans(st, &group_id).await;
+                send(Update::GroupBans { group_id, bans });
+            }
+            Err(e) => report(st, e, "Couldn't unban that user", send).await,
+        },
+        Command::ImportBans { group_id, user_ids } => {
+            let already: HashSet<String> = all_bans(st, &group_id).await.unwrap_or_default().into_iter().map(|b| b.user_id).collect();
+            let todo: Vec<&String> = user_ids.iter().filter(|id| !already.contains(*id)).collect();
+            let (mut done, mut failed) = (0, 0);
+            for (i, id) in todo.iter().enumerate() {
+                send(Update::Busy(format!("Banning {} of {}…", i + 1, todo.len())));
+                match st.api.ban_from_group(&group_id, id).await {
+                    Ok(()) => done += 1,
+                    Err(ApiError::Unauthorized(_)) => return session_expired(st, send).await,
+                    Err(_) => failed += 1,
+                }
+            }
+            let skipped = user_ids.len() - todo.len();
+            send(Update::Done(format!("Import finished: {done} banned, {skipped} already banned, {failed} failed.")));
+            let bans = all_bans(st, &group_id).await;
+            send(Update::GroupBans { group_id, bans });
+        }
+        Command::RepresentGroup { group_id, on } => match st.api.represent_group(&group_id, on).await {
+            Ok(()) => {
+                send(Update::Done(if on { "This group now shows on your profile." } else { "This group no longer shows on your profile." }.into()));
+                if let Some(me) = st.me.as_ref().map(|m| m.id.clone()) {
+                    if let Ok(list) = st.api.my_groups(&me).await {
+                        send(Update::MyGroups(list));
+                    }
+                }
+            }
+            Err(e) => report(st, e, "Couldn't change which group you represent", send).await,
+        },
         Command::AddFavorite { kind, thing_id } => {
             let groups = match st.api.favorite_groups().await {
                 Ok(g) => g,
@@ -371,6 +461,19 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Ok(user) => send(Update::UserProfile(Box::new(user))),
             Err(e) => report(st, e, "Couldn't load that profile", send).await,
         },
+    }
+}
+
+/// The whole ban list, or `None` if you can't see it.
+async fn all_bans(st: &State, group_id: &str) -> Option<Vec<GroupMember>> {
+    let mut all = Vec::new();
+    loop {
+        let page = st.api.group_bans(group_id, all.len()).await.ok()?;
+        let done = page.len() < 100;
+        all.extend(page);
+        if done || all.len() >= 5000 {
+            return Some(all);
+        }
     }
 }
 

@@ -11,8 +11,10 @@ use std::time::Duration;
 use chrono::{Local, NaiveDateTime};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
-use vrclc_core::account::{self, AccountConfig, Command, FavoritesView, FriendView, Update};
-use vrclc_core::api::{Avatar, CurrentUser, FavoriteKind, LimitedUser, LimitedWorld, NewInstanceAccess, REGIONS, Status, TwoFactorMethod, World};
+use vrclc_core::account::{self, AccountConfig, Command, FavoritesView, FriendView, GroupDetail, Update};
+use vrclc_core::api::{
+    Avatar, CurrentUser, FavoriteKind, GroupMember, LimitedUser, LimitedWorld, MyGroup, NewInstanceAccess, REGIONS, Status, TwoFactorMethod, World, user_ids_in,
+};
 use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
 use vrclc_core::friends::{FriendChange, Presence};
 use vrclc_core::notify::notices_for;
@@ -22,7 +24,7 @@ use vrclc_core::secrets::SecretStore;
 use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
-use crate::{EventRow, FriendRow, MainWindow, NoticeRow, ProfileView, ResultRow, WorldView};
+use crate::{EventRow, FriendRow, GroupView, MainWindow, NoticeRow, ProfileView, ResultRow, WorldView};
 
 /// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
@@ -52,6 +54,10 @@ struct UiState {
     world: Option<World>,
     favorites: FavoritesView,
     my_avatars: Vec<Avatar>,
+    my_groups: Vec<MyGroup>,
+    group: Option<GroupDetail>,
+    /// Whether the last page of members was full, so there may be more.
+    more_members: bool,
     notices: Vec<Notification>,
     profile: Option<ProfileSubject>,
     /// Newest first.
@@ -123,6 +129,9 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         world: None,
         favorites: FavoritesView::default(),
         my_avatars: Vec::new(),
+        my_groups: Vec::new(),
+        group: None,
+        more_members: false,
         notices: Vec::new(),
         profile: None,
         feed: Vec::new(),
@@ -445,6 +454,72 @@ fn connect_callbacks(ui: &MainWindow) {
             send(cmd);
         }
     });
+
+    ui.on_refresh_groups(|| send(Command::LoadMyGroups));
+    let weak = ui.as_weak();
+    ui.on_group_clicked(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let id = with_state(|st| {
+            let g = st.my_groups.get(i.max(0) as usize)?.clone();
+            // Show the name right away; details follow.
+            st.group = Some(GroupDetail {
+                group: vrclc_core::api::Group { id: g.group_id.clone(), name: g.name, short_code: g.short_code, discriminator: g.discriminator, member_count: g.member_count, ..Default::default() },
+                ..GroupDetail::default()
+            });
+            Some(g.group_id)
+        })
+        .flatten();
+        show_group(&ui);
+        if let Some(group_id) = id {
+            send(Command::LoadGroup { group_id });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_group_close(move || {
+        with_state(|st| st.group = None);
+        if let Some(ui) = weak.upgrade() {
+            show_group(&ui);
+        }
+    });
+    ui.on_group_represent(|on| {
+        if let Some(Some(group_id)) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())) {
+            send(Command::RepresentGroup { group_id, on });
+        }
+    });
+    ui.on_group_more_members(|| {
+        if let Some(Some((group_id, offset))) = with_state(|st| st.group.as_ref().map(|g| (g.group.id.clone(), g.members.len()))) {
+            send(Command::LoadMoreMembers { group_id, offset });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_group_ban(move |text| {
+        let Some(ui) = weak.upgrade() else { return };
+        let ids = user_ids_in(&text);
+        let Some(group_id) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())).flatten() else { return };
+        match ids.as_slice() {
+            [id] => send(Command::BanFromGroup { group_id, user_id: id.clone() }),
+            _ => toast(&ui, "Enter one user ID, like usr_1234abcd-…"),
+        }
+    });
+    ui.on_group_unban(|i| {
+        let target = with_state(|st| {
+            let g = st.group.as_ref()?;
+            Some((g.group.id.clone(), g.bans.as_ref()?.get(i.max(0) as usize)?.user_id.clone()))
+        })
+        .flatten();
+        if let Some((group_id, user_id)) = target {
+            send(Command::UnbanFromGroup { group_id, user_id });
+        }
+    });
+    ui.on_group_import_bans(|text| {
+        let ids = user_ids_in(&text);
+        if let Some(Some(group_id)) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())) {
+            if !ids.is_empty() {
+                send(Command::ImportBans { group_id, user_ids: ids });
+            }
+        }
+    });
+    ui.on_count_user_ids(|text| user_ids_in(&text).len() as i32);
     ui.on_accept_notice(|i| {
         if let Some(Some(id)) = with_state(|st| st.notices.get(i.max(0) as usize).map(|n| n.id.clone())) {
             send(Command::AcceptFriendRequest { notification_id: id });
@@ -511,6 +586,48 @@ fn show_world(ui: &MainWindow) {
     })
     .unwrap_or_default();
     ui.set_world(view);
+}
+
+fn member_rows(list: &[GroupMember], what: &str) -> Vec<ResultRow> {
+    list.iter()
+        .map(|m| {
+            let date = chrono::DateTime::parse_from_rfc3339(&m.since).map(|t| t.format("%b %-d, %Y").to_string()).unwrap_or_default();
+            let detail = if date.is_empty() { m.user_id.clone() } else { format!("{what} {date} · {}", m.user_id) };
+            ResultRow { title: m.display_name.clone().into(), detail: detail.into() }
+        })
+        .collect()
+}
+
+fn show_group(ui: &MainWindow) {
+    let view = with_state(|st| {
+        let Some(d) = &st.group else { return GroupView::default() };
+        let g = &d.group;
+        let representing = st.my_groups.iter().any(|m| m.group_id == g.id && m.is_representing);
+        let posts: Vec<ResultRow> = d
+            .posts
+            .iter()
+            .map(|p| {
+                let date = chrono::DateTime::parse_from_rfc3339(&p.created_at).map(|t| t.format("%b %-d").to_string()).unwrap_or_default();
+                let title = if p.title.is_empty() { "Post".to_string() } else { p.title.clone() };
+                ResultRow { title: format!("{date} · {title}").into(), detail: p.text.replace('\n', " ").into() }
+            })
+            .collect();
+        GroupView {
+            open: true,
+            name: g.name.clone().into(),
+            code: format!("{}.{}", g.short_code, g.discriminator).into(),
+            stats: format!("{} members, {} online", g.member_count, g.online_member_count).into(),
+            description: g.description.clone().into(),
+            representing,
+            posts: ModelRc::new(VecModel::from(posts)),
+            members: ModelRc::new(VecModel::from(member_rows(&d.members, "Joined"))),
+            more_members: st.more_members,
+            can_moderate: d.bans.is_some(),
+            bans: ModelRc::new(VecModel::from(d.bans.as_deref().map(|b| member_rows(b, "Banned")).unwrap_or_default())),
+        }
+    })
+    .unwrap_or_default();
+    ui.set_group(view);
 }
 
 fn group_name(favs: &FavoritesView, tag: &str) -> String {
@@ -645,6 +762,7 @@ fn apply(ui: &MainWindow, update: Update) {
             send(Command::LoadNotifications);
             send(Command::LoadFavorites);
             send(Command::LoadMyAvatars);
+            send(Command::LoadMyGroups);
         }
         Update::Me(user) => {
             show_me(ui, &user);
@@ -723,6 +841,45 @@ fn apply(ui: &MainWindow, update: Update) {
             show_favorites(ui);
             show_profile(ui);
             show_world(ui);
+        }
+        Update::MyGroups(list) => {
+            let rows: Vec<ResultRow> = list
+                .iter()
+                .map(|g| {
+                    let mut detail = format!("{}.{} · {} members", g.short_code, g.discriminator, g.member_count);
+                    if g.is_representing {
+                        detail.push_str(" · on your profile");
+                    }
+                    ResultRow { title: g.name.clone().into(), detail: detail.into() }
+                })
+                .collect();
+            ui.set_my_groups(ModelRc::new(VecModel::from(rows)));
+            with_state(|st| st.my_groups = list);
+            show_group(ui);
+        }
+        Update::GroupDetail(detail) => {
+            with_state(|st| {
+                st.more_members = detail.members.len() >= 100;
+                st.group = Some(*detail);
+            });
+            show_group(ui);
+        }
+        Update::GroupMembers { group_id, offset, members } => {
+            with_state(|st| {
+                if let Some(g) = st.group.as_mut().filter(|g| g.group.id == group_id && g.members.len() == offset) {
+                    st.more_members = members.len() >= 100;
+                    g.members.extend(members);
+                }
+            });
+            show_group(ui);
+        }
+        Update::GroupBans { group_id, bans } => {
+            with_state(|st| {
+                if let Some(g) = st.group.as_mut().filter(|g| g.group.id == group_id) {
+                    g.bans = bans;
+                }
+            });
+            show_group(ui);
         }
         Update::MyAvatars(list) => {
             let rows: Vec<ResultRow> = list
