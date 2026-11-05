@@ -79,6 +79,33 @@ pub struct InstanceInfo {
     pub full: bool,
 }
 
+/// Who can join a new instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewInstanceAccess {
+    Public,
+    FriendsPlus,
+    Friends,
+    InvitePlus,
+    Invite,
+}
+
+impl NewInstanceAccess {
+    pub const ALL: [NewInstanceAccess; 5] = [Self::Public, Self::FriendsPlus, Self::Friends, Self::InvitePlus, Self::Invite];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Public => "Public",
+            Self::FriendsPlus => "Friends+",
+            Self::Friends => "Friends",
+            Self::InvitePlus => "Invite+",
+            Self::Invite => "Invite",
+        }
+    }
+}
+
+/// VRChat's server regions.
+pub const REGIONS: [(&str, &str); 4] = [("us", "US West"), ("use", "US East"), ("eu", "Europe"), ("jp", "Japan")];
+
 impl ApiClient {
     /// Sets the signed-in user's status and status message.
     pub async fn set_status(&self, user_id: &str, status: Status, description: &str) -> ApiResult<CurrentUser> {
@@ -126,6 +153,23 @@ impl ApiClient {
     pub async fn instance(&self, location: &str) -> ApiResult<InstanceInfo> {
         let path = format!("instances/{}", utf8_percent_encode(location, LOCATION));
         decode(self.send(|| self.request(Method::GET, &path)).await?).await
+    }
+
+    /// Starts a new instance of a world and returns it; its `location` is what to join.
+    pub async fn create_instance(&self, world_id: &str, access: NewInstanceAccess, region: &str, owner_id: &str) -> ApiResult<InstanceInfo> {
+        let (kind, can_request) = match access {
+            NewInstanceAccess::Public => ("public", false),
+            NewInstanceAccess::FriendsPlus => ("hidden", false),
+            NewInstanceAccess::Friends => ("friends", false),
+            NewInstanceAccess::InvitePlus => ("private", true),
+            NewInstanceAccess::Invite => ("private", false),
+        };
+        let mut body = serde_json::json!({ "worldId": world_id, "type": kind, "region": region });
+        if access != NewInstanceAccess::Public {
+            body["ownerId"] = owner_id.into();
+            body["canRequestInvite"] = can_request.into();
+        }
+        decode(self.send(|| self.request(Method::POST, "instances").json(&body)).await?).await
     }
 
     /// Pending notifications (invites, friend requests…).
@@ -213,6 +257,41 @@ mod tests {
         assert_eq!((worlds[0].name.as_str(), worlds[0].occupants), ("Cozy Cabin", 12));
         let inst = api.instance("wrld_a:1").await.unwrap();
         assert_eq!((inst.user_count, inst.capacity), (7, 32));
+    }
+
+    #[tokio::test]
+    async fn world_instances_and_new_instance() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/worlds/wrld_c"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "wrld_c", "name": "Cozy Cabin", "capacity": 16, "instances": [["123~region(eu)", 5], ["77", 1]]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/1/instances"))
+            .and(body_json(json!({ "worldId": "wrld_c", "type": "private", "region": "eu", "ownerId": "usr_me", "canRequestInvite": true })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "wrld_c:999~private(usr_me)~canRequestInvite~region(eu)",
+                "location": "wrld_c:999~private(usr_me)~canRequestInvite~region(eu)", "n_users": 0, "capacity": 16
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/1/instances"))
+            .and(body_json(json!({ "worldId": "wrld_c", "type": "public", "region": "us" })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "location": "wrld_c:1000~region(us)" })))
+            .mount(&server)
+            .await;
+
+        let api = client(&server).await;
+        let w = api.world("wrld_c").await.unwrap();
+        assert_eq!(w.instances, vec![("123~region(eu)".to_string(), 5), ("77".to_string(), 1)]);
+        let inst = api.create_instance("wrld_c", NewInstanceAccess::InvitePlus, "eu", "usr_me").await.unwrap();
+        assert_eq!(crate::Location::parse(&inst.location).unwrap().access, crate::Access::InvitePlus);
+        let public = api.create_instance("wrld_c", NewInstanceAccess::Public, "us", "usr_me").await.unwrap();
+        assert_eq!(public.location, "wrld_c:1000~region(us)");
     }
 
     #[tokio::test]

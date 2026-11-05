@@ -55,6 +55,18 @@ export struct ProfileView {
     can-request: bool,
 }
 
+// Everything the world panel shows.
+export struct WorldView {
+    open: bool,
+    name: string,
+    author: string,
+    stats: string,
+    description: string,
+    // Public instances: title "#123 · Europe", detail "5 of 16 people".
+    instances: [ResultRow],
+    signed-in: bool,
+}
+
 // A small coloured dot for a VRChat status.
 export component StatusDot inherits Rectangle {
     in property <string> status;

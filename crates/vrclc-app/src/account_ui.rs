@@ -12,7 +12,7 @@ use chrono::{Local, NaiveDateTime};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
 use vrclc_core::account::{self, AccountConfig, Command, FriendView, Update};
-use vrclc_core::api::{CurrentUser, LimitedUser, Status, TwoFactorMethod};
+use vrclc_core::api::{CurrentUser, LimitedUser, LimitedWorld, NewInstanceAccess, REGIONS, Status, TwoFactorMethod, World};
 use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
 use vrclc_core::friends::{FriendChange, Presence};
 use vrclc_core::notify::notices_for;
@@ -22,7 +22,7 @@ use vrclc_core::secrets::SecretStore;
 use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
-use crate::{EventRow, FriendRow, MainWindow, NoticeRow, ProfileView, ResultRow};
+use crate::{EventRow, FriendRow, MainWindow, NoticeRow, ProfileView, ResultRow, WorldView};
 
 /// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
@@ -47,6 +47,9 @@ struct UiState {
     me: Option<Box<CurrentUser>>,
     friends: Vec<FriendView>,
     people: Vec<LimitedUser>,
+    worlds: Vec<LimitedWorld>,
+    /// The world the world panel shows (search result first, full details once loaded).
+    world: Option<World>,
     notices: Vec<Notification>,
     profile: Option<ProfileSubject>,
     /// Newest first.
@@ -114,6 +117,8 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         me: None,
         friends: Vec::new(),
         people: Vec::new(),
+        worlds: Vec::new(),
+        world: None,
         notices: Vec::new(),
         profile: None,
         feed: Vec::new(),
@@ -248,18 +253,64 @@ fn connect_callbacks(ui: &MainWindow) {
     let weak = ui.as_weak();
     ui.on_profile_join(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let Some(Some(location)) = with_state(|st| st.profile.as_ref().and_then(joinable_location)) else { return };
-        if vrchat_running() {
-            send(Command::InviteMyself { location });
-        } else {
-            match vrclc_core::launch::launch_vrchat(Some(&location)) {
-                Ok(()) => toast(&ui, "Starting VRChat in that instance…"),
-                Err(e) => {
-                    vrclc_core::applog::warn(&format!("launching VRChat into {location}: {e}"));
-                    toast(&ui, &format!("Couldn't start VRChat: {e}"));
-                }
-            }
+        if let Some(Some(location)) = with_state(|st| st.profile.as_ref().and_then(joinable_location)) {
+            join_location(&ui, location);
         }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_world_clicked(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let id = with_state(|st| {
+            let w = st.worlds.get(i.max(0) as usize)?.clone();
+            st.world = Some(World {
+                id: w.id.clone(),
+                name: w.name,
+                author_name: w.author_name,
+                capacity: w.capacity,
+                occupants: w.occupants,
+                favorites: w.favorites,
+                thumbnail_image_url: w.thumbnail_image_url,
+                ..World::default()
+            });
+            st.profile = None;
+            Some(w.id)
+        })
+        .flatten();
+        show_profile(&ui);
+        show_world(&ui);
+        if let Some(world_id) = id {
+            send(Command::LoadWorld { world_id });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_close_world(move || {
+        with_state(|st| st.world = None);
+        if let Some(ui) = weak.upgrade() {
+            show_world(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_join_instance(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let location = with_state(|st| {
+            let w = st.world.as_ref()?;
+            let (instance, _) = w.instances.get(i.max(0) as usize)?;
+            Some(format!("{}:{instance}", w.id))
+        })
+        .flatten();
+        if let Some(location) = location {
+            join_location(&ui, location);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_create_instance(move |access, region| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(Some(world_id)) = with_state(|st| st.world.as_ref().map(|w| w.id.clone())) else { return };
+        let access = NewInstanceAccess::ALL.get(access.max(0) as usize).copied().unwrap_or(NewInstanceAccess::FriendsPlus);
+        let region = REGIONS.get(region.max(0) as usize).map(|(code, _)| *code).unwrap_or("us").to_string();
+        send(Command::CreateInstance { world_id, access, region });
+        toast(&ui, &format!("Starting a new {} instance…", access.label()));
     });
     let weak = ui.as_weak();
     ui.on_profile_invite(move || {
@@ -302,6 +353,61 @@ fn connect_callbacks(ui: &MainWindow) {
             send(Command::HideNotification { notification_id: id });
         }
     });
+}
+
+/// Goes to an instance: a self-invite while VRChat runs, otherwise starts VRChat there.
+fn join_location(ui: &MainWindow, location: String) {
+    if vrchat_running() {
+        send(Command::InviteMyself { location });
+    } else {
+        match vrclc_core::launch::launch_vrchat(Some(&location)) {
+            Ok(()) => toast(ui, "Starting VRChat in that instance…"),
+            Err(e) => {
+                vrclc_core::applog::warn(&format!("launching VRChat into {location}: {e}"));
+                toast(ui, &format!("Couldn't start VRChat: {e}"));
+            }
+        }
+    }
+}
+
+fn region_name(code: &str) -> &str {
+    REGIONS.iter().find(|(c, _)| *c == code).map(|(_, name)| *name).unwrap_or(code)
+}
+
+fn show_world(ui: &MainWindow) {
+    let view = with_state(|st| {
+        let signed_in = st.me.is_some();
+        let Some(w) = &st.world else { return WorldView::default() };
+        let instances: Vec<ResultRow> = w
+            .instances
+            .iter()
+            .map(|(id, n)| {
+                let loc = Location::parse(&format!("{}:{id}", w.id));
+                let region = loc.as_ref().and_then(|l| l.region.clone()).map(|r| format!(" · {}", region_name(&r))).unwrap_or_default();
+                let name = loc.map(|l| l.instance_name).unwrap_or_else(|| id.clone());
+                let people = if w.capacity > 0 { format!("{n} of {} people", w.capacity) } else { format!("{n} people") };
+                ResultRow { title: format!("#{name}{region}").into(), detail: people.into() }
+            })
+            .collect();
+        let mut stats = format!("capacity {}", w.capacity);
+        if w.visits > 0 {
+            stats.push_str(&format!(" · {} visits", w.visits));
+        }
+        if w.favorites > 0 {
+            stats.push_str(&format!(" · {} favorites", w.favorites));
+        }
+        WorldView {
+            open: true,
+            name: w.name.clone().into(),
+            author: w.author_name.clone().into(),
+            stats: stats.into(),
+            description: w.description.clone().into(),
+            instances: ModelRc::new(VecModel::from(instances)),
+            signed_in,
+        }
+    })
+    .unwrap_or_default();
+    ui.set_world(view);
 }
 
 fn save_settings(s: &Settings) {
@@ -431,8 +537,20 @@ fn apply(ui: &MainWindow, update: Update) {
             ui.set_people(ModelRc::new(VecModel::from(people)));
             ui.set_worlds(ModelRc::new(VecModel::from(world_rows)));
             toast(ui, &format!("{} people and {} worlds match \"{query}\"", users.len(), worlds.len()));
-            with_state(|st| st.people = users);
+            with_state(|st| {
+                st.people = users;
+                st.worlds = worlds;
+            });
         }
+        Update::WorldInfo(world) => {
+            with_state(|st| {
+                if st.world.as_ref().is_some_and(|w| w.id == world.id) {
+                    st.world = Some(*world);
+                }
+            });
+            show_world(ui);
+        }
+        Update::InstanceCreated { location } => join_location(ui, location),
         Update::UserProfile(user) => {
             with_state(|st| {
                 if let Some(p) = st.profile.as_mut().filter(|p| p.user.id == user.id) {

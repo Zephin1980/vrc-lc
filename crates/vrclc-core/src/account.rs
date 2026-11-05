@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Local, NaiveDateTime};
 use tokio::sync::mpsc;
 
-use crate::api::{ApiClient, ApiConfig, ApiError, CurrentUser, LimitedUser, LimitedWorld, Login, Status, TwoFactorMethod};
+use crate::api::{ApiClient, ApiConfig, ApiError, CurrentUser, LimitedUser, LimitedWorld, Login, NewInstanceAccess, Status, TwoFactorMethod, World};
 use crate::friend_history::{FriendLogEntry, FriendSnapshot};
 use crate::history::History;
 use crate::friends::{Friend, FriendChange, Friends, Presence};
@@ -36,6 +36,8 @@ pub enum Command {
     HideNotification { notification_id: String },
     /// Load a user's full profile (for a profile panel).
     LoadUser { user_id: String },
+    LoadWorld { world_id: String },
+    CreateInstance { world_id: String, access: NewInstanceAccess, region: String },
     /// Where you are now, for Discord Rich Presence (`None`: not in a world).
     Presence { input: Option<crate::discord::PresenceInput>, settings: crate::discord::DiscordSettings },
 }
@@ -68,6 +70,9 @@ pub enum Update {
     /// Pending notifications, newest first.
     Notifications(Vec<Notification>),
     UserProfile(Box<LimitedUser>),
+    WorldInfo(Box<World>),
+    /// A new instance was started; join it at `location`.
+    InstanceCreated { location: String },
     /// Something went wrong but the account is still usable.
     Problem(String),
 }
@@ -292,6 +297,21 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             let world = input.as_ref().and_then(|i| st.world_details.get(&i.location.world_id));
             let spec = crate::discord::presence_for(input.as_ref(), world, &settings);
             st.discord.get_or_insert_with(crate::discord::DiscordPresence::start).show(settings.application_id.trim(), spec);
+        }
+        Command::LoadWorld { world_id } => match st.api.world(&world_id).await {
+            Ok(w) => {
+                st.world_names.insert(w.id.clone(), w.name.clone());
+                send(Update::WorldInfo(Box::new(w)));
+            }
+            Err(e) => report(st, e, "Couldn't load that world", send).await,
+        },
+        Command::CreateInstance { world_id, access, region } => {
+            let Some(owner) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            match st.api.create_instance(&world_id, access, &region, &owner).await {
+                Ok(inst) if !inst.location.is_empty() => send(Update::InstanceCreated { location: inst.location }),
+                Ok(_) => send(Update::Problem("VRChat created the instance but didn't say where it is.".into())),
+                Err(e) => report(st, e, "Couldn't start a new instance", send).await,
+            }
         }
         Command::LoadUser { user_id } => match st.api.user(&user_id).await {
             Ok(user) => send(Update::UserProfile(Box::new(user))),

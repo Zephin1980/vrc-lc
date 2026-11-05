@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{EventRow, FriendRow, MainWindow, NoticeRow, PlayerRow, ProfileView, ResultRow};
+use crate::{EventRow, FriendRow, MainWindow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -25,6 +25,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let tab: i32 = args.iter().position(|a| a == "--tab").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(0);
     let dark = args.iter().any(|a| a == "--dark");
     let with_profile = args.iter().any(|a| a == "--profile");
+    let with_world = args.iter().any(|a| a == "--world");
     let account_state: i32 = args.iter().position(|a| a == "--account").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(2);
 
     let (w, h) = (900u32, 600u32);
@@ -34,6 +35,20 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = MainWindow::new()?;
     fill_sample(&ui);
+    if with_world {
+        ui.set_world(WorldView {
+            open: true,
+            name: "Example Cabin".into(),
+            author: "Someone".into(),
+            stats: "capacity 16 · 48210 visits · 1203 favorites".into(),
+            description: "A made-up world for the screenshot: a warm cabin with a fireplace and a lake view.".into(),
+            instances: ModelRc::new(VecModel::from(vec![
+                ResultRow { title: "#12345 · Europe".into(), detail: "5 of 16 people".into() },
+                ResultRow { title: "#777 · US West".into(), detail: "1 of 16 people".into() },
+            ])),
+            signed_in: true,
+        });
+    }
     if with_profile {
         ui.set_profile_source(if tab == 2 { 1 } else { 0 });
         ui.set_profile(ProfileView {

@@ -1,5 +1,5 @@
 import { ComboBox, Palette, TabWidget, VerticalBox } from "std-widgets.slint";
-import { EventRow, FriendRow, NoticeRow, PlayerRow, ProfileView, ResultRow } from "common.slint";
+import { EventRow, FriendRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView } from "common.slint";
 import { InstancePage } from "instance.slint";
 import { FriendsPage } from "friends.slint";
 import { SearchPage } from "search.slint";
@@ -7,7 +7,7 @@ import { FeedPage } from "feed.slint";
 import { SettingsPage } from "settings.slint";
 import { AccountPage } from "account.slint";
 
-export { EventRow, FriendRow, NoticeRow, PlayerRow, ProfileView, ResultRow }
+export { EventRow, FriendRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -41,8 +41,13 @@ export component MainWindow inherits Window {
     // Search tab
     in property <[ResultRow]> people;
     in property <[ResultRow]> worlds;
+    in property <WorldView> world;
     callback search(string);
     callback person-clicked(int);
+    callback world-clicked(int);
+    callback join-instance(int);
+    callback create-instance(int, int);
+    callback close-world();
 
     // Feed tab
     in property <[EventRow]> feed;
@@ -158,6 +163,19 @@ export component MainWindow inherits Window {
                     }
                     person-clicked(i) => {
                         root.person-clicked(i);
+                    }
+                    world: root.world;
+                    world-clicked(i) => {
+                        root.world-clicked(i);
+                    }
+                    join-instance(i) => {
+                        root.join-instance(i);
+                    }
+                    create-instance(a, r) => {
+                        root.create-instance(a, r);
+                    }
+                    close-world => {
+                        root.close-world();
                     }
                     join => {
                         root.profile-join();

@@ -9,7 +9,7 @@ mod models;
 mod social;
 
 pub use models::{CurrentUser, LimitedUser, TwoFactorMethod, World};
-pub use social::{InstanceInfo, LimitedWorld, Status};
+pub use social::{InstanceInfo, LimitedWorld, NewInstanceAccess, REGIONS, Status};
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -80,8 +80,8 @@ export component ProfilePanel inherits VerticalBox {
     }
 
     if root.profile.bio != "": ScrollView {
-        max-height: 160px;
-        Text {
+        height: min(160px, body.preferred-height);
+        body := Text {
             text: root.profile.bio;
             wrap: word-wrap;
             width: parent.visible-width;

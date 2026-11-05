@@ -1,6 +1,7 @@
 import { Button, GroupBox, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
-import { Hint, ProfileView, ResultRow } from "common.slint";
+import { Hint, ProfileView, ResultRow, WorldView } from "common.slint";
 import { ProfilePanel } from "profile.slint";
+import { WorldPanel } from "world.slint";
 
 component ResultList inherits ListView {
     in property <[ResultRow]> rows;
@@ -37,8 +38,13 @@ export component SearchPage inherits HorizontalLayout {
     in property <[ResultRow]> people;
     in property <[ResultRow]> worlds;
     in property <ProfileView> profile;
+    in property <WorldView> world;
     callback search(string);
     callback person-clicked(int);
+    callback world-clicked(int);
+    callback join-instance(int);
+    callback create-instance(int, int);
+    callback close-world();
     callback join();
     callback invite();
     callback request-invite();
@@ -87,9 +93,26 @@ export component SearchPage inherits HorizontalLayout {
                 title: "Worlds (" + root.worlds.length + ")";
                 ResultList {
                     rows: root.worlds;
-                    clickable: false;
+                    clickable: true;
+                    clicked(i) => {
+                        root.world-clicked(i);
+                    }
                 }
             }
+        }
+    }
+
+    if root.world.open && !root.profile.open: WorldPanel {
+        horizontal-stretch: 2;
+        world: root.world;
+        join-instance(i) => {
+            root.join-instance(i);
+        }
+        create-instance(a, r) => {
+            root.create-instance(a, r);
+        }
+        close => {
+            root.close-world();
         }
     }
 

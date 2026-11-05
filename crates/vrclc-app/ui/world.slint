@@ -1,0 +1,95 @@
+import { Button, ComboBox, ListView, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Hint, WorldView } from "common.slint";
+
+// The panel beside the search results that shows one world.
+export component WorldPanel inherits VerticalBox {
+    in property <WorldView> world;
+    callback join-instance(int);
+    callback create-instance(int, int);
+    callback close();
+
+    min-width: 280px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.world.name;
+            font-size: 18px;
+            font-weight: 600;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Button {
+            text: "Close";
+            clicked => {
+                root.close();
+            }
+        }
+    }
+    Hint {
+        text: "by " + root.world.author + " · " + root.world.stats;
+    }
+    if root.world.description != "": ScrollView {
+        height: min(120px, body.preferred-height);
+        body := Text {
+            text: root.world.description;
+            wrap: word-wrap;
+            width: parent.visible-width;
+        }
+    }
+
+    Text {
+        text: "Start a new instance";
+        font-weight: 600;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        access := ComboBox {
+            model: ["Public", "Friends+", "Friends", "Invite+", "Invite"];
+            current-index: 1;
+        }
+        region := ComboBox {
+            model: ["US West", "US East", "Europe", "Japan"];
+        }
+        Button {
+            text: "Start and join";
+            primary: true;
+            enabled: root.world.signed-in;
+            clicked => {
+                root.create-instance(access.current-index, region.current-index);
+            }
+        }
+    }
+
+    Text {
+        text: root.world.instances.length == 0 ? "No public instances right now" : "Public instances (" + root.world.instances.length + ")";
+        font-weight: 600;
+    }
+    ListView {
+        vertical-stretch: 1;
+        for inst[i] in root.world.instances: HorizontalLayout {
+            padding: 4px;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text {
+                    text: inst.title;
+                    overflow: elide;
+                }
+                Text {
+                    text: inst.detail;
+                    font-size: 12px;
+                    opacity: 0.7;
+                }
+            }
+            Button {
+                text: "Join";
+                clicked => {
+                    root.join-instance(i);
+                }
+            }
+        }
+    }
+}

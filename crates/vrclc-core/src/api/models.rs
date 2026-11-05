@@ -92,4 +92,20 @@ pub struct World {
     pub visits: u64,
     pub favorites: u64,
     pub tags: Vec<String>,
+    /// Public instances right now, as `[instance id, people in it]` pairs.
+    #[serde(deserialize_with = "lenient_instances")]
+    pub instances: Vec<(String, u32)>,
+    pub release_status: String,
+}
+
+/// Reads `[[id, count], ...]`, skipping any entry that isn't shaped like that.
+fn lenient_instances<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(String, u32)>, D::Error> {
+    let raw: Vec<serde_json::Value> = Vec::deserialize(d).unwrap_or_default();
+    Ok(raw
+        .iter()
+        .filter_map(|v| {
+            let a = v.as_array()?;
+            Some((a.first()?.as_str()?.to_string(), a.get(1).and_then(|n| n.as_u64()).unwrap_or(0) as u32))
+        })
+        .collect())
 }
