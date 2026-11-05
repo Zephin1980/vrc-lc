@@ -1,4 +1,4 @@
-//! `vrc-lc --screenshot out.png [--tab N] [--dark]` draws the window offscreen with
+//! `vrc-lc --screenshot out.png [--tab N] [--dark] [--profile] [--account 0-3]` draws the window offscreen with
 //! sample data and saves it as a PNG. It's a developer tool for checking layouts: it opens
 //! no window, reads no logs, and never signs in.
 
@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
-use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
+use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{EventRow, FriendRow, MainWindow, PlayerRow};
+use crate::{EventRow, FriendRow, MainWindow, NoticeRow, PlayerRow, ProfileView, ResultRow};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -24,15 +24,35 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let path = args.first().ok_or("usage: vrc-lc --screenshot out.png [--tab N] [--dark]")?;
     let tab: i32 = args.iter().position(|a| a == "--tab").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(0);
     let dark = args.iter().any(|a| a == "--dark");
+    let with_profile = args.iter().any(|a| a == "--profile");
     let account_state: i32 = args.iter().position(|a| a == "--account").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(2);
 
-    let (w, h) = (820u32, 560u32);
+    let (w, h) = (900u32, 600u32);
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(OffscreenPlatform { window: window.clone() })).map_err(|e| format!("{e:?}"))?;
     window.set_size(PhysicalSize::new(w, h));
 
     let ui = MainWindow::new()?;
     fill_sample(&ui);
+    if with_profile {
+        ui.set_profile_source(if tab == 2 { 1 } else { 0 });
+        ui.set_profile(ProfileView {
+            open: true,
+            name: "Example Friend".into(),
+            status: "join me".into(),
+            status_label: "Join Me".into(),
+            status_note: "come hang out".into(),
+            trust: "Known User".into(),
+            place: "Sample World (Public)".into(),
+            bio: "Made-up profile text for the screenshot. Likes cozy worlds and long talks.".into(),
+            met: "In the same instance as you 3 times, last on Nov 4, 2026".into(),
+            my_note: "met at the cabin".into(),
+            is_friend: tab != 2,
+            can_join: true,
+            can_invite: true,
+            can_request: true,
+        });
+    }
     ui.set_current_tab(tab);
     ui.set_account_state(account_state);
     ui.set_theme_index(if dark { 2 } else { 1 });
@@ -94,6 +114,20 @@ fn fill_sample(ui: &MainWindow) {
         EventRow { time: "Nov 2".into(), text: "Example Friend: User → Known User".into() },
         EventRow { time: "Oct 30".into(), text: "Busy Bee became your friend".into() },
     ])));
+    ui.set_people(ModelRc::new(VecModel::from(vec![
+        ResultRow { title: "Example Person".into(), detail: "Known User · Friend".into() },
+        ResultRow { title: "Example Stranger".into(), detail: "User · building worlds".into() },
+    ])));
+    ui.set_worlds(ModelRc::new(VecModel::from(vec![
+        ResultRow { title: "Example Cabin".into(), detail: "by Someone · 12 people now · capacity 32".into() },
+    ])));
+    ui.set_notices(ModelRc::new(VecModel::from(vec![
+        NoticeRow { time: "21:12".into(), text: "Example Stranger sent you a friend request".into(), can_accept: true },
+        NoticeRow { time: "21:10".into(), text: "Example Friend invited you to Sample World".into(), can_accept: false },
+    ])));
+    ui.set_presets(ModelRc::new(VecModel::from(vec![SharedString::from("Ask Me · editing worlds"), SharedString::from("Join Me")])));
+    ui.set_status_index(2);
+    ui.set_status_text("editing worlds".into());
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));

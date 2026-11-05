@@ -20,6 +20,8 @@ mod tray;
 const MAX_EVENTS: usize = 500;
 
 struct App {
+    /// Your current instance, shared with the Friends tab's "Invite here".
+    my_location: Rc<RefCell<Option<String>>>,
     recorder: Option<Recorder>,
     running: bool,
     first_poll: bool,
@@ -29,7 +31,7 @@ struct App {
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(my_location: Rc<RefCell<Option<String>>>) -> Self {
         let mut history_warning = None;
         let history = match History::default_path().map(|p| (History::open(&p), p)) {
             Some((Ok(h), _)) => h,
@@ -43,7 +45,7 @@ impl App {
             }
         };
         let recorder = find_vrchat().into_iter().next().map(|install| Recorder::new(history, install));
-        Self { recorder, running: false, first_poll: true, error: None, history_warning }
+        Self { my_location, recorder, running: false, first_poll: true, error: None, history_warning }
     }
 
     /// Imports anything new. Returns true if the window needs redrawing.
@@ -81,6 +83,7 @@ impl App {
 
     fn show(&self, ui: &MainWindow) {
         let instance = self.recorder.as_ref().and_then(|rec| Some((rec, self.shown_instance(rec)?)));
+        *self.my_location.borrow_mut() = instance.as_ref().filter(|_| self.running).map(|(_, inst)| inst.location.raw.clone());
         match instance {
             Some((rec, inst)) => {
                 let name = inst.world_name.as_deref().unwrap_or("Unknown world");
@@ -257,7 +260,8 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let tray_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    account_ui::start(&ui, settings.clone(), tray_running.clone());
+    let my_location = Rc::new(RefCell::new(None));
+    account_ui::start(&ui, settings.clone(), tray_running.clone(), my_location.clone());
 
     // With the tray, closing the window hides it and VRC-LC keeps recording; Quit is in
     // the tray menu. Without it (or if no tray is available), closing quits.
@@ -271,7 +275,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let app = Rc::new(RefCell::new(App::new()));
+    let app = Rc::new(RefCell::new(App::new(my_location)));
     app.borrow_mut().poll();
     app.borrow().show(&ui);
 

@@ -1,0 +1,111 @@
+import { Button, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Hint, ProfileView, StatusDot } from "common.slint";
+
+// The panel beside a list that shows one person and what you can do with them.
+export component ProfilePanel inherits VerticalBox {
+    in property <ProfileView> profile;
+    callback join();
+    callback invite();
+    callback request-invite();
+    callback add-friend();
+    callback save-note(string);
+    callback close();
+
+    min-width: 260px;
+    alignment: start;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            StatusDot {
+                status: root.profile.status;
+            }
+        }
+        Text {
+            text: root.profile.name;
+            font-size: 18px;
+            font-weight: 600;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Button {
+            text: "Close";
+            clicked => {
+                root.close();
+            }
+        }
+    }
+    Text {
+        text: root.profile.status-note == "" ? root.profile.status-label : root.profile.status-label + " · " + root.profile.status-note;
+        wrap: word-wrap;
+    }
+    Hint {
+        text: root.profile.trust + (root.profile.place == "" ? "" : " · " + root.profile.place);
+    }
+    if root.profile.met != "": Hint {
+        text: root.profile.met;
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        if root.profile.can-join: Button {
+            text: "Join";
+            primary: true;
+            clicked => {
+                root.join();
+            }
+        }
+        if root.profile.can-invite: Button {
+            text: "Invite here";
+            clicked => {
+                root.invite();
+            }
+        }
+        if root.profile.can-request: Button {
+            text: "Request invite";
+            clicked => {
+                root.request-invite();
+            }
+        }
+        if !root.profile.is-friend: Button {
+            text: "Add friend";
+            clicked => {
+                root.add-friend();
+            }
+        }
+    }
+
+    if root.profile.bio != "": ScrollView {
+        max-height: 160px;
+        Text {
+            text: root.profile.bio;
+            wrap: word-wrap;
+            width: parent.visible-width;
+        }
+    }
+
+    Text {
+        text: "Your note";
+        font-weight: 600;
+    }
+    note-field := LineEdit {
+        text: root.profile.my-note;
+        placeholder-text: "Only you see this, and it stays on this computer";
+        accepted => {
+            root.save-note(self.text);
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Save note";
+            clicked => {
+                root.save-note(note-field.text);
+            }
+        }
+    }
+}

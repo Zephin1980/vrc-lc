@@ -1,0 +1,102 @@
+import { CheckBox, VerticalBox } from "std-widgets.slint";
+
+export component SettingsPage inherits VerticalBox {
+    in-out property <bool> run-in-tray;
+    callback run-in-tray-changed(bool);
+    in-out property <bool> notify-enabled;
+    in-out property <bool> notify-invites;
+    in-out property <bool> notify-invite-requests;
+    in-out property <bool> notify-friend-requests;
+    in-out property <bool> notify-friend-online;
+    in-out property <bool> notify-friend-offline;
+    in-out property <bool> notify-friendship;
+    callback changed();
+
+    alignment: start;
+    spacing: 6px;
+    Text {
+        text: "Running";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    CheckBox {
+        text: "Keep running in the tray when the window is closed";
+        checked <=> root.run-in-tray;
+        toggled => {
+            root.run-in-tray-changed(self.checked);
+        }
+    }
+    Text {
+        text: "History keeps recording while VRC-LC runs in the tray. Takes effect the next time VRC-LC starts. On GNOME the tray needs the AppIndicator extension.";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    Rectangle {
+        height: 8px;
+    }
+    Text {
+        text: "Desktop notifications";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    CheckBox {
+        text: "Show desktop notifications";
+        checked <=> root.notify-enabled;
+        toggled => {
+            root.changed();
+        }
+    }
+    VerticalLayout {
+        padding-left: 24px;
+        spacing: 6px;
+        CheckBox {
+            text: "Invites";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-invites;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "Requests for an invite";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-invite-requests;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "Friend requests";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friend-requests;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "New friends and unfriends";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friendship;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend comes online";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friend-online;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend goes offline";
+            enabled: root.notify-enabled;
+            checked <=> root.notify-friend-offline;
+            toggled => {
+                root.changed();
+            }
+        }
+    }
+}

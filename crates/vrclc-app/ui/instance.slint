@@ -1,0 +1,52 @@
+import { GroupBox, ListView, VerticalBox } from "std-widgets.slint";
+import { EventList, EventRow, PlayerRow } from "common.slint";
+
+export component InstancePage inherits VerticalBox {
+    in property <string> world-name;
+    in property <string> instance-details;
+    in property <string> players-title;
+    in property <[PlayerRow]> players;
+    in property <[EventRow]> events;
+
+    Text {
+        text: root.world-name;
+        font-size: 20px;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        text: root.instance-details;
+        opacity: 0.7;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        vertical-stretch: 1;
+        GroupBox {
+            title: root.players-title;
+            horizontal-stretch: 1;
+            ListView {
+                for p in root.players: HorizontalLayout {
+                    padding: 4px;
+                    spacing: 8px;
+                    Text {
+                        text: p.name;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: p.since;
+                        opacity: 0.7;
+                    }
+                }
+            }
+        }
+        GroupBox {
+            title: "Game log";
+            horizontal-stretch: 2;
+            EventList {
+                rows: root.events;
+            }
+        }
+    }
+}

@@ -1,0 +1,186 @@
+import { Button, ComboBox, LineEdit, Palette, VerticalBox } from "std-widgets.slint";
+
+export component AccountPage inherits VerticalBox {
+    // 0 signed out, 1 needs a 2FA code, 2 signed in, 3 working.
+    in property <int> state;
+    in property <string> message;
+    in property <string> busy-text;
+    in property <string> signed-in-name;
+    in property <string> storage;
+    in property <[string]> two-factor-options;
+    callback sign-in(string, string);
+    callback verify(int, string);
+    callback sign-out();
+    in-out property <int> status-index;
+    in-out property <string> status-text;
+    in property <[string]> presets;
+    callback set-status(int, string);
+    callback save-preset(int, string);
+    callback apply-preset(int);
+    callback remove-preset(int);
+
+    alignment: start;
+    spacing: 12px;
+
+    if root.state == 0: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Sign in to VRChat";
+            font-size: 18px;
+            font-weight: 600;
+        }
+        Text {
+            text: "VRC-LC signs in the same way the VRChat website does. Your password goes only to VRChat and is never saved. VRC-LC keeps just the sign-in session, in your system keyring when you have one.";
+            wrap: word-wrap;
+            opacity: 0.7;
+        }
+        user-field := LineEdit {
+            placeholder-text: "Username or email";
+        }
+        pass-field := LineEdit {
+            placeholder-text: "Password";
+            input-type: InputType.password;
+            accepted => {
+                root.sign-in(user-field.text, pass-field.text);
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Sign in";
+                primary: true;
+                enabled: user-field.text != "" && pass-field.text != "";
+                clicked => {
+                    root.sign-in(user-field.text, pass-field.text);
+                }
+            }
+        }
+    }
+
+    if root.state == 1: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Two-factor code";
+            font-size: 18px;
+            font-weight: 600;
+        }
+        Text {
+            text: "VRChat needs a second step. Choose where the code comes from and enter it.";
+            wrap: word-wrap;
+            opacity: 0.7;
+        }
+        method-box := ComboBox {
+            model: root.two-factor-options;
+        }
+        code-field := LineEdit {
+            placeholder-text: "Code";
+            accepted => {
+                root.verify(method-box.current-index, code-field.text);
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Verify";
+                primary: true;
+                enabled: code-field.text != "";
+                clicked => {
+                    root.verify(method-box.current-index, code-field.text);
+                }
+            }
+        }
+    }
+
+    if root.state == 2: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Signed in as " + root.signed-in-name;
+            font-size: 18px;
+            font-weight: 600;
+        }
+        Text {
+            text: "Your status";
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            status-box := ComboBox {
+                model: ["Join Me", "Online", "Ask Me", "Do Not Disturb"];
+                current-index <=> root.status-index;
+            }
+            status-text := LineEdit {
+                text <=> root.status-text;
+                placeholder-text: "Status message";
+                horizontal-stretch: 1;
+                accepted => {
+                    root.set-status(status-box.current-index, self.text);
+                }
+            }
+            Button {
+                text: "Set";
+                primary: true;
+                clicked => {
+                    root.set-status(status-box.current-index, status-text.text);
+                }
+            }
+            Button {
+                text: "Save as preset";
+                clicked => {
+                    root.save-preset(status-box.current-index, status-text.text);
+                }
+            }
+        }
+        if root.presets.length > 0: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "Presets";
+                font-weight: 600;
+            }
+            for p[i] in root.presets: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: p;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Button {
+                    text: "Apply";
+                    clicked => {
+                        root.apply-preset(i);
+                    }
+                }
+                Button {
+                    text: "Remove";
+                    clicked => {
+                        root.remove-preset(i);
+                    }
+                }
+            }
+        }
+        Text {
+            text: "Your sign-in is kept in " + root.storage + ".";
+            wrap: word-wrap;
+            opacity: 0.7;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Sign out";
+                clicked => {
+                    root.sign-out();
+                }
+            }
+        }
+    }
+
+    if root.state == 3: Text {
+        text: root.busy-text;
+    }
+
+    if root.message != "": Text {
+        text: root.message;
+        wrap: word-wrap;
+        color: Palette.accent-background;
+    }
+}

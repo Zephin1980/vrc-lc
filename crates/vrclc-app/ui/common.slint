@@ -1,0 +1,97 @@
+// Types and small widgets shared by the tabs.
+
+import { ListView } from "std-widgets.slint";
+
+export struct PlayerRow {
+    name: string,
+    since: string,
+}
+
+export struct EventRow {
+    time: string,
+    text: string,
+}
+
+export struct FriendRow {
+    name: string,
+    // VRChat status: "active", "join me", "ask me", "busy", or "offline".
+    status: string,
+    // Where they are, in words.
+    place: string,
+    // Their status message.
+    note: string,
+    in-game: bool,
+}
+
+// One search result or list entry: a title and a line of detail.
+export struct ResultRow {
+    title: string,
+    detail: string,
+}
+
+// A pending notification.
+export struct NoticeRow {
+    time: string,
+    text: string,
+    // Friend requests can be accepted here; other kinds are answered in game.
+    can-accept: bool,
+}
+
+// Everything the profile panel shows.
+export struct ProfileView {
+    open: bool,
+    name: string,
+    status: string,
+    status-label: string,
+    status-note: string,
+    trust: string,
+    place: string,
+    bio: string,
+    met: string,
+    my-note: string,
+    is-friend: bool,
+    can-join: bool,
+    can-invite: bool,
+    can-request: bool,
+}
+
+// A small coloured dot for a VRChat status.
+export component StatusDot inherits Rectangle {
+    in property <string> status;
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background: status == "join me" ? #3b82f6
+        : status == "active" ? #22c55e
+        : status == "ask me" ? #f59e0b
+        : status == "busy" ? #ef4444
+        : #9ca3af;
+}
+
+export component EventList inherits ListView {
+    in property <[EventRow]> rows;
+    for e in root.rows: HorizontalLayout {
+        padding: 4px;
+        spacing: 8px;
+        Text {
+            text: e.time;
+            opacity: 0.7;
+        }
+        Text {
+            text: e.text;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export component SectionTitle inherits Text {
+    font-size: 18px;
+    font-weight: 600;
+}
+
+export component Hint inherits Text {
+    wrap: word-wrap;
+    opacity: 0.7;
+    font-size: 12px;
+}

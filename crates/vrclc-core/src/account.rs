@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Local, NaiveDateTime};
 use tokio::sync::mpsc;
 
-use crate::api::{ApiClient, ApiConfig, ApiError, CurrentUser, Login, TwoFactorMethod};
+use crate::api::{ApiClient, ApiConfig, ApiError, CurrentUser, LimitedUser, LimitedWorld, Login, Status, TwoFactorMethod};
 use crate::friend_history::{FriendLogEntry, FriendSnapshot};
 use crate::history::History;
 use crate::friends::{Friend, FriendChange, Friends, Presence};
@@ -24,6 +24,18 @@ pub enum Command {
     Verify { method: TwoFactorMethod, code: String },
     SignOut,
     RefreshFriends,
+    SetStatus { status: Status, description: String },
+    /// Join an instance: a self-invite while the game runs, otherwise the frontend launches.
+    InviteMyself { location: String },
+    InviteFriend { user_id: String, location: String },
+    RequestInvite { user_id: String },
+    SendFriendRequest { user_id: String },
+    Search { query: String },
+    LoadNotifications,
+    AcceptFriendRequest { notification_id: String },
+    HideNotification { notification_id: String },
+    /// Load a user's full profile (for a profile panel).
+    LoadUser { user_id: String },
 }
 
 /// A friend with the name of the world they're in, when known.
@@ -46,6 +58,14 @@ pub enum Update {
     Notification(Notification),
     /// Friendships that changed since the last refresh (added, removed, renamed, trust).
     FriendLog(Vec<FriendLogEntry>),
+    /// The signed-in user's profile changed (e.g. after setting the status).
+    Me(Box<CurrentUser>),
+    /// An action finished; a short message to show.
+    Done(String),
+    SearchResults { query: String, users: Vec<LimitedUser>, worlds: Vec<LimitedWorld> },
+    /// Pending notifications, newest first.
+    Notifications(Vec<Notification>),
+    UserProfile(Box<LimitedUser>),
     /// Something went wrong but the account is still usable.
     Problem(String),
 }
@@ -74,6 +94,7 @@ struct State {
     /// Whether the current pipeline has connected before (so the next connect is a reconnect).
     pipeline_was_connected: bool,
     history: Option<History>,
+    me: Option<Box<CurrentUser>>,
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
@@ -93,6 +114,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         pipeline: None,
         pipeline_was_connected: false,
         history,
+        me: None,
     };
 
     restore(&mut st, &send).await;
@@ -175,15 +197,94 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 send(Update::Problem(format!("Signed out, but the saved sign-in couldn't be removed: {e}")));
             }
             st.friends = Friends::default();
+            st.me = None;
             send(Update::Friends(Vec::new()));
             send(Update::SignedOut { message: None });
         }
         Command::RefreshFriends => refresh_friends(st, send).await,
+        Command::SetStatus { status, description } => {
+            let Some(id) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            match st.api.set_status(&id, status, &description).await {
+                Ok(me) => {
+                    let me = Box::new(me);
+                    st.me = Some(me.clone());
+                    send(Update::Me(me));
+                    send(Update::Done(format!("Status set to {}", status.label())));
+                }
+                Err(e) => report(st, e, "Couldn't set your status", send).await,
+            }
+        }
+        Command::InviteMyself { location } => match st.api.invite_myself(&location).await {
+            Ok(()) => send(Update::Done("Invite sent to you in VRChat. Accept it in game to go there.".into())),
+            Err(e) => report(st, e, "Couldn't send the invite", send).await,
+        },
+        Command::InviteFriend { user_id, location } => match st.api.invite_user(&user_id, &location).await {
+            Ok(()) => send(Update::Done("Invite sent.".into())),
+            Err(e) => report(st, e, "Couldn't send the invite", send).await,
+        },
+        Command::RequestInvite { user_id } => match st.api.request_invite(&user_id).await {
+            Ok(()) => send(Update::Done("Invite requested.".into())),
+            Err(e) => report(st, e, "Couldn't request an invite", send).await,
+        },
+        Command::SendFriendRequest { user_id } => match st.api.send_friend_request(&user_id).await {
+            Ok(()) => send(Update::Done("Friend request sent.".into())),
+            Err(e) => report(st, e, "Couldn't send the friend request", send).await,
+        },
+        Command::Search { query } => {
+            let query = query.trim().to_string();
+            if query.is_empty() {
+                return;
+            }
+            send(Update::Busy(format!("Searching for \"{query}\"…")));
+            let users = st.api.search_users(&query, 30).await;
+            let worlds = st.api.search_worlds(&query, 30).await;
+            match (users, worlds) {
+                (Ok(users), Ok(worlds)) => send(Update::SearchResults { query, users, worlds }),
+                (Err(e), _) | (_, Err(e)) => report(st, e, "Search failed", send).await,
+            }
+        }
+        Command::LoadNotifications => match st.api.notifications().await {
+            Ok(mut list) => {
+                list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+                send(Update::Notifications(list));
+            }
+            Err(e) => report(st, e, "Couldn't load notifications", send).await,
+        },
+        Command::AcceptFriendRequest { notification_id } => match st.api.accept_friend_request(&notification_id).await {
+            Ok(()) => {
+                send(Update::Done("Friend request accepted.".into()));
+                if let Ok(list) = st.api.notifications().await {
+                    send(Update::Notifications(list));
+                }
+            }
+            Err(e) => report(st, e, "Couldn't accept the friend request", send).await,
+        },
+        Command::HideNotification { notification_id } => match st.api.hide_notification(&notification_id).await {
+            Ok(()) => {
+                if let Ok(list) = st.api.notifications().await {
+                    send(Update::Notifications(list));
+                }
+            }
+            Err(e) => report(st, e, "Couldn't dismiss the notification", send).await,
+        },
+        Command::LoadUser { user_id } => match st.api.user(&user_id).await {
+            Ok(user) => send(Update::UserProfile(Box::new(user))),
+            Err(e) => report(st, e, "Couldn't load that profile", send).await,
+        },
+    }
+}
+
+/// Shows an error, or signs out if the session ended.
+async fn report(st: &mut State, e: ApiError, what: &str, send: &impl Fn(Update)) {
+    match e {
+        ApiError::Unauthorized(_) => session_expired(st, send).await,
+        e => send(Update::Problem(format!("{what}: {e}"))),
     }
 }
 
 async fn signed_in(st: &mut State, user: Box<CurrentUser>, send: &impl Fn(Update)) {
     st.pending_two_factor.clear();
+    st.me = Some(user.clone());
     let storage = match st.store.save(&st.api.session_tokens()).await {
         Ok(()) => st.store.describe(),
         Err(e) => {
@@ -282,6 +383,12 @@ async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Updat
             }
         }
         PipelineEvent::Notification(n) => send(Update::Notification(n.clone())),
+        PipelineEvent::UserUpdate => {
+            if let Ok(Login::SignedIn(me)) = st.api.current_user().await {
+                st.me = Some(me.clone());
+                send(Update::Me(me));
+            }
+        }
         _ => {
             if let Some(change) = st.friends.apply(&ev) {
                 if let FriendChange::CameOnline { location, .. } | FriendChange::Moved { location, .. } = &change {

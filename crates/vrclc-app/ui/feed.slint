@@ -1,0 +1,80 @@
+import { Button, GroupBox, ListView, VerticalBox } from "std-widgets.slint";
+import { EventList, EventRow, NoticeRow } from "common.slint";
+
+export component FeedPage inherits VerticalBox {
+    in property <[EventRow]> feed;
+    in property <[EventRow]> friend-log;
+    in property <[NoticeRow]> notices;
+    callback accept-notice(int);
+    callback dismiss-notice(int);
+
+    if root.notices.length > 0: GroupBox {
+        title: "Waiting for you (" + root.notices.length + ")";
+        // About 44px a row plus the title, up to four rows before it scrolls.
+        height: min(4, root.notices.length) * 44px + 52px;
+        ListView {
+            for n[i] in root.notices: HorizontalLayout {
+                padding: 4px;
+                spacing: 8px;
+                Text {
+                    text: n.time;
+                    opacity: 0.7;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: n.text;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                if n.can-accept: Button {
+                    text: "Accept";
+                    clicked => {
+                        root.accept-notice(i);
+                    }
+                }
+                Button {
+                    text: "Dismiss";
+                    clicked => {
+                        root.dismiss-notice(i);
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+        vertical-stretch: 1;
+        GroupBox {
+            title: "Activity";
+            horizontal-stretch: 3;
+            VerticalLayout {
+                if root.feed.length == 0: Text {
+                    text: "Friends coming online, moving between worlds and invites appear here while you're signed in.";
+                    wrap: word-wrap;
+                    opacity: 0.7;
+                }
+                EventList {
+                    rows: root.feed;
+                    vertical-stretch: 1;
+                }
+            }
+        }
+        GroupBox {
+            title: "Friendship log";
+            horizontal-stretch: 2;
+            VerticalLayout {
+                if root.friend-log.length == 0: Text {
+                    text: "New friends, unfriends, name changes and trust-rank changes appear here.";
+                    wrap: word-wrap;
+                    opacity: 0.7;
+                }
+                EventList {
+                    rows: root.friend-log;
+                    vertical-stretch: 1;
+                }
+            }
+        }
+    }
+}

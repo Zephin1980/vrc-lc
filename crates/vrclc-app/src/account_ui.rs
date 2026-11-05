@@ -1,44 +1,77 @@
-//! Connects the Account, Friends and Feed tabs to the core's account task, which runs on
-//! its own thread with a Tokio runtime so network waits never freeze the window.
+//! Connects the account-driven tabs (Friends, Search, Feed, Account) to the core's
+//! account task. The task runs on its own thread with a Tokio runtime, so network waits
+//! never freeze the window; its updates are applied here on the UI thread.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
 use vrclc_core::account::{self, AccountConfig, Command, FriendView, Update};
-use vrclc_core::api::TwoFactorMethod;
+use vrclc_core::api::{CurrentUser, LimitedUser, Status, TwoFactorMethod};
 use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
 use vrclc_core::friends::{FriendChange, Presence};
 use vrclc_core::notify::notices_for;
-use vrclc_core::{History, Settings};
+use vrclc_core::pipeline::Notification;
+use vrclc_core::process::vrchat_running;
 use vrclc_core::secrets::SecretStore;
+use vrclc_core::settings::StatusPreset;
+use vrclc_core::{History, Location, Settings};
 
-use crate::{EventRow, FriendRow, MainWindow};
+use crate::{EventRow, FriendRow, MainWindow, NoticeRow, ProfileView, ResultRow};
 
 /// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
+/// How long a short message after an action stays in the status bar.
+const TOAST_TIME: Duration = Duration::from_secs(6);
 
-/// UI-thread state the callbacks share.
-#[derive(Default)]
+/// Who the profile panel is showing.
+struct ProfileSubject {
+    user: LimitedUser,
+    presence: Option<Presence>,
+    world_name: Option<String>,
+    is_friend: bool,
+}
+
 struct UiState {
+    tx: mpsc::Sender<Command>,
+    settings: Arc<Mutex<Settings>>,
+    /// The instance the game log says you're in, shared with the Instance tab.
+    my_location: Rc<RefCell<Option<String>>>,
+    history: Option<History>,
     two_factor_methods: Vec<TwoFactorMethod>,
+    me: Option<Box<CurrentUser>>,
+    friends: Vec<FriendView>,
+    people: Vec<LimitedUser>,
+    notices: Vec<Notification>,
+    profile: Option<ProfileSubject>,
     /// Newest first.
     feed: Vec<EventRow>,
     /// Newest first.
     friend_log: Vec<EventRow>,
+    toast_timer: Timer,
 }
 
-pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<std::sync::atomic::AtomicBool>) {
+thread_local! {
+    // Lives on the UI thread; every callback and update runs there.
+    static STATE: RefCell<Option<UiState>> = const { RefCell::new(None) };
+}
+
+fn with_state<R>(f: impl FnOnce(&mut UiState) -> R) -> Option<R> {
+    STATE.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<AtomicBool>, my_location: Rc<RefCell<Option<String>>>) {
     let (tx, rx) = mpsc::channel::<Command>(32);
-    let state = Rc::new(RefCell::new(UiState::default()));
-    load_saved(ui, &state);
 
     let weak = ui.as_weak();
     let tray_window = ui.as_weak();
     let run_in_tray = settings.lock().unwrap().run_in_tray;
+    let notify_settings = settings.clone();
     std::thread::Builder::new()
         .name("vrclc-account".into())
         .spawn(move || {
@@ -46,10 +79,9 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
             rt.block_on(async move {
                 if run_in_tray {
                     use ksni::TrayMethods;
-                    let tray = crate::tray::AppTray { window: tray_window };
-                    match tray.spawn().await {
+                    match (crate::tray::AppTray { window: tray_window }).spawn().await {
                         Ok(handle) => {
-                            tray_running.store(true, std::sync::atomic::Ordering::SeqCst);
+                            tray_running.store(true, Ordering::SeqCst);
                             // Keep the tray alive for the life of the app.
                             std::mem::forget(handle);
                         }
@@ -58,57 +90,224 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
                 }
                 let store = SecretStore::detect().await;
                 account::run(AccountConfig::default(), store, rx, move |update| {
-                    let rules = settings.lock().unwrap().notifications.clone();
+                    let rules = notify_settings.lock().unwrap().notifications.clone();
                     for notice in notices_for(&update, &rules) {
                         // Sending talks to D-Bus and can block briefly; keep it off the runtime.
                         tokio::task::spawn_blocking(move || {
-                            let _ = notify_rust::Notification::new()
-                                .appname("VRC-LC")
-                                .summary(&notice.title)
-                                .body(&notice.body)
-                                .show();
+                            let _ = notify_rust::Notification::new().appname("VRC-LC").summary(&notice.title).body(&notice.body).show();
                         });
                     }
-                    let _ = weak.upgrade_in_event_loop(move |ui| UPDATE_STATE.with(|s| apply(&ui, &s.borrow(), update)));
+                    let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, update));
                 })
                 .await;
             });
         })
         .expect("account thread");
 
-    UPDATE_STATE.with(|s| *s.borrow_mut() = Some(state));
+    let history = History::default_path().and_then(|p| History::open(&p).ok());
+    let state = UiState {
+        tx: tx.clone(),
+        settings,
+        my_location,
+        history,
+        two_factor_methods: Vec::new(),
+        me: None,
+        friends: Vec::new(),
+        people: Vec::new(),
+        notices: Vec::new(),
+        profile: None,
+        feed: Vec::new(),
+        friend_log: Vec::new(),
+        toast_timer: Timer::default(),
+    };
+    STATE.with(|s| *s.borrow_mut() = Some(state));
+    load_saved(ui);
+    show_presets(ui);
+    connect_callbacks(ui);
+}
 
-    ui.on_sign_in({
-        let tx = tx.clone();
-        move |user, pass| {
-            let _ = tx.try_send(Command::SignIn { username: user.to_string(), password: pass.to_string() });
-        }
-    });
-    ui.on_verify({
-        let tx = tx.clone();
-        move |index, code| {
-            let method = UPDATE_STATE.with(|s| {
-                s.borrow().as_ref().and_then(|st| st.borrow().two_factor_methods.get(index.max(0) as usize).copied())
-            });
-            if let Some(method) = method {
-                let _ = tx.try_send(Command::Verify { method, code: code.to_string() });
-            }
-        }
-    });
-    ui.on_sign_out({
-        let tx = tx.clone();
-        move || {
-            let _ = tx.try_send(Command::SignOut);
-        }
-    });
-    ui.on_refresh_friends(move || {
-        let _ = tx.try_send(Command::RefreshFriends);
+fn send(cmd: Command) {
+    with_state(|st| {
+        let _ = st.tx.try_send(cmd);
     });
 }
 
-thread_local! {
-    // The UI thread's copy of the shared state; updates arrive on the UI thread.
-    static UPDATE_STATE: RefCell<Option<Rc<RefCell<UiState>>>> = const { RefCell::new(None) };
+fn connect_callbacks(ui: &MainWindow) {
+    ui.on_sign_in(|user, pass| send(Command::SignIn { username: user.to_string(), password: pass.to_string() }));
+    ui.on_verify(|index, code| {
+        if let Some(Some(method)) = with_state(|st| st.two_factor_methods.get(index.max(0) as usize).copied()) {
+            send(Command::Verify { method, code: code.to_string() });
+        }
+    });
+    ui.on_sign_out(|| send(Command::SignOut));
+    ui.on_refresh_friends(|| send(Command::RefreshFriends));
+    ui.on_search(|q| send(Command::Search { query: q.to_string() }));
+
+    let weak = ui.as_weak();
+    ui.on_set_status(move |index, text| {
+        let status = Status::ALL.get(index.max(0) as usize).copied().unwrap_or(Status::Active);
+        send(Command::SetStatus { status, description: text.to_string() });
+        if let Some(ui) = weak.upgrade() {
+            toast(&ui, "Setting your status…");
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_save_preset(move |index, text| {
+        let status = Status::ALL.get(index.max(0) as usize).copied().unwrap_or(Status::Active);
+        with_state(|st| {
+            let mut s = st.settings.lock().unwrap();
+            let preset = StatusPreset { status: status.api_name().into(), description: text.trim().to_string() };
+            if !s.status_presets.contains(&preset) {
+                s.status_presets.push(preset);
+            }
+            save_settings(&s);
+        });
+        if let Some(ui) = weak.upgrade() {
+            show_presets(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_apply_preset(move |i| {
+        let preset = with_state(|st| st.settings.lock().unwrap().status_presets.get(i.max(0) as usize).cloned()).flatten();
+        if let (Some(p), Some(ui)) = (preset, weak.upgrade()) {
+            let status = Status::from_api(&p.status).unwrap_or(Status::Active);
+            ui.set_status_index(Status::ALL.iter().position(|s| *s == status).unwrap_or(1) as i32);
+            ui.set_status_text(p.description.clone().into());
+            send(Command::SetStatus { status, description: p.description });
+            toast(&ui, "Setting your status…");
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_remove_preset(move |i| {
+        with_state(|st| {
+            let mut s = st.settings.lock().unwrap();
+            if (i as usize) < s.status_presets.len() {
+                s.status_presets.remove(i as usize);
+                save_settings(&s);
+            }
+        });
+        if let Some(ui) = weak.upgrade() {
+            show_presets(&ui);
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_friend_clicked(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        with_state(|st| {
+            if let Some(v) = st.friends.get(i.max(0) as usize) {
+                st.profile = Some(ProfileSubject {
+                    user: v.friend.user.clone(),
+                    presence: Some(v.friend.presence.clone()),
+                    world_name: v.world_name.clone(),
+                    is_friend: true,
+                });
+            }
+        });
+        ui.set_profile_source(0);
+        show_profile(&ui);
+    });
+    let weak = ui.as_weak();
+    ui.on_person_clicked(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let id = with_state(|st| {
+            let user = st.people.get(i.max(0) as usize)?.clone();
+            let friend = st.friends.iter().find(|v| v.friend.user.id == user.id);
+            st.profile = Some(ProfileSubject {
+                presence: friend.map(|v| v.friend.presence.clone()),
+                world_name: friend.and_then(|v| v.world_name.clone()),
+                is_friend: friend.is_some() || user.is_friend,
+                user,
+            });
+            st.profile.as_ref().map(|p| p.user.id.clone())
+        })
+        .flatten();
+        ui.set_profile_source(1);
+        show_profile(&ui);
+        // Search results are brief; fetch the full profile for the panel.
+        if let Some(user_id) = id {
+            send(Command::LoadUser { user_id });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_profile_close(move || {
+        with_state(|st| st.profile = None);
+        if let Some(ui) = weak.upgrade() {
+            show_profile(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_profile_join(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(Some(location)) = with_state(|st| st.profile.as_ref().and_then(joinable_location)) else { return };
+        if vrchat_running() {
+            send(Command::InviteMyself { location });
+        } else {
+            match vrclc_core::launch::launch_vrchat(Some(&location)) {
+                Ok(()) => toast(&ui, "Starting VRChat in that instance…"),
+                Err(e) => toast(&ui, &format!("Couldn't start VRChat: {e}")),
+            }
+        }
+    });
+    ui.on_profile_invite(|| {
+        let target = with_state(|st| Some((st.profile.as_ref()?.user.id.clone(), st.my_location.borrow().clone()?))).flatten();
+        if let Some((user_id, location)) = target {
+            send(Command::InviteFriend { user_id, location });
+        }
+    });
+    ui.on_profile_request_invite(|| {
+        if let Some(Some(user_id)) = with_state(|st| st.profile.as_ref().map(|p| p.user.id.clone())) {
+            send(Command::RequestInvite { user_id });
+        }
+    });
+    ui.on_profile_add_friend(|| {
+        if let Some(Some(user_id)) = with_state(|st| st.profile.as_ref().map(|p| p.user.id.clone())) {
+            send(Command::SendFriendRequest { user_id });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_profile_save_note(move |note| {
+        let Some(ui) = weak.upgrade() else { return };
+        let saved = with_state(|st| {
+            let id = st.profile.as_ref()?.user.id.clone();
+            st.history.as_mut()?.set_note(&id, &note, Local::now().naive_local()).ok()
+        })
+        .flatten();
+        toast(&ui, if saved.is_some() { "Note saved." } else { "Couldn't save the note." });
+    });
+
+    ui.on_accept_notice(|i| {
+        if let Some(Some(id)) = with_state(|st| st.notices.get(i.max(0) as usize).map(|n| n.id.clone())) {
+            send(Command::AcceptFriendRequest { notification_id: id });
+        }
+    });
+    ui.on_dismiss_notice(|i| {
+        if let Some(Some(id)) = with_state(|st| st.notices.get(i.max(0) as usize).map(|n| n.id.clone())) {
+            send(Command::HideNotification { notification_id: id });
+        }
+    });
+}
+
+fn save_settings(s: &Settings) {
+    if let Some(path) = Settings::default_path() {
+        if let Err(e) = s.save(&path) {
+            eprintln!("Couldn't save settings to {}: {e}", path.display());
+        }
+    }
+}
+
+/// Shows a short message in the status bar for a few seconds.
+fn toast(ui: &MainWindow, text: &str) {
+    ui.set_toast(text.into());
+    let weak = ui.as_weak();
+    with_state(|st| {
+        st.toast_timer.start(slint::TimerMode::SingleShot, TOAST_TIME, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_toast(SharedString::new());
+            }
+        });
+    });
 }
 
 fn method_label(m: TwoFactorMethod) -> &'static str {
@@ -119,12 +318,13 @@ fn method_label(m: TwoFactorMethod) -> &'static str {
     }
 }
 
-fn apply(ui: &MainWindow, state: &Option<Rc<RefCell<UiState>>>, update: Update) {
-    let Some(state) = state else { return };
+fn apply(ui: &MainWindow, update: Update) {
     match update {
         Update::Busy(text) => {
-            ui.set_account_busy_text(text.into());
-            if ui.get_account_state() != 2 {
+            if ui.get_account_state() == 2 {
+                toast(ui, &text);
+            } else {
+                ui.set_account_busy_text(text.into());
                 ui.set_account_state(3);
             }
         }
@@ -132,12 +332,19 @@ fn apply(ui: &MainWindow, state: &Option<Rc<RefCell<UiState>>>, update: Update) 
             ui.set_account_state(0);
             ui.set_account_message(message.unwrap_or_default().into());
             ui.set_friends_summary("Sign in on the Account tab to see your friends.".into());
+            ui.set_notices(ModelRc::default());
+            with_state(|st| {
+                st.me = None;
+                st.notices.clear();
+                st.profile = None;
+            });
+            show_profile(ui);
         }
         Update::NeedsTwoFactor { mut methods, message } => {
             // Offer the usual methods first; recovery codes last.
             methods.sort_by_key(|m| matches!(m, TwoFactorMethod::RecoveryCode));
             let labels: Vec<SharedString> = methods.iter().map(|m| method_label(*m).into()).collect();
-            state.borrow_mut().two_factor_methods = methods;
+            with_state(|st| st.two_factor_methods = methods);
             ui.set_two_factor_options(ModelRc::new(VecModel::from(labels)));
             ui.set_account_state(1);
             ui.set_account_message(message.unwrap_or_default().into());
@@ -145,49 +352,217 @@ fn apply(ui: &MainWindow, state: &Option<Rc<RefCell<UiState>>>, update: Update) 
         Update::SignedIn { user, storage } => {
             ui.set_account_state(2);
             ui.set_account_message(SharedString::new());
-            ui.set_signed_in_name(user.display_name.into());
+            ui.set_signed_in_name(user.display_name.clone().into());
             ui.set_sign_in_storage(storage.into());
+            show_me(ui, &user);
+            with_state(|st| st.me = Some(user));
+            send(Command::LoadNotifications);
         }
-        Update::Friends(list) => show_friends(ui, &list),
-        Update::FriendChange { time, change } => {
-            push_feed(ui, state, time, describe_change(&change));
+        Update::Me(user) => {
+            show_me(ui, &user);
+            with_state(|st| st.me = Some(user));
         }
+        Update::Done(text) => toast(ui, &text),
+        Update::Friends(list) => {
+            show_friends(ui, &list);
+            with_state(|st| {
+                // Keep an open friend profile in step with the list.
+                if let Some(p) = st.profile.as_mut().filter(|p| p.is_friend) {
+                    if let Some(v) = list.iter().find(|v| v.friend.user.id == p.user.id) {
+                        p.user = v.friend.user.clone();
+                        p.presence = Some(v.friend.presence.clone());
+                        p.world_name = v.world_name.clone();
+                    }
+                }
+                st.friends = list;
+            });
+            show_profile(ui);
+        }
+        Update::FriendChange { time, change } => push_feed(ui, time, describe_change(&change)),
         Update::Notification(n) => {
-            let world = n.details.get("worldName").and_then(|v| v.as_str()).unwrap_or("");
-            let text = match n.kind.as_str() {
-                "invite" if !world.is_empty() => format!("{} invited you to {world}", n.sender_username),
-                "invite" => format!("{} invited you", n.sender_username),
-                "requestInvite" => format!("{} asked for an invite", n.sender_username),
-                "friendRequest" => format!("{} sent a friend request", n.sender_username),
-                other => format!("{} sent a notification ({other})", n.sender_username),
-            };
-            push_feed(ui, state, Local::now().naive_local(), text);
+            push_feed(ui, Local::now().naive_local(), describe_notification(&n));
+            send(Command::LoadNotifications);
+        }
+        Update::Notifications(list) => {
+            let rows: Vec<NoticeRow> = list
+                .iter()
+                .map(|n| NoticeRow { time: notice_time(&n.created_at).into(), text: describe_notification(n).into(), can_accept: n.kind == "friendRequest" })
+                .collect();
+            ui.set_notices(ModelRc::new(VecModel::from(rows)));
+            with_state(|st| st.notices = list);
+        }
+        Update::SearchResults { query, users, worlds } => {
+            let people: Vec<ResultRow> = users
+                .iter()
+                .map(|u| {
+                    let friend = with_state(|st| st.friends.iter().any(|v| v.friend.user.id == u.id)).unwrap_or(false);
+                    let mut detail = u.trust_rank().to_string();
+                    if friend || u.is_friend {
+                        detail.push_str(" · Friend");
+                    }
+                    if !u.status_description.is_empty() {
+                        detail.push_str(&format!(" · {}", u.status_description));
+                    }
+                    ResultRow { title: u.display_name.clone().into(), detail: detail.into() }
+                })
+                .collect();
+            let world_rows: Vec<ResultRow> = worlds
+                .iter()
+                .map(|w| ResultRow {
+                    title: w.name.clone().into(),
+                    detail: format!("by {} · {} people now · capacity {}", w.author_name, w.occupants, w.capacity).into(),
+                })
+                .collect();
+            ui.set_people(ModelRc::new(VecModel::from(people)));
+            ui.set_worlds(ModelRc::new(VecModel::from(world_rows)));
+            toast(ui, &format!("{} people and {} worlds match \"{query}\"", users.len(), worlds.len()));
+            with_state(|st| st.people = users);
+        }
+        Update::UserProfile(user) => {
+            with_state(|st| {
+                if let Some(p) = st.profile.as_mut().filter(|p| p.user.id == user.id) {
+                    p.is_friend |= user.is_friend;
+                    p.user = *user;
+                }
+            });
+            show_profile(ui);
         }
         Update::FriendLog(entries) => {
-            let mut st = state.borrow_mut();
-            for e in entries {
-                st.friend_log.insert(0, log_row(&e));
-            }
-            st.friend_log.truncate(MAX_FEED);
-            ui.set_friend_log(ModelRc::new(VecModel::from(st.friend_log.clone())));
+            let rows = with_state(|st| {
+                for e in entries {
+                    st.friend_log.insert(0, log_row(&e));
+                }
+                st.friend_log.truncate(MAX_FEED);
+                st.friend_log.clone()
+            })
+            .unwrap_or_default();
+            ui.set_friend_log(ModelRc::new(VecModel::from(rows)));
         }
-        Update::Problem(text) => ui.set_account_message(text.into()),
+        Update::Problem(text) => {
+            ui.set_account_message(text.clone().into());
+            toast(ui, &text);
+        }
     }
 }
 
-/// Shows the activity feed and friendship log saved by earlier runs.
-fn load_saved(ui: &MainWindow, state: &Rc<RefCell<UiState>>) {
-    let Some(history) = History::default_path().and_then(|p| History::open(&p).ok()) else { return };
-    let mut st = state.borrow_mut();
-    st.feed = history
-        .recent_friend_feed(MAX_FEED)
+fn show_me(ui: &MainWindow, me: &CurrentUser) {
+    if let Some(status) = Status::from_api(&me.status) {
+        ui.set_status_index(Status::ALL.iter().position(|s| *s == status).unwrap_or(1) as i32);
+    }
+    ui.set_status_text(me.status_description.clone().into());
+}
+
+fn show_presets(ui: &MainWindow) {
+    let labels: Vec<SharedString> = with_state(|st| {
+        st.settings
+            .lock()
+            .unwrap()
+            .status_presets
+            .iter()
+            .map(|p| {
+                let label = Status::from_api(&p.status).map(Status::label).unwrap_or("Online");
+                if p.description.is_empty() { label.into() } else { format!("{label} · {}", p.description).into() }
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+    ui.set_presets(ModelRc::new(VecModel::from(labels)));
+}
+
+/// Where "Join" would take you for this person, if anywhere.
+fn joinable_location(p: &ProfileSubject) -> Option<String> {
+    let location = match &p.presence {
+        Some(Presence::InGame { location }) => location.clone(),
+        Some(_) => return None,
+        None => p.user.location.clone(),
+    };
+    Location::parse(&location).map(|l| l.raw)
+}
+
+fn show_profile(ui: &MainWindow) {
+    let view = with_state(|st| {
+        let Some(p) = &st.profile else { return ProfileView::default() };
+        let u = &p.user;
+        let in_game = matches!(p.presence, Some(Presence::InGame { .. }));
+        let (status, status_label) = match &p.presence {
+            Some(Presence::Offline) => ("offline".to_string(), "Offline"),
+            _ => (u.status.clone(), Status::from_api(&u.status).map(Status::label).unwrap_or("Offline")),
+        };
+        let place = match &p.presence {
+            Some(Presence::InGame { location }) => place_text(location, p.world_name.as_deref()),
+            Some(Presence::Website) => "On the website".into(),
+            Some(Presence::Offline) => "Offline".into(),
+            None => String::new(),
+        };
+        let met = st
+            .history
+            .as_ref()
+            .and_then(|h| h.times_met(&u.id).ok())
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, last)| {
+                let times = if n == 1 { "once".to_string() } else { format!("{n} times") };
+                match last {
+                    Some(t) => format!("In the same instance as you {times}, last on {}", t.format("%b %-d, %Y")),
+                    None => format!("In the same instance as you {times}"),
+                }
+            })
+            .unwrap_or_default();
+        let my_note = st.history.as_ref().and_then(|h| h.note(&u.id).ok().flatten()).unwrap_or_default();
+        ProfileView {
+            open: true,
+            name: u.display_name.clone().into(),
+            status: status.into(),
+            status_label: status_label.into(),
+            status_note: u.status_description.clone().into(),
+            trust: u.trust_rank().into(),
+            place: place.into(),
+            bio: u.bio.clone().into(),
+            met: met.into(),
+            my_note: my_note.into(),
+            is_friend: p.is_friend,
+            can_join: joinable_location(p).is_some(),
+            can_invite: p.is_friend && st.my_location.borrow().is_some(),
+            can_request: p.is_friend && in_game,
+        }
+    })
+    .unwrap_or_default();
+    ui.set_profile(view);
+}
+
+fn describe_notification(n: &Notification) -> String {
+    let world = n.details.get("worldName").and_then(|v| v.as_str()).unwrap_or("");
+    match n.kind.as_str() {
+        "invite" if !world.is_empty() => format!("{} invited you to {world}", n.sender_username),
+        "invite" => format!("{} invited you", n.sender_username),
+        "requestInvite" => format!("{} asked for an invite", n.sender_username),
+        "friendRequest" => format!("{} sent you a friend request", n.sender_username),
+        other => format!("{} sent a notification ({other})", n.sender_username),
+    }
+}
+
+/// "21:05" or "Nov 3" from an API timestamp such as `2026-11-03T21:05:00.000Z`.
+fn notice_time(created_at: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(created_at)
+        .map(|t| day_time(t.with_timezone(&Local).naive_local()))
         .unwrap_or_default()
-        .iter()
-        .map(|(time, change)| EventRow { time: day_time(*time).into(), text: describe_change(change).into() })
-        .collect();
-    st.friend_log = history.friend_log(MAX_FEED).unwrap_or_default().iter().map(log_row).collect();
-    ui.set_feed(ModelRc::new(VecModel::from(st.feed.clone())));
-    ui.set_friend_log(ModelRc::new(VecModel::from(st.friend_log.clone())));
+}
+
+/// Shows the activity feed and friendship log saved by earlier runs.
+fn load_saved(ui: &MainWindow) {
+    let (feed, log) = with_state(|st| {
+        let Some(history) = &st.history else { return (Vec::new(), Vec::new()) };
+        st.feed = history
+            .recent_friend_feed(MAX_FEED)
+            .unwrap_or_default()
+            .iter()
+            .map(|(time, change)| EventRow { time: day_time(*time).into(), text: describe_change(change).into() })
+            .collect();
+        st.friend_log = history.friend_log(MAX_FEED).unwrap_or_default().iter().map(log_row).collect();
+        (st.feed.clone(), st.friend_log.clone())
+    })
+    .unwrap_or_default();
+    ui.set_feed(ModelRc::new(VecModel::from(feed)));
+    ui.set_friend_log(ModelRc::new(VecModel::from(log)));
 }
 
 /// "21:05" for today, "Nov 3 21:05" for earlier days.
@@ -210,11 +585,14 @@ fn log_row(e: &FriendLogEntry) -> EventRow {
     EventRow { time: e.time.format("%b %-d").to_string().into(), text: text.into() }
 }
 
-fn push_feed(ui: &MainWindow, state: &Rc<RefCell<UiState>>, time: NaiveDateTime, text: String) {
-    let mut st = state.borrow_mut();
-    st.feed.insert(0, EventRow { time: day_time(time).into(), text: text.into() });
-    st.feed.truncate(MAX_FEED);
-    ui.set_feed(ModelRc::new(VecModel::from(st.feed.clone())));
+fn push_feed(ui: &MainWindow, time: NaiveDateTime, text: String) {
+    let rows = with_state(|st| {
+        st.feed.insert(0, EventRow { time: day_time(time).into(), text: text.into() });
+        st.feed.truncate(MAX_FEED);
+        st.feed.clone()
+    })
+    .unwrap_or_default();
+    ui.set_feed(ModelRc::new(VecModel::from(rows)));
 }
 
 fn describe_change(change: &FriendChange) -> String {
@@ -222,11 +600,18 @@ fn describe_change(change: &FriendChange) -> String {
         FriendChange::CameOnline { name, location, .. } => format!("{name} came online ({})", place_word(location)),
         FriendChange::WentOffline { name, .. } => format!("{name} went offline"),
         FriendChange::Moved { name, location, .. } => format!("{name} is now {}", place_word(location)),
-        FriendChange::StatusChanged { name, status, description, .. } if description.is_empty() => format!("{name} is now {status}"),
-        FriendChange::StatusChanged { name, status, description, .. } => format!("{name} is now {status}: {description}"),
+        FriendChange::StatusChanged { name, status, description, .. } => {
+            let label = Status::from_api(status).map(Status::label).unwrap_or(status.as_str());
+            if description.is_empty() { format!("{name} is now {label}") } else { format!("{name} is now {label}: {description}") }
+        }
         FriendChange::Added { name, .. } => format!("{name} is now your friend"),
         FriendChange::Removed { name, .. } => format!("{name} is no longer your friend"),
     }
+}
+
+fn with_article(word: &str) -> String {
+    let article = if word.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+    format!("{article} {word}")
 }
 
 /// A location in words, without the world name (which may not be known yet).
@@ -235,13 +620,25 @@ fn place_word(location: &str) -> String {
         "private" => "in a private world".into(),
         "traveling" => "traveling".into(),
         "offline" | "" => "on the website".into(),
-        loc => match vrclc_core::Location::parse(loc) {
-            Some(l) => {
-                let access = l.access.to_string();
-                let article = if access.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
-                format!("in {article} {access} instance")
-            }
+        loc => match Location::parse(loc) {
+            Some(l) => format!("in {} instance", with_article(&l.access.to_string())),
             None => "in game".into(),
+        },
+    }
+}
+
+/// A friend's place for the list and profile: the world name when known.
+fn place_text(location: &str, world_name: Option<&str>) -> String {
+    match (world_name, location) {
+        (_, "private") => "In a private world".into(),
+        (_, "traveling") => "Traveling".into(),
+        (Some(world), loc) => match Location::parse(loc) {
+            Some(l) => format!("{world} ({})", l.access),
+            None => world.to_string(),
+        },
+        (None, loc) => match Location::parse(loc) {
+            Some(l) => format!("In {} instance", with_article(&l.access.to_string())),
+            None => "In game".into(),
         },
     }
 }
@@ -255,18 +652,7 @@ fn show_friends(ui: &MainWindow, list: &[FriendView]) {
         .map(|v| {
             let f = &v.friend;
             let (place, status, in_game) = match &f.presence {
-                Presence::InGame { location } => {
-                    let place = match (&v.world_name, location.as_str()) {
-                        (_, "private") => "In a private world".to_string(),
-                        (_, "traveling") => "Traveling".to_string(),
-                        (Some(world), loc) => match vrclc_core::Location::parse(loc) {
-                            Some(l) => format!("{world} ({})", l.access),
-                            None => world.clone(),
-                        },
-                        (None, loc) => format!("In game, {}", place_word(loc).trim_start_matches("in ").trim_start_matches("an ").trim_start_matches("a ")),
-                    };
-                    (place, f.user.status.clone(), true)
-                }
+                Presence::InGame { location } => (place_text(location, v.world_name.as_deref()), f.user.status.clone(), true),
                 Presence::Website => ("On the website".to_string(), f.user.status.clone(), false),
                 Presence::Offline => ("Offline".to_string(), "offline".to_string(), false),
             };

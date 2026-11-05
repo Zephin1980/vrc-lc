@@ -1,0 +1,96 @@
+import { Button, ListView, VerticalBox } from "std-widgets.slint";
+import { FriendRow, ProfileView, StatusDot } from "common.slint";
+import { ProfilePanel } from "profile.slint";
+
+export component FriendsPage inherits HorizontalLayout {
+    in property <string> summary;
+    in property <bool> signed-in;
+    in property <[FriendRow]> friends;
+    in property <ProfileView> profile;
+    callback refresh();
+    callback friend-clicked(int);
+    callback join();
+    callback invite();
+    callback request-invite();
+    callback save-note(string);
+    callback close-profile();
+
+    spacing: 8px;
+
+    VerticalBox {
+        horizontal-stretch: 3;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.summary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Button {
+                text: "Refresh";
+                enabled: root.signed-in;
+                clicked => {
+                    root.refresh();
+                }
+            }
+        }
+        ListView {
+            vertical-stretch: 1;
+            for f[i] in root.friends: TouchArea {
+                height: row.preferred-height;
+                clicked => {
+                    root.friend-clicked(i);
+                }
+                Rectangle {
+                    background: parent.has-hover ? #8882 : transparent;
+                    border-radius: 4px;
+                }
+                row := HorizontalLayout {
+                    padding: 6px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        StatusDot {
+                            status: f.status;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: f.name;
+                            font-weight: f.in-game ? 600 : 400;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: f.note == "" ? f.place : f.place + " · " + f.note;
+                            font-size: 12px;
+                            opacity: 0.7;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.profile.open: ProfilePanel {
+        horizontal-stretch: 2;
+        profile: root.profile;
+        join => {
+            root.join();
+        }
+        invite => {
+            root.invite();
+        }
+        request-invite => {
+            root.request-invite();
+        }
+        save-note(n) => {
+            root.save-note(n);
+        }
+        close => {
+            root.close-profile();
+        }
+    }
+}

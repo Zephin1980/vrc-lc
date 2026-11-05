@@ -1,0 +1,118 @@
+import { Button, GroupBox, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
+import { Hint, ProfileView, ResultRow } from "common.slint";
+import { ProfilePanel } from "profile.slint";
+
+component ResultList inherits ListView {
+    in property <[ResultRow]> rows;
+    in property <bool> clickable;
+    callback clicked(int);
+    for r[i] in root.rows: TouchArea {
+        height: line.preferred-height;
+        enabled: root.clickable;
+        clicked => {
+            root.clicked(i);
+        }
+        Rectangle {
+            background: parent.has-hover ? #8882 : transparent;
+            border-radius: 4px;
+        }
+        line := VerticalLayout {
+            padding: 6px;
+            Text {
+                text: r.title;
+                overflow: elide;
+            }
+            Text {
+                text: r.detail;
+                font-size: 12px;
+                opacity: 0.7;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component SearchPage inherits HorizontalLayout {
+    in property <bool> signed-in;
+    in property <[ResultRow]> people;
+    in property <[ResultRow]> worlds;
+    in property <ProfileView> profile;
+    callback search(string);
+    callback person-clicked(int);
+    callback join();
+    callback invite();
+    callback request-invite();
+    callback add-friend();
+    callback save-note(string);
+    callback close-profile();
+
+    spacing: 8px;
+
+    VerticalBox {
+        horizontal-stretch: 3;
+        HorizontalLayout {
+            spacing: 8px;
+            query := LineEdit {
+                placeholder-text: "Search people and worlds by name";
+                enabled: root.signed-in;
+                accepted => {
+                    root.search(self.text);
+                }
+            }
+            Button {
+                text: "Search";
+                enabled: root.signed-in && query.text != "";
+                clicked => {
+                    root.search(query.text);
+                }
+            }
+        }
+        if !root.signed-in: Hint {
+            text: "Sign in on the Account tab to search.";
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            GroupBox {
+                title: "People (" + root.people.length + ")";
+                ResultList {
+                    rows: root.people;
+                    clickable: true;
+                    clicked(i) => {
+                        root.person-clicked(i);
+                    }
+                }
+            }
+            GroupBox {
+                title: "Worlds (" + root.worlds.length + ")";
+                ResultList {
+                    rows: root.worlds;
+                    clickable: false;
+                }
+            }
+        }
+    }
+
+    if root.profile.open: ProfilePanel {
+        horizontal-stretch: 2;
+        profile: root.profile;
+        join => {
+            root.join();
+        }
+        invite => {
+            root.invite();
+        }
+        request-invite => {
+            root.request-invite();
+        }
+        add-friend => {
+            root.add-friend();
+        }
+        save-note(n) => {
+            root.save-note(n);
+        }
+        close => {
+            root.close-profile();
+        }
+    }
+}
