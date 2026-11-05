@@ -44,6 +44,14 @@ impl Default for NotificationSettings {
     }
 }
 
+/// A saved status and message, applied with one click.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusPreset {
+    /// The API's status word: "join me", "active", "ask me" or "busy".
+    pub status: String,
+    pub description: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -51,6 +59,7 @@ pub struct Settings {
     pub notifications: NotificationSettings,
     /// Show a tray icon and keep running (and recording history) when the window closes.
     pub run_in_tray: bool,
+    pub status_presets: Vec<StatusPreset>,
 }
 
 impl Settings {

@@ -9,6 +9,7 @@ pub mod api;
 pub mod friend_history;
 pub mod friends;
 pub mod history;
+pub mod launch;
 pub mod location;
 pub mod log;
 pub mod notify;

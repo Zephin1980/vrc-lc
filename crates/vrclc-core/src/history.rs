@@ -166,6 +166,19 @@ impl History {
                 "#,
             )?;
         }
+        if version < 3 {
+            conn.execute_batch(
+                r#"
+                -- Private notes about people, kept only on this computer.
+                CREATE TABLE user_notes (
+                    user_id    TEXT PRIMARY KEY,
+                    note       TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                PRAGMA user_version = 3;
+                "#,
+            )?;
+        }
         Ok(History { conn })
     }
 
@@ -289,6 +302,38 @@ impl History {
             Ok(event.zip(parse_time(&time)).map(|(event, time)| FeedEvent { time, event }))
         })?;
         rows.filter_map(|r| r.transpose()).collect()
+    }
+}
+
+impl History {
+    /// Your private note about a user, if any.
+    pub fn note(&self, user_id: &str) -> Result<Option<String>> {
+        self.conn.query_row("SELECT note FROM user_notes WHERE user_id = ?1", [user_id], |r| r.get(0)).optional()
+    }
+
+    /// Saves a note; an empty note deletes it.
+    pub fn set_note(&mut self, user_id: &str, note: &str, now: NaiveDateTime) -> Result<()> {
+        let note = note.trim();
+        if note.is_empty() {
+            self.conn.execute("DELETE FROM user_notes WHERE user_id = ?1", [user_id])?;
+        } else {
+            self.conn.execute(
+                "INSERT INTO user_notes(user_id, note, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(user_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at",
+                params![user_id, note, fmt_time(now)],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// When you were last in the same instance as this user, and how often.
+    pub fn times_met(&self, user_id: &str) -> Result<(usize, Option<NaiveDateTime>)> {
+        let (count, last): (i64, Option<String>) = self.conn.query_row(
+            "SELECT COUNT(DISTINCT instance_id), MAX(joined_at) FROM player_visits WHERE user_id = ?1",
+            [user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((count as usize, last.as_deref().and_then(parse_time)))
     }
 }
 
@@ -511,6 +556,22 @@ mod tests {
         assert!(h.is_ended("log1").unwrap());
         let visit = &h.recent_instances(1).unwrap()[0];
         assert_eq!(visit.left_at.map(fmt_time).as_deref(), Some("2026-11-03 09:35:00"));
+    }
+
+    #[test]
+    fn notes_and_meetings() {
+        let mut h = History::open_in_memory().unwrap();
+        let now = parse_time("2026-11-05 10:00:00").unwrap();
+        assert_eq!(h.note("usr_friend").unwrap(), None);
+        h.set_note("usr_friend", "  met at the cabin  ", now).unwrap();
+        assert_eq!(h.note("usr_friend").unwrap().as_deref(), Some("met at the cabin"));
+        h.set_note("usr_friend", "", now).unwrap();
+        assert_eq!(h.note("usr_friend").unwrap(), None);
+
+        h.record("log1", 100, &events(SESSION)).unwrap();
+        let (count, last) = h.times_met("usr_friend").unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(last.map(fmt_time).as_deref(), Some("2026-11-03 09:30:00"));
     }
 
     #[test]
