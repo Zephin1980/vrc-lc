@@ -15,6 +15,7 @@ slint::include_modules!();
 mod account_ui;
 mod screenshot;
 mod tray;
+mod automation_ui;
 mod screenshots_ui;
 mod overlay_ui;
 
@@ -205,6 +206,20 @@ fn describe(event: &Event) -> String {
     }
 }
 
+fn show_automation(ui: &MainWindow, a: &vrclc_core::automation::AutomationSettings) {
+    ui.set_restart_after_crash(a.restart_after_crash);
+    ui.set_rejoin_after_crash(a.rejoin_after_crash);
+    let rows: Vec<ResultRow> = a
+        .launch_apps
+        .iter()
+        .map(|app| ResultRow {
+            title: app.command.clone().into(),
+            detail: (if app.stop_with_vrchat { "Closes when VRChat exits" } else { "Keeps running after VRChat exits" }).into(),
+        })
+        .collect();
+    ui.set_launch_apps(ModelRc::new(VecModel::from(rows)));
+}
+
 fn theme_index(theme: Theme) -> i32 {
     match theme {
         Theme::System => 0,
@@ -333,6 +348,56 @@ fn main() -> Result<(), slint::PlatformError> {
             save();
         }
     });
+    show_automation(&ui, &settings.lock().unwrap().automation);
+    ui.on_automation_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        move |restart, rejoin| {
+            {
+                let a = &mut settings.lock().unwrap().automation;
+                a.restart_after_crash = restart;
+                a.rejoin_after_crash = rejoin;
+            }
+            save();
+            if let Some(ui) = weak.upgrade() {
+                show_automation(&ui, &settings.lock().unwrap().automation);
+            }
+        }
+    });
+    ui.on_add_launch_app({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        move |command, stop| {
+            let command = command.trim().to_string();
+            if command.is_empty() {
+                return;
+            }
+            settings.lock().unwrap().automation.launch_apps.push(vrclc_core::automation::LaunchApp { command, stop_with_vrchat: stop });
+            save();
+            if let Some(ui) = weak.upgrade() {
+                show_automation(&ui, &settings.lock().unwrap().automation);
+            }
+        }
+    });
+    ui.on_remove_launch_app({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        move |i| {
+            {
+                let apps = &mut settings.lock().unwrap().automation.launch_apps;
+                if (i as usize) < apps.len() {
+                    apps.remove(i as usize);
+                }
+            }
+            save();
+            if let Some(ui) = weak.upgrade() {
+                show_automation(&ui, &settings.lock().unwrap().automation);
+            }
+        }
+    });
     ui.on_notifications_changed({
         let settings = settings.clone();
         let save = save_settings.clone();
@@ -403,11 +468,18 @@ fn main() -> Result<(), slint::PlatformError> {
     overlay_ui::configure(settings.lock().unwrap().overlay.clone());
     let overlay_timer = Timer::default();
     let weak = ui.as_weak();
+    let app_for_automation = app.clone();
+    let settings_for_automation = settings.clone();
     overlay_timer.start(TimerMode::Repeated, Duration::from_secs(3), move || {
         overlay_ui::tick();
-        if let Some(ui) = weak.upgrade() {
-            ui.set_overlay_status(overlay_ui::status().into());
-        }
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_overlay_status(overlay_ui::status().into());
+        let automation = settings_for_automation.lock().unwrap().automation.clone();
+        let app = app_for_automation.borrow();
+        let rec = app.recorder.as_ref();
+        automation_ui::tick(&ui, &automation, rec.map(|r| r.install()), || {
+            rec.and_then(|r| r.history.recent_instances(1).ok()).and_then(|v| v.into_iter().next()).map(|i| i.location.raw)
+        });
     });
     overlay_ui::tick();
 

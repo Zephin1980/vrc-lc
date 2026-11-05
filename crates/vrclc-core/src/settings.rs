@@ -63,6 +63,7 @@ pub struct Settings {
     pub discord: crate::discord::DiscordSettings,
     pub overlay: crate::overlay_protocol::OverlaySettings,
     pub screenshots: ScreenshotSettings,
+    pub automation: crate::automation::AutomationSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

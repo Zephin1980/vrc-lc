@@ -1,6 +1,14 @@
-import { CheckBox, ComboBox, LineEdit, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, VerticalBox } from "std-widgets.slint";
+import { ResultRow } from "common.slint";
+import { ActionList } from "favorites.slint";
 
 export component SettingsPage inherits VerticalBox {
+    in property <[ResultRow]> launch-apps;
+    in-out property <bool> restart-after-crash;
+    in-out property <bool> rejoin-after-crash;
+    callback automation-changed(bool, bool);
+    callback add-launch-app(string, bool);
+    callback remove-launch-app(int);
     in-out property <bool> annotate-screenshots;
     callback annotate-changed(bool);
     in-out property <bool> overlay-enabled;
@@ -41,6 +49,68 @@ export component SettingsPage inherits VerticalBox {
     }
     Text {
         text: "History keeps recording while VRC-LC runs in the tray. Takes effect the next time VRC-LC starts. On GNOME the tray needs the AppIndicator extension.";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    Rectangle {
+        height: 8px;
+    }
+    Text {
+        text: "When VRChat starts";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    Text {
+        text: "Start these too (shell commands, such as an app's name):";
+        wrap: word-wrap;
+    }
+    ActionList {
+        rows: root.launch-apps;
+        second-label: "Remove";
+        second(i) => {
+            root.remove-launch-app(i);
+        }
+        height: root.launch-apps.length * 46px;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        new-app := LineEdit {
+            placeholder-text: "Command, e.g. obs";
+        }
+        stop-too := CheckBox {
+            text: "Close it when VRChat exits";
+            checked: true;
+        }
+        Button {
+            text: "Add";
+            enabled: new-app.text != "";
+            clicked => {
+                root.add-launch-app(new-app.text, stop-too.checked);
+                new-app.text = "";
+            }
+        }
+    }
+    CheckBox {
+        text: "If VRChat crashes, start it again";
+        checked <=> root.restart-after-crash;
+        toggled => {
+            root.automation-changed(root.restart-after-crash, root.rejoin-after-crash);
+        }
+    }
+    VerticalLayout {
+        padding-left: 24px;
+        CheckBox {
+            text: "and go back to the instance I was in";
+            enabled: root.restart-after-crash;
+            checked <=> root.rejoin-after-crash;
+            toggled => {
+                root.automation-changed(root.restart-after-crash, root.rejoin-after-crash);
+            }
+        }
+    }
+    Text {
+        text: "A crash is recognised by the crash report VRChat leaves behind; quitting normally never restarts it. After two crashes in 15 minutes VRC-LC stops trying.";
         wrap: word-wrap;
         opacity: 0.7;
         font-size: 12px;

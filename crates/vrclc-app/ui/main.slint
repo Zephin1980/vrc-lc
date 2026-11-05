@@ -99,6 +99,12 @@ export component MainWindow inherits Window {
     callback open-shot();
     callback open-shot-folder();
     in-out property <bool> annotate-screenshots: true;
+    in property <[ResultRow]> launch-apps;
+    in-out property <bool> restart-after-crash;
+    in-out property <bool> rejoin-after-crash: true;
+    callback automation-changed(bool, bool);
+    callback add-launch-app(string, bool);
+    callback remove-launch-app(int);
     callback annotate-changed(bool);
 
     // Feed tab
@@ -388,6 +394,18 @@ export component MainWindow inherits Window {
                 ScrollView {
                 SettingsPage {
                     width: parent.visible-width;
+                    launch-apps: root.launch-apps;
+                    restart-after-crash <=> root.restart-after-crash;
+                    rejoin-after-crash <=> root.rejoin-after-crash;
+                    automation-changed(r, j) => {
+                        root.automation-changed(r, j);
+                    }
+                    add-launch-app(c, s) => {
+                        root.add-launch-app(c, s);
+                    }
+                    remove-launch-app(i) => {
+                        root.remove-launch-app(i);
+                    }
                     annotate-screenshots <=> root.annotate-screenshots;
                     annotate-changed(on) => {
                         root.annotate-changed(on);

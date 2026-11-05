@@ -6,6 +6,7 @@
 
 pub mod account;
 pub mod api;
+pub mod automation;
 pub mod applog;
 pub mod discord;
 pub mod friend_history;
