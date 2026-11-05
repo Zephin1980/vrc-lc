@@ -6,6 +6,7 @@ export component WorldPanel inherits VerticalBox {
     in property <WorldView> world;
     callback join-instance(int);
     callback create-instance(int, int);
+    callback toggle-favorite();
     callback close();
 
     min-width: 280px;
@@ -20,6 +21,12 @@ export component WorldPanel inherits VerticalBox {
             overflow: elide;
             horizontal-stretch: 1;
             vertical-alignment: center;
+        }
+        Button {
+            text: root.world.is-favorite ? "★ Favorite" : "☆ Favorite";
+            clicked => {
+                root.toggle-favorite();
+            }
         }
         Button {
             text: "Close";

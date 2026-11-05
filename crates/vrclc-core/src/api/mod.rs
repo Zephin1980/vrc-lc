@@ -5,9 +5,11 @@
 //! polite: it identifies itself with its own User-Agent, spaces requests out, backs off
 //! when told to, and only does what a person clicking around the website would do.
 
+mod favorites;
 mod models;
 mod social;
 
+pub use favorites::{Avatar, FavoriteGroup, FavoriteKind, Favorite, FavoritedThing};
 pub use models::{CurrentUser, LimitedUser, TwoFactorMethod, World};
 pub use social::{InstanceInfo, LimitedWorld, NewInstanceAccess, REGIONS, Status};
 

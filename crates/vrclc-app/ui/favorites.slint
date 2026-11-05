@@ -1,0 +1,99 @@
+import { Button, GroupBox, ListView, VerticalBox } from "std-widgets.slint";
+import { Hint, ResultRow } from "common.slint";
+
+// A list where each row has a title, a detail line and up to two buttons.
+export component ActionList inherits ListView {
+    in property <[ResultRow]> rows;
+    in property <string> first-label;
+    in property <string> second-label;
+    callback first(int);
+    callback second(int);
+    for r[i] in root.rows: HorizontalLayout {
+        padding: 4px;
+        spacing: 6px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: r.title;
+                overflow: elide;
+            }
+            Text {
+                text: r.detail;
+                font-size: 12px;
+                opacity: 0.7;
+                overflow: elide;
+            }
+        }
+        if root.first-label != "": Button {
+            text: root.first-label;
+            clicked => {
+                root.first(i);
+            }
+        }
+        if root.second-label != "": Button {
+            text: root.second-label;
+            clicked => {
+                root.second(i);
+            }
+        }
+    }
+}
+
+export component FavoritesPage inherits VerticalBox {
+    in property <bool> signed-in;
+    in property <[ResultRow]> friends;
+    in property <[ResultRow]> worlds;
+    callback refresh();
+    callback open-friend(int);
+    callback remove-friend(int);
+    callback open-world(int);
+    callback remove-world(int);
+
+    HorizontalLayout {
+        spacing: 8px;
+        Hint {
+            text: root.signed-in ? "Your VRChat favorites, in the groups you set up in game. Favorite someone or a world from its panel." : "Sign in on the Account tab to see your favorites.";
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: "Refresh";
+            enabled: root.signed-in;
+            clicked => {
+                root.refresh();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        vertical-stretch: 1;
+        GroupBox {
+            title: "Friends (" + root.friends.length + ")";
+            ActionList {
+                rows: root.friends;
+                first-label: "Open";
+                second-label: "Remove";
+                first(i) => {
+                    root.open-friend(i);
+                }
+                second(i) => {
+                    root.remove-friend(i);
+                }
+            }
+        }
+        GroupBox {
+            title: "Worlds (" + root.worlds.length + ")";
+            ActionList {
+                rows: root.worlds;
+                first-label: "Open";
+                second-label: "Remove";
+                first(i) => {
+                    root.open-world(i);
+                }
+                second(i) => {
+                    root.remove-world(i);
+                }
+            }
+        }
+    }
+}

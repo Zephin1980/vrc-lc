@@ -45,12 +45,14 @@ export component SearchPage inherits HorizontalLayout {
     callback join-instance(int);
     callback create-instance(int, int);
     callback close-world();
+    callback toggle-world-favorite();
     callback join();
     callback invite();
     callback request-invite();
     callback add-friend();
     callback save-note(string);
     callback close-profile();
+    callback toggle-favorite();
 
     spacing: 8px;
 
@@ -114,6 +116,9 @@ export component SearchPage inherits HorizontalLayout {
         close => {
             root.close-world();
         }
+        toggle-favorite => {
+            root.toggle-world-favorite();
+        }
     }
 
     if root.profile.open: ProfilePanel {
@@ -136,6 +141,9 @@ export component SearchPage inherits HorizontalLayout {
         }
         close => {
             root.close-profile();
+        }
+        toggle-favorite => {
+            root.toggle-favorite();
         }
     }
 }

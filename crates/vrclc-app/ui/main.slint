@@ -5,6 +5,8 @@ import { FriendsPage } from "friends.slint";
 import { SearchPage } from "search.slint";
 import { FeedPage } from "feed.slint";
 import { SettingsPage } from "settings.slint";
+import { FavoritesPage } from "favorites.slint";
+import { AvatarsPage } from "avatars.slint";
 import { AccountPage } from "account.slint";
 
 export { EventRow, FriendRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView }
@@ -48,6 +50,23 @@ export component MainWindow inherits Window {
     callback join-instance(int);
     callback create-instance(int, int);
     callback close-world();
+
+    // Favorites and Avatars tabs
+    in property <[ResultRow]> fav-friends;
+    in property <[ResultRow]> fav-worlds;
+    in property <[ResultRow]> my-avatars;
+    in property <[ResultRow]> fav-avatars;
+    callback refresh-favorites();
+    callback open-fav-friend(int);
+    callback remove-fav-friend(int);
+    callback open-fav-world(int);
+    callback remove-fav-world(int);
+    callback refresh-avatars();
+    callback use-my-avatar(int);
+    callback use-fav-avatar(int);
+    callback remove-fav-avatar(int);
+    callback profile-toggle-favorite();
+    callback world-toggle-favorite();
 
     // Feed tab
     in property <[EventRow]> feed;
@@ -149,6 +168,9 @@ export component MainWindow inherits Window {
                     close-profile => {
                         root.profile-close();
                     }
+                    toggle-favorite => {
+                        root.profile-toggle-favorite();
+                    }
                 }
             }
             Tab {
@@ -177,6 +199,9 @@ export component MainWindow inherits Window {
                     close-world => {
                         root.close-world();
                     }
+                    toggle-world-favorite => {
+                        root.world-toggle-favorite();
+                    }
                     join => {
                         root.profile-join();
                     }
@@ -194,6 +219,52 @@ export component MainWindow inherits Window {
                     }
                     close-profile => {
                         root.profile-close();
+                    }
+                    toggle-favorite => {
+                        root.profile-toggle-favorite();
+                    }
+                }
+            }
+            Tab {
+                title: "Favorites";
+                FavoritesPage {
+                    signed-in: root.account-state == 2;
+                    friends: root.fav-friends;
+                    worlds: root.fav-worlds;
+                    refresh => {
+                        root.refresh-favorites();
+                    }
+                    open-friend(i) => {
+                        root.open-fav-friend(i);
+                    }
+                    remove-friend(i) => {
+                        root.remove-fav-friend(i);
+                    }
+                    open-world(i) => {
+                        root.open-fav-world(i);
+                    }
+                    remove-world(i) => {
+                        root.remove-fav-world(i);
+                    }
+                }
+            }
+            Tab {
+                title: "Avatars";
+                AvatarsPage {
+                    signed-in: root.account-state == 2;
+                    mine: root.my-avatars;
+                    favorites: root.fav-avatars;
+                    refresh => {
+                        root.refresh-avatars();
+                    }
+                    use-mine(i) => {
+                        root.use-my-avatar(i);
+                    }
+                    use-favorite(i) => {
+                        root.use-fav-avatar(i);
+                    }
+                    remove-favorite(i) => {
+                        root.remove-fav-avatar(i);
                     }
                 }
             }

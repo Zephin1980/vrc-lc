@@ -1,0 +1,57 @@
+import { Button, GroupBox, VerticalBox } from "std-widgets.slint";
+import { Hint, ResultRow } from "common.slint";
+import { ActionList } from "favorites.slint";
+
+export component AvatarsPage inherits VerticalBox {
+    in property <bool> signed-in;
+    in property <[ResultRow]> mine;
+    in property <[ResultRow]> favorites;
+    callback refresh();
+    callback use-mine(int);
+    callback use-favorite(int);
+    callback remove-favorite(int);
+
+    HorizontalLayout {
+        spacing: 8px;
+        Hint {
+            text: root.signed-in ? "Switching takes effect in game right away." : "Sign in on the Account tab to see your avatars.";
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: "Refresh";
+            enabled: root.signed-in;
+            clicked => {
+                root.refresh();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        vertical-stretch: 1;
+        GroupBox {
+            title: "Your avatars (" + root.mine.length + ")";
+            ActionList {
+                rows: root.mine;
+                first-label: "Use";
+                first(i) => {
+                    root.use-mine(i);
+                }
+            }
+        }
+        GroupBox {
+            title: "Favorite avatars (" + root.favorites.length + ")";
+            ActionList {
+                rows: root.favorites;
+                first-label: "Use";
+                second-label: "Remove";
+                first(i) => {
+                    root.use-favorite(i);
+                }
+                second(i) => {
+                    root.remove-favorite(i);
+                }
+            }
+        }
+    }
+}

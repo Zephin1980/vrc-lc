@@ -9,6 +9,7 @@ export component ProfilePanel inherits VerticalBox {
     callback request-invite();
     callback add-friend();
     callback save-note(string);
+    callback toggle-favorite();
     callback close();
 
     min-width: 260px;
@@ -30,6 +31,12 @@ export component ProfilePanel inherits VerticalBox {
             overflow: elide;
             horizontal-stretch: 1;
             vertical-alignment: center;
+        }
+        Button {
+            text: root.profile.is-favorite ? "★ Favorite" : "☆ Favorite";
+            clicked => {
+                root.toggle-favorite();
+            }
         }
         Button {
             text: "Close";

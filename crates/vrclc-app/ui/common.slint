@@ -53,6 +53,7 @@ export struct ProfileView {
     can-join: bool,
     can-invite: bool,
     can-request: bool,
+    is-favorite: bool,
 }
 
 // Everything the world panel shows.
@@ -65,6 +66,7 @@ export struct WorldView {
     // Public instances: title "#123 · Europe", detail "5 of 16 people".
     instances: [ResultRow],
     signed-in: bool,
+    is-favorite: bool,
 }
 
 // A small coloured dot for a VRChat status.

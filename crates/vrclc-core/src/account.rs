@@ -7,7 +7,10 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Local, NaiveDateTime};
 use tokio::sync::mpsc;
 
-use crate::api::{ApiClient, ApiConfig, ApiError, CurrentUser, LimitedUser, LimitedWorld, Login, NewInstanceAccess, Status, TwoFactorMethod, World};
+use crate::api::{
+    ApiClient, ApiConfig, ApiError, Avatar, CurrentUser, Favorite, FavoriteGroup, FavoriteKind, FavoritedThing, LimitedUser, LimitedWorld, Login,
+    NewInstanceAccess, Status, TwoFactorMethod, World,
+};
 use crate::friend_history::{FriendLogEntry, FriendSnapshot};
 use crate::history::History;
 use crate::friends::{Friend, FriendChange, Friends, Presence};
@@ -37,6 +40,13 @@ pub enum Command {
     /// Load a user's full profile (for a profile panel).
     LoadUser { user_id: String },
     LoadWorld { world_id: String },
+    LoadFavorites,
+    /// Adds to your first favorite group of that kind.
+    AddFavorite { kind: FavoriteKind, thing_id: String },
+    /// Removes a favorite by its own ID (`fvrt_…`).
+    RemoveFavorite { favorite_id: String },
+    LoadMyAvatars,
+    SelectAvatar { avatar_id: String },
     CreateInstance { world_id: String, access: NewInstanceAccess, region: String },
     /// Where you are now, for Discord Rich Presence (`None`: not in a world).
     Presence { input: Option<crate::discord::PresenceInput>, settings: crate::discord::DiscordSettings },
@@ -71,10 +81,21 @@ pub enum Update {
     Notifications(Vec<Notification>),
     UserProfile(Box<LimitedUser>),
     WorldInfo(Box<World>),
+    Favorites(Box<FavoritesView>),
+    MyAvatars(Vec<Avatar>),
     /// A new instance was started; join it at `location`.
     InstanceCreated { location: String },
     /// Something went wrong but the account is still usable.
     Problem(String),
+}
+
+/// All favorites, for the Favorites and Avatars tabs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FavoritesView {
+    pub groups: Vec<FavoriteGroup>,
+    pub friends: Vec<Favorite>,
+    pub worlds: Vec<FavoritedThing>,
+    pub avatars: Vec<FavoritedThing>,
 }
 
 pub struct AccountConfig {
@@ -298,6 +319,39 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             let spec = crate::discord::presence_for(input.as_ref(), world, &settings);
             st.discord.get_or_insert_with(crate::discord::DiscordPresence::start).show(settings.application_id.trim(), spec);
         }
+        Command::LoadFavorites => load_favorites(st, send).await,
+        Command::AddFavorite { kind, thing_id } => {
+            let groups = match st.api.favorite_groups().await {
+                Ok(g) => g,
+                Err(e) => return report(st, e, "Couldn't load your favorite groups", send).await,
+            };
+            let Some(group) = groups.iter().find(|g| g.kind == kind.api_name()) else {
+                return send(Update::Problem("You have no favorite group for that yet.".into()));
+            };
+            match st.api.add_favorite(kind, &thing_id, &group.name).await {
+                Ok(_) => {
+                    send(Update::Done(format!("Added to {}.", if group.display_name.is_empty() { &group.name } else { &group.display_name })));
+                    load_favorites(st, send).await;
+                }
+                // A full group comes back as an error from VRChat; show what it said.
+                Err(e) => report(st, e, "Couldn't add the favorite", send).await,
+            }
+        }
+        Command::RemoveFavorite { favorite_id } => match st.api.remove_favorite(&favorite_id).await {
+            Ok(()) => {
+                send(Update::Done("Removed from favorites.".into()));
+                load_favorites(st, send).await;
+            }
+            Err(e) => report(st, e, "Couldn't remove the favorite", send).await,
+        },
+        Command::LoadMyAvatars => match st.api.my_avatars().await {
+            Ok(list) => send(Update::MyAvatars(list)),
+            Err(e) => report(st, e, "Couldn't load your avatars", send).await,
+        },
+        Command::SelectAvatar { avatar_id } => match st.api.select_avatar(&avatar_id).await {
+            Ok(()) => send(Update::Done("Avatar changed.".into())),
+            Err(e) => report(st, e, "Couldn't change your avatar", send).await,
+        },
         Command::LoadWorld { world_id } => match st.api.world(&world_id).await {
             Ok(w) => {
                 st.world_names.insert(w.id.clone(), w.name.clone());
@@ -317,6 +371,19 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Ok(user) => send(Update::UserProfile(Box::new(user))),
             Err(e) => report(st, e, "Couldn't load that profile", send).await,
         },
+    }
+}
+
+async fn load_favorites(st: &mut State, send: &impl Fn(Update)) {
+    let groups = st.api.favorite_groups().await;
+    let friends = st.api.favorites(FavoriteKind::Friend).await;
+    let worlds = st.api.favorite_worlds().await;
+    let avatars = st.api.favorite_avatars().await;
+    match (groups, friends, worlds, avatars) {
+        (Ok(groups), Ok(friends), Ok(worlds), Ok(avatars)) => {
+            send(Update::Favorites(Box::new(FavoritesView { groups, friends, worlds, avatars })));
+        }
+        (Err(e), ..) | (_, Err(e), ..) | (_, _, Err(e), _) | (.., Err(e)) => report(st, e, "Couldn't load favorites", send).await,
     }
 }
 

@@ -47,6 +47,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 ResultRow { title: "#777 · US West".into(), detail: "1 of 16 people".into() },
             ])),
             signed_in: true,
+            is_favorite: true,
         });
     }
     if with_profile {
@@ -66,6 +67,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             can_join: true,
             can_invite: true,
             can_request: true,
+            is_favorite: false,
         });
     }
     ui.set_current_tab(tab);
@@ -143,6 +145,15 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_presets(ModelRc::new(VecModel::from(vec![SharedString::from("Ask Me · editing worlds"), SharedString::from("Join Me")])));
     ui.set_status_index(2);
     ui.set_status_text("editing worlds".into());
+    ui.set_fav_friends(ModelRc::new(VecModel::from(vec![
+        ResultRow { title: "Example Friend".into(), detail: "Group 1 · Sample World (Public)".into() },
+        ResultRow { title: "Sleepy".into(), detail: "Group 1 · Offline".into() },
+    ])));
+    ui.set_fav_worlds(ModelRc::new(VecModel::from(vec![
+        ResultRow { title: "Example Cabin".into(), detail: "Worlds 1 · by Someone · 12 people now".into() },
+    ])));
+    ui.set_my_avatars(ModelRc::new(VecModel::from(vec![ResultRow { title: "Example Avatar".into(), detail: "Private".into() }])));
+    ui.set_fav_avatars(ModelRc::new(VecModel::from(vec![ResultRow { title: "Borrowed Look".into(), detail: "Avatars 1 · by Someone Else".into() }])));
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));
