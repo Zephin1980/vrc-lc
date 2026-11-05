@@ -1,0 +1,277 @@
+//! VRChat's real-time event stream ("pipeline"), a websocket at
+//! `wss://pipeline.vrchat.cloud/?authToken=<auth cookie>`.
+//!
+//! Each message is `{"type": "...", "content": "<JSON as a string>"}`. The types handled
+//! here follow the community API documentation; anything else arrives as
+//! [`PipelineEvent::Other`] so nothing is silently lost.
+
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use serde::Deserialize;
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use crate::api::LimitedUser;
+
+pub const DEFAULT_PIPELINE_URL: &str = "wss://pipeline.vrchat.cloud/";
+
+/// A notification such as an invite or friend request.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Notification {
+    pub id: String,
+    /// `invite`, `requestInvite`, `friendRequest`, `inviteResponse`, …
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub sender_user_id: String,
+    pub sender_username: String,
+    pub message: String,
+    /// Extra data; for invites this includes `worldId` and `worldName`.
+    pub details: serde_json::Value,
+    #[serde(rename = "created_at")]
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PipelineEvent {
+    /// Connected (or reconnected); a good moment to refresh the friends list.
+    Connected,
+    FriendOnline { user_id: String, user: Option<LimitedUser>, location: String },
+    /// Online on the website or app, not in the game.
+    FriendActive { user_id: String, user: Option<LimitedUser> },
+    FriendOffline { user_id: String },
+    FriendLocation { user_id: String, user: Option<LimitedUser>, location: String, traveling_to: String },
+    /// Profile, status or avatar changed.
+    FriendUpdate { user_id: String, user: Option<LimitedUser> },
+    FriendAdded { user_id: String, user: Option<LimitedUser> },
+    FriendRemoved { user_id: String },
+    Notification(Notification),
+    /// The signed-in user's own profile changed.
+    UserUpdate,
+    Other { kind: String, content: String },
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    content: serde_json::Value,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct FriendContent {
+    user_id: String,
+    user: Option<LimitedUser>,
+    location: String,
+    traveling_to_location: String,
+}
+
+/// Turns one websocket text message into an event.
+pub fn parse_message(text: &str) -> Option<PipelineEvent> {
+    let env: Envelope = serde_json::from_str(text).ok()?;
+    // `content` is usually JSON encoded as a string, occasionally a plain object.
+    let content = match &env.content {
+        serde_json::Value::String(s) => serde_json::from_str(s).unwrap_or(serde_json::Value::String(s.clone())),
+        other => other.clone(),
+    };
+    let friend = || serde_json::from_value::<FriendContent>(content.clone()).unwrap_or_default();
+    Some(match env.kind.as_str() {
+        "friend-online" => {
+            let f = friend();
+            PipelineEvent::FriendOnline { user_id: f.user_id, user: f.user, location: f.location }
+        }
+        "friend-active" => {
+            let f = friend();
+            PipelineEvent::FriendActive { user_id: f.user_id, user: f.user }
+        }
+        "friend-offline" => PipelineEvent::FriendOffline { user_id: friend().user_id },
+        "friend-location" => {
+            let f = friend();
+            PipelineEvent::FriendLocation { user_id: f.user_id, user: f.user, location: f.location, traveling_to: f.traveling_to_location }
+        }
+        "friend-update" => {
+            let f = friend();
+            PipelineEvent::FriendUpdate { user_id: f.user_id, user: f.user }
+        }
+        "friend-add" => {
+            let f = friend();
+            PipelineEvent::FriendAdded { user_id: f.user_id, user: f.user }
+        }
+        "friend-delete" => PipelineEvent::FriendRemoved { user_id: friend().user_id },
+        "notification" => PipelineEvent::Notification(serde_json::from_value(content).ok()?),
+        "user-update" => PipelineEvent::UserUpdate,
+        _ => PipelineEvent::Other { kind: env.kind, content: content.to_string() },
+    })
+}
+
+/// Why [`run`] stopped for good.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PipelineStop {
+    /// The receiver was dropped; the app no longer wants events.
+    Closed,
+    /// VRChat refused the token: the user has to sign in again.
+    Unauthorized,
+}
+
+#[derive(Debug, Clone)]
+pub struct PipelineConfig {
+    pub url: String,
+    pub user_agent: String,
+    /// First wait before reconnecting; doubles up to `max_backoff`.
+    pub min_backoff: Duration,
+    pub max_backoff: Duration,
+}
+
+impl Default for PipelineConfig {
+    fn default() -> Self {
+        Self {
+            url: DEFAULT_PIPELINE_URL.into(),
+            user_agent: crate::api::default_user_agent(),
+            min_backoff: Duration::from_secs(5),
+            max_backoff: Duration::from_secs(120),
+        }
+    }
+}
+
+/// Stays connected, sending events to `events`, and reconnects with growing pauses when
+/// the connection drops. Returns only when told to stop or when the token is rejected.
+pub async fn run(config: PipelineConfig, auth_token: String, events: mpsc::Sender<PipelineEvent>) -> PipelineStop {
+    let mut backoff = config.min_backoff;
+    loop {
+        match connect_and_read(&config, &auth_token, &events).await {
+            Ok(Session::ReceiverGone) => return PipelineStop::Closed,
+            Ok(Session::Ended { got_messages }) => {
+                if got_messages {
+                    backoff = config.min_backoff;
+                }
+            }
+            Err(WsError::Http(resp)) if resp.status() == 401 || resp.status() == 403 => return PipelineStop::Unauthorized,
+            Err(_) => {}
+        }
+        if events.is_closed() {
+            return PipelineStop::Closed;
+        }
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(config.max_backoff);
+    }
+}
+
+enum Session {
+    ReceiverGone,
+    Ended { got_messages: bool },
+}
+
+async fn connect_and_read(config: &PipelineConfig, auth_token: &str, events: &mpsc::Sender<PipelineEvent>) -> Result<Session, WsError> {
+    let mut url = reqwest::Url::parse(&config.url).map_err(|e| WsError::Url(tokio_tungstenite::tungstenite::error::UrlError::UnableToConnect(e.to_string())))?;
+    url.query_pairs_mut().clear().append_pair("authToken", auth_token);
+    let mut request = url.as_str().into_client_request()?;
+    if let Ok(ua) = HeaderValue::from_str(&config.user_agent) {
+        request.headers_mut().insert("User-Agent", ua);
+    }
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await?;
+    if events.send(PipelineEvent::Connected).await.is_err() {
+        return Ok(Session::ReceiverGone);
+    }
+    let mut got_messages = false;
+    loop {
+        // Stop promptly when the app stops listening, even on a quiet connection.
+        let msg = tokio::select! {
+            msg = socket.next() => msg,
+            _ = events.closed() => return Ok(Session::ReceiverGone),
+        };
+        let Some(msg) = msg else { break };
+        let text = match msg {
+            Ok(Message::Text(t)) => t,
+            Ok(Message::Close(_)) => break,
+            Ok(_) => continue, // pings are answered by the library
+            Err(_) => break,
+        };
+        got_messages = true;
+        if let Some(ev) = parse_message(&text) {
+            if events.send(ev).await.is_err() {
+                return Ok(Session::ReceiverGone);
+            }
+        }
+    }
+    Ok(Session::Ended { got_messages })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::SinkExt;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn parses_friend_events_and_notifications() {
+        let online = r#"{"type":"friend-online","content":"{\"userId\":\"usr_a\",\"location\":\"wrld_x:1~region(eu)\",\"user\":{\"id\":\"usr_a\",\"displayName\":\"A\"}}"}"#;
+        match parse_message(online).unwrap() {
+            PipelineEvent::FriendOnline { user_id, user, location } => {
+                assert_eq!(user_id, "usr_a");
+                assert_eq!(user.unwrap().display_name, "A");
+                assert_eq!(location, "wrld_x:1~region(eu)");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let moved = r#"{"type":"friend-location","content":"{\"userId\":\"usr_a\",\"location\":\"traveling\",\"travelingToLocation\":\"wrld_y:2\"}"}"#;
+        assert!(matches!(parse_message(moved), Some(PipelineEvent::FriendLocation { traveling_to, .. }) if traveling_to == "wrld_y:2"));
+        let offline = r#"{"type":"friend-offline","content":"{\"userId\":\"usr_a\",\"platform\":\"\"}"}"#;
+        assert_eq!(parse_message(offline), Some(PipelineEvent::FriendOffline { user_id: "usr_a".into() }));
+
+        let invite = r#"{"type":"notification","content":"{\"id\":\"not_1\",\"type\":\"invite\",\"senderUserId\":\"usr_b\",\"senderUsername\":\"B\",\"message\":\"\",\"details\":{\"worldId\":\"wrld_z:3\",\"worldName\":\"Zed\"},\"created_at\":\"2026-11-04T21:00:00Z\"}"}"#;
+        let Some(PipelineEvent::Notification(n)) = parse_message(invite) else { panic!("expected a notification") };
+        assert_eq!((n.kind.as_str(), n.sender_username.as_str()), ("invite", "B"));
+        assert_eq!(n.details["worldName"], "Zed");
+
+        assert!(matches!(parse_message(r#"{"type":"brand-new-thing","content":"{}"}"#), Some(PipelineEvent::Other { .. })));
+        assert_eq!(parse_message("not json"), None);
+    }
+
+    #[tokio::test]
+    async fn delivers_events_and_reconnects() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // First connection: one event, then the server hangs up.
+            for n in 0..2 {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {
+                    assert!(req.uri().query().unwrap().contains("authToken=tok%2B1"), "token is sent, URL-encoded");
+                    assert!(req.headers()["user-agent"].to_str().unwrap().starts_with("VRC-LC/"));
+                    Ok(resp)
+                })
+                .await
+                .unwrap();
+                let msg = format!(r#"{{"type":"friend-offline","content":"{{\"userId\":\"usr_{n}\"}}"}}"#);
+                ws.send(Message::Text(msg.into())).await.unwrap();
+                if n == 0 {
+                    ws.close(None).await.unwrap();
+                } else {
+                    // Keep the second connection open until the client goes away.
+                    while ws.next().await.is_some() {}
+                }
+            }
+        });
+
+        let (tx, mut rx) = mpsc::channel(16);
+        let config = PipelineConfig {
+            url: format!("ws://{addr}/"),
+            min_backoff: Duration::from_millis(10),
+            max_backoff: Duration::from_millis(50),
+            ..PipelineConfig::default()
+        };
+        let task = tokio::spawn(run(config, "tok+1".into(), tx));
+
+        assert_eq!(rx.recv().await, Some(PipelineEvent::Connected));
+        assert_eq!(rx.recv().await, Some(PipelineEvent::FriendOffline { user_id: "usr_0".into() }));
+        assert_eq!(rx.recv().await, Some(PipelineEvent::Connected), "reconnected after the server hung up");
+        assert_eq!(rx.recv().await, Some(PipelineEvent::FriendOffline { user_id: "usr_1".into() }));
+        drop(rx);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap(), PipelineStop::Closed);
+    }
+}

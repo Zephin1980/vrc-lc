@@ -8,6 +8,7 @@ pub mod api;
 pub mod history;
 pub mod location;
 pub mod log;
+pub mod pipeline;
 pub mod process;
 pub mod recorder;
 pub mod secrets;
