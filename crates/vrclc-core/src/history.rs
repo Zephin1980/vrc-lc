@@ -464,6 +464,24 @@ impl History {
         rows.filter_map(|r| r.transpose()).collect()
     }
 
+    /// Every note you've written, by user ID.
+    pub fn all_notes(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare("SELECT user_id, note FROM user_notes ORDER BY user_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// When VRC-LC first saw each friend on your list (the friendship's start, for
+    /// friends added since you started using VRC-LC).
+    pub fn friends_first_seen(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.user_id, COALESCE((SELECT MAX(l.time) FROM friend_log l WHERE l.user_id = f.user_id AND l.kind = 'added'), f.first_seen)
+             FROM friends f WHERE f.removed_at IS NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
     /// Your private note about a user, if any.
     pub fn note(&self, user_id: &str) -> Result<Option<String>> {
         self.conn.query_row("SELECT note FROM user_notes WHERE user_id = ?1", [user_id], |r| r.get(0)).optional()

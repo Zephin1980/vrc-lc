@@ -43,6 +43,10 @@ export component MainWindow inherits Window {
     in property <[MessageRow]> invite-messages;
     in property <[MessageRow]> request-messages;
     callback save-message(int, int, string);
+    callback export-data();
+    callback open-exports();
+    callback import-favorites(int, string);
+    pure callback count-fav-ids(int, string) -> int;
     callback profile-add-friend();
     callback profile-save-note(string);
     callback profile-close();
@@ -451,6 +455,18 @@ export component MainWindow inherits Window {
                     request-messages: root.request-messages;
                     save-message(k, slot, t) => {
                         root.save-message(k, slot, t);
+                    }
+                    export-data => {
+                        root.export-data();
+                    }
+                    open-exports => {
+                        root.open-exports();
+                    }
+                    import-favorites(k, t) => {
+                        root.import-favorites(k, t);
+                    }
+                    count-ids(k, t) => {
+                        root.count-fav-ids(k, t)
                     }
                     state: root.account-state;
                     message: root.account-message;

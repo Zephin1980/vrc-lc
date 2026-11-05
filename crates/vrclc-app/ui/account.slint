@@ -1,4 +1,4 @@
-import { Button, ComboBox, LineEdit, Palette, VerticalBox } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, Palette, TextEdit, VerticalBox } from "std-widgets.slint";
 import { MessageRow } from "common.slint";
 
 component MessageList inherits VerticalLayout {
@@ -56,6 +56,11 @@ export component AccountPage inherits VerticalBox {
     in property <[MessageRow]> request-messages;
     // kind: 0 invite messages, 1 invite-request messages.
     callback save-message(int, int, string);
+    callback export-data();
+    callback open-exports();
+    // kind: 0 worlds, 1 avatars.
+    callback import-favorites(int, string);
+    pure callback count-ids(int, string) -> int;
 
     alignment: start;
     spacing: 12px;
@@ -231,6 +236,56 @@ export component AccountPage inherits VerticalBox {
                 rows: root.request-messages;
                 save(slot, text) => {
                     root.save-message(1, slot, text);
+                }
+            }
+        }
+        Text {
+            text: "Your data";
+            font-weight: 600;
+        }
+        Text {
+            text: "Export your friends (with when each friendship started, trust rank, your notes and any Discord name in their bio), favorites and avatars as CSV files plus one JSON file, into Documents/VRC-LC.";
+            wrap: word-wrap;
+            opacity: 0.7;
+            font-size: 12px;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                text: "Export";
+                clicked => {
+                    root.export-data();
+                }
+            }
+            Button {
+                text: "Open export folder";
+                clicked => {
+                    root.open-exports();
+                }
+            }
+        }
+        Text {
+            text: "Import favorites: paste text containing world or avatar IDs (a list, a CSV export, links).";
+            wrap: word-wrap;
+            opacity: 0.7;
+            font-size: 12px;
+        }
+        import-text := TextEdit {
+            height: 64px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            import-kind := ComboBox {
+                model: ["Worlds", "Avatars"];
+            }
+            Button {
+                text: "Add to favorites (" + root.count-ids(import-kind.current-index, import-text.text) + ")";
+                enabled: root.count-ids(import-kind.current-index, import-text.text) > 0;
+                clicked => {
+                    root.import-favorites(import-kind.current-index, import-text.text);
                 }
             }
         }

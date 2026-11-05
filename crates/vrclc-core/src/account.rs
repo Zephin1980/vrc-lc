@@ -48,6 +48,8 @@ pub enum Command {
     /// Removes a favorite by its own ID (`fvrt_…`).
     RemoveFavorite { favorite_id: String },
     LoadMyAvatars,
+    /// Adds each world or avatar to your first favorite group of that kind.
+    ImportFavorites { kind: FavoriteKind, ids: Vec<String> },
     LoadMyGroups,
     LoadGroup { group_id: String },
     LoadMoreMembers { group_id: String, offset: usize },
@@ -469,6 +471,38 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             Err(e) => report(st, e, "Couldn't remove the favorite", send).await,
         },
+        Command::ImportFavorites { kind, ids } => {
+            let groups = match st.api.favorite_groups().await {
+                Ok(g) => g,
+                Err(e) => return report(st, e, "Couldn't load your favorite groups", send).await,
+            };
+            let names: Vec<String> = groups.iter().filter(|g| g.kind == kind.api_name()).map(|g| g.name.clone()).collect();
+            if names.is_empty() {
+                return send(Update::Problem("You have no favorite group for that yet.".into()));
+            }
+            let (mut added, mut failed) = (0, 0);
+            // Fill the groups in order; VRChat refuses a favorite once a group is full.
+            let mut group = 0;
+            for (i, id) in ids.iter().enumerate() {
+                send(Update::Busy(format!("Adding {} of {}…", i + 1, ids.len())));
+                loop {
+                    match st.api.add_favorite(kind, id, &names[group]).await {
+                        Ok(_) => {
+                            added += 1;
+                            break;
+                        }
+                        Err(ApiError::Unauthorized(_)) => return session_expired(st, send).await,
+                        Err(_) if group + 1 < names.len() => group += 1,
+                        Err(_) => {
+                            failed += 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            send(Update::Done(format!("Import finished: {added} added, {failed} not added (already a favorite, or your groups are full).")));
+            load_favorites(st, send).await;
+        }
         Command::LoadMyAvatars => match st.api.my_avatars().await {
             Ok(list) => send(Update::MyAvatars(list)),
             Err(e) => report(st, e, "Couldn't load your avatars", send).await,

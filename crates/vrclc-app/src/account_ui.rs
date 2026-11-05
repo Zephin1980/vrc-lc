@@ -529,6 +529,29 @@ fn connect_callbacks(ui: &MainWindow) {
         let kind = if kind == 1 { MessageKind::Request } else { MessageKind::Invite };
         send(Command::SetSavedMessage { kind, slot: slot.max(0) as u32, text: text.to_string() });
     });
+
+    let weak = ui.as_weak();
+    ui.on_export_data(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        match export_now() {
+            Ok(dir) => toast(&ui, &format!("Exported to {}", dir.display())),
+            Err(e) => toast(&ui, &format!("Export failed: {e}")),
+        }
+    });
+    ui.on_open_exports(|| {
+        if let Some(dir) = vrclc_core::export::export_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        }
+    });
+    ui.on_count_fav_ids(|kind, text| vrclc_core::export::ids_in(&text, if kind == 1 { "avtr_" } else { "wrld_" }).len() as i32);
+    ui.on_import_favorites(|kind, text| {
+        let (kind, prefix) = if kind == 1 { (FavoriteKind::Avatar, "avtr_") } else { (FavoriteKind::World, "wrld_") };
+        let ids = vrclc_core::export::ids_in(&text, prefix);
+        if !ids.is_empty() {
+            send(Command::ImportFavorites { kind, ids });
+        }
+    });
     ui.on_accept_notice(|i| {
         if let Some(Some(id)) = with_state(|st| st.notices.get(i.max(0) as usize).map(|n| n.id.clone())) {
             send(Command::AcceptFriendRequest { notification_id: id });
@@ -699,6 +722,68 @@ fn open_world(ui: &MainWindow, world: World) {
     show_profile(ui);
     show_world(ui);
     send(Command::LoadWorld { world_id: id });
+}
+
+/// Writes friends, favorites, avatars and notes into a new folder under Documents/VRC-LC.
+fn export_now() -> std::io::Result<std::path::PathBuf> {
+    use vrclc_core::export::{csv, discord_name_in, export_dir, write_export};
+    let base = export_dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
+    let files = with_state(|st| {
+        let notes: std::collections::HashMap<String, String> = st.history.as_ref().and_then(|h| h.all_notes().ok()).unwrap_or_default().into_iter().collect();
+        let since = st.history.as_ref().and_then(|h| h.friends_first_seen().ok()).unwrap_or_default();
+        let friends: Vec<Vec<String>> = st
+            .friends
+            .iter()
+            .map(|v| {
+                let u = &v.friend.user;
+                vec![
+                    u.display_name.clone(),
+                    u.id.clone(),
+                    u.trust_rank().to_string(),
+                    since.get(&u.id).cloned().unwrap_or_default(),
+                    discord_name_in(&u.bio).unwrap_or_default(),
+                    notes.get(&u.id).cloned().unwrap_or_default(),
+                ]
+            })
+            .collect();
+        let fav_worlds: Vec<Vec<String>> = st.favorites.worlds.iter().map(|w| vec![w.name.clone(), w.id.clone(), w.author_name.clone(), group_name(&st.favorites, &w.favorite_group)]).collect();
+        let fav_avatars: Vec<Vec<String>> = st.favorites.avatars.iter().map(|a| vec![a.name.clone(), a.id.clone(), a.author_name.clone(), group_name(&st.favorites, &a.favorite_group)]).collect();
+        let fav_friends: Vec<Vec<String>> = st
+            .favorites
+            .friends
+            .iter()
+            .map(|f| {
+                let name = st.friends.iter().find(|v| v.friend.user.id == f.favorite_id).map(|v| v.friend.user.display_name.clone()).unwrap_or_default();
+                vec![name, f.favorite_id.clone(), f.tags.first().map(|t| group_name(&st.favorites, t)).unwrap_or_default()]
+            })
+            .collect();
+        let avatars: Vec<Vec<String>> = st.my_avatars.iter().map(|a| vec![a.name.clone(), a.id.clone(), a.release_status.clone()]).collect();
+        let note_rows: Vec<Vec<String>> = notes.iter().map(|(id, n)| {
+            let name = st.friends.iter().find(|v| &v.friend.user.id == id).map(|v| v.friend.user.display_name.clone()).unwrap_or_default();
+            vec![name, id.clone(), n.clone()]
+        }).collect();
+        let json = serde_json::json!({
+            "exportedBy": format!("VRC-LC {}", env!("CARGO_PKG_VERSION")),
+            "exportedAt": Local::now().to_rfc3339(),
+            "friends": friends.iter().map(|r| serde_json::json!({"name": r[0], "id": r[1], "trustRank": r[2], "friendsSince": r[3], "discord": r[4], "note": r[5]})).collect::<Vec<_>>(),
+            "favoriteFriends": fav_friends.iter().map(|r| serde_json::json!({"name": r[0], "id": r[1], "group": r[2]})).collect::<Vec<_>>(),
+            "favoriteWorlds": fav_worlds.iter().map(|r| serde_json::json!({"name": r[0], "id": r[1], "author": r[2], "group": r[3]})).collect::<Vec<_>>(),
+            "favoriteAvatars": fav_avatars.iter().map(|r| serde_json::json!({"name": r[0], "id": r[1], "author": r[2], "group": r[3]})).collect::<Vec<_>>(),
+            "avatars": avatars.iter().map(|r| serde_json::json!({"name": r[0], "id": r[1], "releaseStatus": r[2]})).collect::<Vec<_>>(),
+        });
+        vec![
+            ("friends.csv", csv(&["Name", "User ID", "Trust rank", "Friends since", "Discord", "Your note"], &friends)),
+            ("favorite-friends.csv", csv(&["Name", "User ID", "Group"], &fav_friends)),
+            ("favorite-worlds.csv", csv(&["Name", "World ID", "Author", "Group"], &fav_worlds)),
+            ("favorite-avatars.csv", csv(&["Name", "Avatar ID", "Author", "Group"], &fav_avatars)),
+            ("my-avatars.csv", csv(&["Name", "Avatar ID", "Release status"], &avatars)),
+            ("notes.csv", csv(&["Name", "User ID", "Note"], &note_rows)),
+            ("everything.json", serde_json::to_string_pretty(&json).unwrap_or_default()),
+        ]
+    })
+    .unwrap_or_default();
+    let stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    write_export(&base, &stamp, &files.iter().map(|(n, c)| (*n, c.clone())).collect::<Vec<_>>())
 }
 
 /// The slot for the message picked in a profile's dropdown (0 means none).

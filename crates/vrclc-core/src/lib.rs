@@ -9,6 +9,7 @@ pub mod api;
 pub mod automation;
 pub mod applog;
 pub mod discord;
+pub mod export;
 pub mod friend_history;
 pub mod friends;
 pub mod history;
