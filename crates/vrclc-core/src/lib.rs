@@ -10,6 +10,7 @@ pub mod location;
 pub mod log;
 pub mod process;
 pub mod recorder;
+pub mod secrets;
 pub mod settings;
 pub mod steam;
 pub mod tail;

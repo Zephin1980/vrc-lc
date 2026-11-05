@@ -2,7 +2,7 @@
 
 use super::*;
 use serde_json::json;
-use wiremock::matchers::{body_json, header, header_exists, method, path, query_param};
+use wiremock::matchers::{body_json, header, header_exists, header_regex, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 async fn client(server: &MockServer) -> ApiClient {
@@ -53,7 +53,9 @@ async fn login_with_two_factor_and_saved_session() {
     let restored_server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/1/auth/user"))
-        .and(header("cookie", "auth=authcookie_123; twoFactorAuth=tfa_456"))
+        // Cookie order isn't guaranteed, so check each one.
+        .and(header_regex("cookie", r"(^|; )auth=authcookie_123(;|$)"))
+        .and(header_regex("cookie", r"(^|; )twoFactorAuth=tfa_456(;|$)"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "usr_me", "displayName": "Me", "status": "active", "friends": ["usr_a", "usr_b"], "someNewField": 1
         })))
