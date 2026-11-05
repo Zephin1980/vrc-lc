@@ -14,6 +14,7 @@ slint::include_modules!();
 
 mod account_ui;
 mod screenshot;
+mod tray;
 
 /// How many game-log rows to show.
 const MAX_EVENTS: usize = 500;
@@ -229,6 +230,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.on_notifications_changed({
         let settings = settings.clone();
+        let save = save_settings.clone();
         let weak = ui.as_weak();
         move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -242,10 +244,32 @@ fn main() -> Result<(), slint::PlatformError> {
                 n.friend_offline = ui.get_notify_friend_offline();
                 n.friendship_changes = ui.get_notify_friendship();
             }
-            save_settings();
+            save();
         }
     });
-    account_ui::start(&ui, settings.clone());
+    ui.set_run_in_tray(settings.lock().unwrap().run_in_tray);
+    ui.on_run_in_tray_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        move |on| {
+            settings.lock().unwrap().run_in_tray = on;
+            save();
+        }
+    });
+    let tray_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    account_ui::start(&ui, settings.clone(), tray_running.clone());
+
+    // With the tray, closing the window hides it and VRC-LC keeps recording; Quit is in
+    // the tray menu. Without it (or if no tray is available), closing quits.
+    let keep_running = settings.lock().unwrap().run_in_tray;
+    ui.window().on_close_requested(move || {
+        if keep_running && tray_running.load(std::sync::atomic::Ordering::SeqCst) {
+            slint::CloseRequestResponse::HideWindow
+        } else {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
 
     let app = Rc::new(RefCell::new(App::new()));
     app.borrow_mut().poll();
@@ -262,5 +286,6 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    ui.run()
+    ui.show()?;
+    slint::run_event_loop_until_quit()
 }

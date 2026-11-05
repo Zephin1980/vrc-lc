@@ -31,17 +31,31 @@ struct UiState {
     friend_log: Vec<EventRow>,
 }
 
-pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
+pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<std::sync::atomic::AtomicBool>) {
     let (tx, rx) = mpsc::channel::<Command>(32);
     let state = Rc::new(RefCell::new(UiState::default()));
     load_saved(ui, &state);
 
     let weak = ui.as_weak();
+    let tray_window = ui.as_weak();
+    let run_in_tray = settings.lock().unwrap().run_in_tray;
     std::thread::Builder::new()
         .name("vrclc-account".into())
         .spawn(move || {
             let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("Tokio runtime");
             rt.block_on(async move {
+                if run_in_tray {
+                    use ksni::TrayMethods;
+                    let tray = crate::tray::AppTray { window: tray_window };
+                    match tray.spawn().await {
+                        Ok(handle) => {
+                            tray_running.store(true, std::sync::atomic::Ordering::SeqCst);
+                            // Keep the tray alive for the life of the app.
+                            std::mem::forget(handle);
+                        }
+                        Err(e) => eprintln!("No tray available ({e}); VRC-LC will quit when its window closes."),
+                    }
+                }
                 let store = SecretStore::detect().await;
                 account::run(AccountConfig::default(), store, rx, move |update| {
                     let rules = settings.lock().unwrap().notifications.clone();

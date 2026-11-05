@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 png = "0.18.1"
 slint = { version = "1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
