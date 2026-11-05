@@ -400,8 +400,13 @@ export component MainWindow inherits Window {
                 title: "Settings";
                 // Settings grow over time; scroll when the window is short.
                 ScrollView {
-                SettingsPage {
+                viewport-height: settings-page.height;
+                settings-page := SettingsPage {
+                    x: 0;
+                    y: 0;
                     width: parent.visible-width;
+                    // Its full length, so the scroll area has something to scroll.
+                    height: self.preferred-height;
                     launch-apps: root.launch-apps;
                     vrchat-backups: root.vrchat-backups;
                     vrchat-closed: root.vrchat-closed;
@@ -461,8 +466,13 @@ export component MainWindow inherits Window {
             Tab {
                 title: "Account";
                 ScrollView {
-                AccountPage {
+                viewport-height: account-page.height;
+                account-page := AccountPage {
+                    x: 0;
+                    y: 0;
                     width: parent.visible-width;
+                    // Its full length, so the scroll area has something to scroll.
+                    height: self.preferred-height;
                     invite-messages: root.invite-messages;
                     request-messages: root.request-messages;
                     save-message(k, slot, t) => {

@@ -29,7 +29,8 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let with_group = args.iter().any(|a| a == "--group");
     let account_state: i32 = args.iter().position(|a| a == "--account").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(2);
 
-    let (w, h) = (900u32, 600u32);
+    let h: u32 = args.iter().position(|a| a == "--height").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(600);
+    let w = 900u32;
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(OffscreenPlatform { window: window.clone() })).map_err(|e| format!("{e:?}"))?;
     window.set_size(PhysicalSize::new(w, h));
