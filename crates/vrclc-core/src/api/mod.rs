@@ -6,8 +6,10 @@
 //! when told to, and only does what a person clicking around the website would do.
 
 mod models;
+mod social;
 
 pub use models::{CurrentUser, LimitedUser, TwoFactorMethod, World};
+pub use social::{InstanceInfo, LimitedWorld, Status};
 
 use std::sync::Arc;
 use std::time::Duration;
