@@ -172,7 +172,7 @@ fn connect_callbacks(ui: &MainWindow) {
     });
     ui.on_sign_out(|| send(Command::SignOut));
     ui.on_refresh_friends(|| send(Command::RefreshFriends));
-    ui.on_search(|q| send(Command::Search { query: q.to_string() }));
+    ui.on_search(|q, include_labs| send(Command::Search { query: q.to_string(), include_labs }));
 
     let weak = ui.as_weak();
     ui.on_set_status(move |index, text| {
@@ -941,10 +941,11 @@ fn apply(ui: &MainWindow, update: Update) {
                 .iter()
                 .map(|w| {
                     let mine = !my_name.is_empty() && w.author_name == my_name;
+                    let labs = if w.is_labs() { "Labs · " } else { "" };
                     let detail = match (mine, w.release_status.as_str()) {
-                        (true, "private") => format!("Yours · Private · {} people now", w.occupants),
-                        (true, _) => format!("Yours · Public · {} people now · capacity {}", w.occupants, w.capacity),
-                        _ => format!("by {} · {} people now · capacity {}", w.author_name, w.occupants, w.capacity),
+                        (true, "private") => format!("Yours · Private · {labs}{} people now", w.occupants),
+                        (true, _) => format!("Yours · Public · {labs}{} people now · capacity {}", w.occupants, w.capacity),
+                        _ => format!("by {} · {labs}{} people now · capacity {}", w.author_name, w.occupants, w.capacity),
                     };
                     ResultRow { title: w.name.clone().into(), detail: detail.into() }
                 })

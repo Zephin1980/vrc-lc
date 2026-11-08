@@ -55,7 +55,7 @@ export component MainWindow inherits Window {
     in property <[ResultRow]> people;
     in property <[ResultRow]> worlds;
     in property <WorldView> world;
-    callback search(string);
+    callback search(string, bool);
     callback person-clicked(int);
     callback world-clicked(int);
     callback join-instance(int);
@@ -235,8 +235,8 @@ export component MainWindow inherits Window {
                     people: root.people;
                     worlds: root.worlds;
                     profile: root.profile-source == 1 ? root.profile : { open: false };
-                    search(q) => {
-                        root.search(q);
+                    search(q, labs) => {
+                        root.search(q, labs);
                     }
                     person-clicked(i) => {
                         root.person-clicked(i);

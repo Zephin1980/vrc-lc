@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 
 use crate::api::{
     ApiClient, ApiConfig, ApiError, Avatar, CurrentUser, Favorite, FavoriteGroup, FavoriteKind, FavoritedThing, Group, GroupMember, GroupPost,
-    LimitedUser, LimitedWorld, Login, MessageKind, MyGroup, NewInstanceAccess, SavedMessage, Status, TwoFactorMethod, World,
+    LabsFilter, LimitedUser, LimitedWorld, Login, MessageKind, MyGroup, NewInstanceAccess, SavedMessage, Status, TwoFactorMethod, World,
 };
 use crate::friend_history::{FriendLogEntry, FriendSnapshot};
 use crate::history::History;
@@ -35,7 +35,8 @@ pub enum Command {
     LoadSavedMessages,
     SetSavedMessage { kind: MessageKind, slot: u32, text: String },
     SendFriendRequest { user_id: String },
-    Search { query: String },
+    /// `include_labs` also looks through Community Labs worlds.
+    Search { query: String, include_labs: bool },
     LoadNotifications,
     AcceptFriendRequest { notification_id: String },
     HideNotification { notification_id: String },
@@ -306,17 +307,31 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Ok(()) => send(Update::Done("Friend request sent.".into())),
             Err(e) => report(st, e, "Couldn't send the friend request", send).await,
         },
-        Command::Search { query } => {
+        Command::Search { query, include_labs } => {
             let query = query.trim().to_string();
             if query.is_empty() {
                 return;
             }
             send(Update::Busy(format!("Searching for \"{query}\"…")));
             let users = st.api.search_users(&query, 30).await;
-            let worlds = st.api.search_worlds(&query, 30).await;
+            let worlds = st.api.search_worlds(&query, 30, LabsFilter::Exclude).await;
+            let labs = match include_labs {
+                true => st.api.search_worlds(&query, 30, LabsFilter::Only).await,
+                false => Ok(Vec::new()),
+            };
+            let worlds = worlds.and_then(|mut w| {
+                w.extend(labs?);
+                Ok(w)
+            });
             // Search only finds public worlds, so look through your own too (loaded once).
             if st.my_worlds.is_none() {
-                st.my_worlds = st.api.my_worlds().await.ok();
+                match st.api.my_worlds().await {
+                    Ok(mine) => {
+                        crate::applog::info(&format!("search: found {} worlds of yours", mine.len()));
+                        st.my_worlds = Some(mine);
+                    }
+                    Err(e) => crate::applog::warn(&format!("search: couldn't list your worlds: {e}")),
+                }
             }
             match (users, worlds) {
                 (Ok(users), Ok(public)) => {

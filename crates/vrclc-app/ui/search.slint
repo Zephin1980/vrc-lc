@@ -1,4 +1,4 @@
-import { Button, GroupBox, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, GroupBox, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
 import { Hint, ProfileView, ResultRow, WorldView } from "common.slint";
 import { ProfilePanel } from "profile.slint";
 import { WorldPanel } from "world.slint";
@@ -39,7 +39,7 @@ export component SearchPage inherits HorizontalLayout {
     in property <[ResultRow]> worlds;
     in property <ProfileView> profile;
     in property <WorldView> world;
-    callback search(string);
+    callback search(string, bool);
     callback person-clicked(int);
     callback world-clicked(int);
     callback join-instance(int);
@@ -66,14 +66,23 @@ export component SearchPage inherits HorizontalLayout {
                 placeholder-text: "Search people and worlds by name";
                 enabled: root.signed-in;
                 accepted => {
-                    root.search(self.text);
+                    root.search(self.text, labs.checked);
                 }
             }
             Button {
                 text: "Search";
                 enabled: root.signed-in && query.text != "";
                 clicked => {
-                    root.search(query.text);
+                    root.search(query.text, labs.checked);
+                }
+            }
+        }
+        labs := CheckBox {
+            text: "Include Community Labs worlds";
+            enabled: root.signed-in;
+            toggled => {
+                if query.text != "" {
+                    root.search(query.text, self.checked);
                 }
             }
         }

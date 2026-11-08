@@ -65,6 +65,24 @@ pub struct LimitedWorld {
     pub occupants: u32,
     pub favorites: u64,
     pub thumbnail_image_url: String,
+    pub tags: Vec<String>,
+}
+
+impl LimitedWorld {
+    /// True while the world is in Community Labs (uploaded but not yet published).
+    pub fn is_labs(&self) -> bool {
+        self.tags.iter().any(|t| t == LABS_TAG)
+    }
+}
+
+/// The tag VRChat puts on Community Labs worlds.
+const LABS_TAG: &str = "system_labs";
+
+/// Which side of Community Labs a world search looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabsFilter {
+    Exclude,
+    Only,
 }
 
 /// A live instance of a world.
@@ -196,9 +214,21 @@ impl ApiClient {
         decode(self.send(|| self.request(Method::GET, "users").query(&q)).await?).await
     }
 
-    /// Searches worlds by name. One page of up to `n` results.
-    pub async fn search_worlds(&self, query: &str, n: usize) -> ApiResult<Vec<LimitedWorld>> {
-        let q = [("search", query.to_string()), ("n", n.min(100).to_string())];
+    /// Searches worlds by name, best matches first. One page of up to `n` results.
+    ///
+    /// VRChat sorts by popularity unless told otherwise, which buries quieter worlds
+    /// below the first page even when the name matches exactly.
+    pub async fn search_worlds(&self, query: &str, n: usize, labs: LabsFilter) -> ApiResult<Vec<LimitedWorld>> {
+        let labs_param = match labs {
+            LabsFilter::Exclude => "notag",
+            LabsFilter::Only => "tag",
+        };
+        let q = [
+            ("search", query.to_string()),
+            ("sort", "relevance".to_string()),
+            (labs_param, LABS_TAG.to_string()),
+            ("n", n.min(100).to_string()),
+        ];
         decode(self.send(|| self.request(Method::GET, "worlds").query(&q)).await?).await
     }
 
@@ -313,7 +343,16 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/1/worlds"))
             .and(query_param("search", "cozy cabin"))
+            .and(query_param("sort", "relevance"))
+            .and(query_param("notag", "system_labs"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "wrld_c", "name": "Cozy Cabin", "occupants": 12 }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/worlds"))
+            .and(query_param("search", "cozy cabin"))
+            .and(query_param("tag", "system_labs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "wrld_l", "name": "Cozy Labs", "tags": ["system_labs"] }])))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -327,7 +366,9 @@ mod tests {
         assert_eq!(Status::from_api(&me.status), Some(Status::AskMe));
         api.invite_myself("wrld_a:1~region(eu)").await.unwrap();
         api.invite_user("usr_f", "wrld_a:1", None).await.unwrap();
-        let worlds = api.search_worlds("cozy cabin", 20).await.unwrap();
+        let worlds = api.search_worlds("cozy cabin", 20, LabsFilter::Exclude).await.unwrap();
+        let labs = api.search_worlds("cozy cabin", 20, LabsFilter::Only).await.unwrap();
+        assert!(labs[0].is_labs() && !worlds[0].is_labs());
         let mine = api.my_worlds().await.unwrap();
         assert_eq!((mine[0].name.as_str(), mine[0].release_status.as_str()), ("Secret Build", "private"));
         assert_eq!((worlds[0].name.as_str(), worlds[0].occupants), ("Cozy Cabin", 12));
