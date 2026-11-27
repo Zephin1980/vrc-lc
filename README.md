@@ -34,6 +34,14 @@ which the app starts by itself while SteamVR runs (Settings > VR overlay).
 `vrc-lc-overlay --render-sample <dir>` draws the overlay with sample data into PNG files,
 without VR.
 
+### Installing
+
+`packaging/install.sh` builds VRC-LC and installs it for your user only, with no root
+needed: both programs go into `~/.local/bin`, and an app-menu entry and icon are added
+(set `PREFIX` to install elsewhere). Run it again after pulling changes to update.
+`packaging/install.sh --uninstall` removes it and keeps your settings and history.
+The icon is a placeholder.
+
 `cargo run -p vrclc-core --example summary` prints what VRC-LC reads from your logs in the
 terminal. `vrc-lc --screenshot out.png [--tab N] [--dark]` renders the window offscreen with
 sample data, for checking layouts without opening a window.

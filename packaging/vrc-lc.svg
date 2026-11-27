@@ -1,0 +1,8 @@
+<!-- Placeholder icon for VRC-LC, made for this project. Replace with a real one later. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#2f6fd6"/>
+  <rect x="24" y="44" width="80" height="40" rx="20" fill="#ffffff"/>
+  <circle cx="46" cy="64" r="10" fill="#2f6fd6"/>
+  <circle cx="82" cy="64" r="10" fill="#2f6fd6"/>
+  <text x="64" y="108" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="20" fill="#ffffff">LC</text>
+</svg>

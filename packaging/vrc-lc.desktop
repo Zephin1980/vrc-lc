@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=VRC-LC
+GenericName=VR Chat Linux Companion
+Comment=Friends, instance history and VR overlay for VRChat on Linux
+Exec=vrc-lc
+Icon=vrc-lc
+Terminal=false
+Categories=Game;
+Keywords=VRChat;VR;SteamVR;friends;
+StartupWMClass=vrc-lc
