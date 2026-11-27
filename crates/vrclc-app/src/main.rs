@@ -438,6 +438,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if keep_running && tray_running.load(std::sync::atomic::Ordering::SeqCst) {
             slint::CloseRequestResponse::HideWindow
         } else {
+            vrclc_core::applog::info("window closed, quitting");
             let _ = slint::quit_event_loop();
             slint::CloseRequestResponse::HideWindow
         }
@@ -487,5 +488,7 @@ fn main() -> Result<(), slint::PlatformError> {
     overlay_ui::tick();
 
     ui.show()?;
-    slint::run_event_loop_until_quit()
+    let result = slint::run_event_loop_until_quit();
+    vrclc_core::applog::info(&format!("VRC-LC stopped ({})", if result.is_ok() { "normally" } else { "event loop error" }));
+    result
 }

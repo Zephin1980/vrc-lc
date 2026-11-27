@@ -44,6 +44,7 @@ impl Tray for AppTray {
                 label: "Quit".into(),
                 icon_name: "application-exit".into(),
                 activate: Box::new(|_| {
+                    vrclc_core::applog::info("Quit chosen from the tray");
                     let _ = slint::quit_event_loop();
                 }),
                 ..Default::default()
