@@ -1,5 +1,5 @@
 import { Button, GroupBox, ListView, VerticalBox } from "std-widgets.slint";
-import { Hint, ResultRow } from "common.slint";
+import { Hint, ResultRow, RichList, RichRow } from "common.slint";
 
 // A list where each row has a title, a detail line and up to two buttons.
 export component ActionList inherits ListView {
@@ -41,18 +41,20 @@ export component ActionList inherits ListView {
 
 export component FavoritesPage inherits VerticalBox {
     in property <bool> signed-in;
-    in property <[ResultRow]> friends;
-    in property <[ResultRow]> worlds;
+    in property <[RichRow]> friends;
+    in property <[RichRow]> worlds;
+    in property <string> friends-title;
+    in property <string> worlds-title;
     callback refresh();
-    callback open-friend(int);
-    callback remove-friend(int);
-    callback open-world(int);
-    callback remove-world(int);
+    // Lists "fav-friends" and "fav-worlds".
+    callback list-clicked(string, int);
+    callback list-action(string, int);
+    callback list-toggle(string, string);
 
     HorizontalLayout {
         spacing: 8px;
         Hint {
-            text: root.signed-in ? "Your VRChat favorites, in the groups you set up in game. Favorite someone or a world from its panel." : "Sign in on the Account tab to see your favorites.";
+            text: root.signed-in ? "Your VRChat favorites by group. To add one, open a person or world (from Friends or Search) and pick a group." : "Sign in on the Account tab to see your favorites.";
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
@@ -68,30 +70,32 @@ export component FavoritesPage inherits VerticalBox {
         spacing: 12px;
         vertical-stretch: 1;
         GroupBox {
-            title: "Friends (" + root.friends.length + ")";
-            ActionList {
+            title: root.friends-title;
+            RichList {
                 rows: root.friends;
-                first-label: "Open";
-                second-label: "Remove";
-                first(i) => {
-                    root.open-friend(i);
+                clicked(i) => {
+                    root.list-clicked("fav-friends", i);
                 }
-                second(i) => {
-                    root.remove-friend(i);
+                action(i) => {
+                    root.list-action("fav-friends", i);
+                }
+                toggle(k) => {
+                    root.list-toggle("fav-friends", k);
                 }
             }
         }
         GroupBox {
-            title: "Worlds (" + root.worlds.length + ")";
-            ActionList {
+            title: root.worlds-title;
+            RichList {
                 rows: root.worlds;
-                first-label: "Open";
-                second-label: "Remove";
-                first(i) => {
-                    root.open-world(i);
+                clicked(i) => {
+                    root.list-clicked("fav-worlds", i);
                 }
-                second(i) => {
-                    root.remove-world(i);
+                action(i) => {
+                    root.list-action("fav-worlds", i);
+                }
+                toggle(k) => {
+                    root.list-toggle("fav-worlds", k);
                 }
             }
         }

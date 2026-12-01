@@ -17,6 +17,8 @@ pub struct MyGroup {
     pub discriminator: String,
     pub member_count: u32,
     pub is_representing: bool,
+    pub icon_url: String,
+    pub banner_url: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +33,16 @@ pub struct Group {
     pub member_count: u32,
     pub online_member_count: u32,
     pub owner_id: String,
+    pub icon_url: String,
+    pub banner_url: String,
+    /// `default` (public) or `private`.
+    pub privacy: String,
+    /// `open`, `request`, `invite` or `closed`.
+    pub join_state: String,
+    pub created_at: String,
+    /// Three-letter codes, like user language tags.
+    pub languages: Vec<String>,
+    pub links: Vec<String>,
 }
 
 /// A member (or banned user) of a group.
@@ -40,6 +52,8 @@ pub struct GroupMember {
     pub display_name: String,
     /// When they joined (members) or were banned (bans), as the API wrote it.
     pub since: String,
+    /// Their picture, when the listing includes one.
+    pub picture_url: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,7 +67,16 @@ fn member_from(v: &serde_json::Value) -> Option<GroupMember> {
     let user_id = v.get("userId").and_then(|x| x.as_str()).or_else(|| v.pointer("/user/id").and_then(|x| x.as_str()))?;
     let display_name = v.pointer("/user/displayName").and_then(|x| x.as_str()).unwrap_or(user_id);
     let since = ["bannedAt", "joinedAt", "createdAt"].iter().find_map(|k| v.get(*k).and_then(|x| x.as_str())).unwrap_or("");
-    Some(GroupMember { user_id: user_id.to_string(), display_name: display_name.to_string(), since: since.to_string() })
+    let picture_url = ["iconUrl", "profilePicOverride", "thumbnailUrl", "currentAvatarThumbnailImageUrl"]
+        .iter()
+        .find_map(|k| v.pointer(&format!("/user/{k}")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()))
+        .unwrap_or("");
+    Some(GroupMember {
+        user_id: user_id.to_string(),
+        display_name: display_name.to_string(),
+        since: since.to_string(),
+        picture_url: picture_url.to_string(),
+    })
 }
 
 const PAGE: usize = 100;

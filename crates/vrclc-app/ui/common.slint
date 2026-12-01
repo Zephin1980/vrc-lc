@@ -1,6 +1,6 @@
 // Types and small widgets shared by the tabs.
 
-import { ListView } from "std-widgets.slint";
+import { Button, ComboBox, ListView } from "std-widgets.slint";
 
 export struct PlayerRow {
     name: string,
@@ -79,6 +79,8 @@ export struct ProfileView {
     // "Joined Mar 4, 2021 · Last online Nov 3, 2026 · Website", parts left out when unknown.
     facts: string,
     links: [string],
+    fav-groups: [string],
+    fav-index: int,
 }
 
 // One saved message slot.
@@ -101,6 +103,52 @@ export struct WorldView {
     instances: [ResultRow],
     signed-in: bool,
     is-favorite: bool,
+    picture: image,
+    has-picture: bool,
+    // "Published Mar 2, 2023 · Updated Nov 1, 2026 · PC, Android"
+    facts: string,
+    // "In Labs", "Private", or empty.
+    badge: string,
+    // Author's tags, "cozy · chill · music".
+    tags: string,
+    // "Not a favorite" first, then your world groups.
+    fav-groups: [string],
+    fav-index: int,
+}
+
+// Everything the avatar popup shows.
+export struct AvatarView {
+    name: string,
+    author: string,
+    description: string,
+    picture: image,
+    has-picture: bool,
+    // "Public · version 12 · Updated Nov 1, 2026"
+    facts: string,
+    // "PC (Good), Android (Poor)"
+    platforms: string,
+    tags: string,
+    fav-groups: [string],
+    fav-index: int,
+}
+
+// One row of a picture list: a section header, or an item with its picture.
+export struct RichRow {
+    header: bool,
+    // Header: its key (for folding), whether it's folded, and a count to show.
+    key: string,
+    collapsed: bool,
+    count: string,
+    title: string,
+    detail: string,
+    picture: image,
+    has-picture: bool,
+    // People are round with a status dot; worlds and avatars are wide.
+    round: bool,
+    status: string,
+    initial: string,
+    // A button on the row ("Use", "Remove"…), or empty.
+    action: string,
 }
 
 // Everything the group panel shows.
@@ -112,11 +160,19 @@ export struct GroupView {
     description: string,
     representing: bool,
     posts: [ResultRow],
-    members: [ResultRow],
+    members: [RichRow],
     more-members: bool,
     // False when you can't see the ban list (no moderation rights).
     can-moderate: bool,
-    bans: [ResultRow],
+    bans: [RichRow],
+    banner: image,
+    has-banner: bool,
+    icon: image,
+    has-icon: bool,
+    // "Public · open to join · created Mar 2, 2021", languages, links.
+    facts: string,
+    rules: string,
+    links: [string],
 }
 
 // A small coloured dot for a VRChat status.
@@ -139,6 +195,8 @@ export component Avatar inherits Rectangle {
     in property <string> initial;
     in property <string> status;
     in property <length> size: 40px;
+    // The status dot on the corner (off for things that have no status).
+    in property <bool> dot: true;
     width: root.size;
     height: root.size;
     Rectangle {
@@ -159,7 +217,7 @@ export component Avatar inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    Rectangle {
+    if root.dot: Rectangle {
         x: root.size - self.width + 1px;
         y: root.size - self.height + 1px;
         width: root.size * 0.32;
@@ -203,4 +261,120 @@ export component Hint inherits Text {
     wrap: word-wrap;
     opacity: 0.7;
     font-size: 12px;
+}
+
+// A list of RichRows. Clicking a row opens it; headers fold their section.
+export component RichList inherits ListView {
+    in property <[RichRow]> rows;
+    callback clicked(int);
+    callback action(int);
+    callback toggle(string);
+    for r[i] in root.rows: TouchArea {
+        height: r.header ? 30px : line.preferred-height;
+        clicked => {
+            if r.header {
+                root.toggle(r.key);
+            } else {
+                root.clicked(i);
+            }
+        }
+        Rectangle {
+            background: parent.has-hover ? #8882 : transparent;
+            border-radius: 4px;
+        }
+        if r.header: HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 6px;
+            Text {
+                text: r.collapsed ? "▸" : "▾";
+                vertical-alignment: center;
+                width: 12px;
+            }
+            Text {
+                text: r.title;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: r.count;
+                opacity: 0.7;
+                vertical-alignment: center;
+            }
+        }
+        line := HorizontalLayout {
+            visible: !r.header;
+            padding: 5px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                if r.round: Avatar {
+                    icon: r.picture;
+                    has-icon: r.has-picture;
+                    initial: r.initial;
+                    status: r.status;
+                    dot: r.status != "";
+                }
+                if !r.round: Rectangle {
+                    width: 72px;
+                    height: 54px;
+                    border-radius: 4px;
+                    background: #8883;
+                    if r.has-picture: Image {
+                        source: r.picture;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: r.title;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: r.detail;
+                    font-size: 12px;
+                    opacity: 0.7;
+                    overflow: elide;
+                }
+            }
+            if r.action != "": VerticalLayout {
+                alignment: center;
+                Button {
+                    text: r.action;
+                    clicked => {
+                        root.action(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pick the favorite group for something, or "Not a favorite".
+export component FavoritePicker inherits HorizontalLayout {
+    in property <[string]> groups;
+    in property <int> current;
+    callback picked(int);
+    spacing: 6px;
+    alignment: start;
+    Text {
+        text: root.current > 0 ? "★" : "☆";
+        vertical-alignment: center;
+    }
+    ComboBox {
+        model: root.groups;
+        current-index: root.current;
+        enabled: root.groups.length > 1;
+        selected => {
+            root.picked(self.current-index);
+        }
+    }
 }

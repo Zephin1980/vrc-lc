@@ -11,6 +11,7 @@ export component ScreenshotsPage inherits HorizontalLayout {
     callback shot-clicked(int);
     callback open-shot();
     callback open-folder();
+    callback remove-shot();
 
     spacing: 8px;
     VerticalBox {
@@ -84,6 +85,12 @@ export component ScreenshotsPage inherits HorizontalLayout {
                 text: "Show in folder";
                 clicked => {
                     root.open-folder();
+                }
+            }
+            Button {
+                text: "Remove from list";
+                clicked => {
+                    root.remove-shot();
                 }
             }
         }

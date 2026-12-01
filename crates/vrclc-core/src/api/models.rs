@@ -185,6 +185,45 @@ pub struct World {
     #[serde(deserialize_with = "lenient_instances")]
     pub instances: Vec<(String, u32)>,
     pub release_status: String,
+    pub recommended_capacity: u32,
+    pub public_occupants: u32,
+    pub private_occupants: u32,
+    pub heat: u32,
+    pub popularity: u32,
+    /// ISO 8601 times, or `none` when never.
+    #[serde(rename = "created_at")]
+    pub created_at: String,
+    #[serde(rename = "updated_at")]
+    pub updated_at: String,
+    pub publication_date: String,
+    pub labs_publication_date: String,
+    pub unity_packages: Vec<UnityPackage>,
+}
+
+/// One build of a world or avatar.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UnityPackage {
+    /// `standalonewindows`, `android`, `ios`.
+    pub platform: String,
+    /// Avatars: `Excellent`, `Good`, `Medium`, `Poor`, `VeryPoor`, when VRChat says.
+    pub performance_rating: String,
+}
+
+/// Platforms in words, each once, PC first: "PC, Android".
+pub fn platform_list(packages: &[UnityPackage]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for (key, word) in [("standalonewindows", "PC"), ("android", "Android"), ("ios", "iOS")] {
+        if packages.iter().any(|p| p.platform == key) {
+            out.push(word);
+        }
+    }
+    out.join(", ")
+}
+
+/// Tags the author gave a world or avatar (`author_tag_cozy` becomes `cozy`).
+pub fn author_tags(tags: &[String]) -> Vec<&str> {
+    tags.iter().filter_map(|t| t.strip_prefix("author_tag_")).collect()
 }
 
 /// Reads `[[id, count], ...]`, skipping any entry that isn't shaped like that.

@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView};
+use crate::{AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -27,6 +27,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let with_profile = args.iter().any(|a| a == "--profile");
     let with_world = args.iter().any(|a| a == "--world");
     let with_group = args.iter().any(|a| a == "--group");
+    let with_avatar = args.iter().any(|a| a == "--avatar");
     let account_state: i32 = args.iter().position(|a| a == "--account").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(2);
 
     let h: u32 = args.iter().position(|a| a == "--height").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(600);
@@ -39,18 +40,28 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     fill_sample(&ui);
     if with_group {
         let rows = |v: Vec<(&str, &str)>| ModelRc::new(VecModel::from(v.into_iter().map(|(t, d)| ResultRow { title: t.into(), detail: d.into() }).collect::<Vec<_>>()));
+        let people = |v: Vec<(&str, &str, u8)>, action: &str| {
+            ModelRc::new(VecModel::from(v.into_iter().map(|(t, d, hue)| person(t, d, "", hue, action)).collect::<Vec<_>>()))
+        };
         ui.set_group(GroupView {
             open: true,
             name: "Example Club".into(),
             code: "CLUB.1234".into(),
-            stats: "42 members, 7 online".into(),
-            description: "A made-up group for the screenshot.".into(),
+            stats: "1,042 members · 57 online now".into(),
+            description: "A made-up group for the screenshot. Movie nights every Friday.".into(),
             representing: false,
             posts: rows(vec![("Nov 1 · Movie night", "Friday at 8, the usual cabin")]),
-            members: rows(vec![("Example Friend", "Joined Jan 1, 2026"), ("Sleepy", "Joined Mar 3, 2026")]),
+            members: people(vec![("Example Friend", "Joined Jan 1, 2026", 140), ("Sleepy", "Joined Mar 3, 2026", 0)], ""),
             more_members: true,
             can_moderate: true,
-            bans: rows(vec![("Rule Breaker", "Banned Oct 2, 2026")]),
+            bans: people(vec![("Rule Breaker", "Banned Oct 2, 2026", 30)], "Unban"),
+            banner: sample_picture(640, 200, 90),
+            has_banner: true,
+            icon: round_sample(200),
+            has_icon: true,
+            facts: "Public group · anyone can join · created Mar 2, 2021 · speaks English".into(),
+            rules: "Be kind.".into(),
+            links: ModelRc::new(VecModel::from(vec![SharedString::from("https://example.com/club")])),
         });
     }
     if with_world {
@@ -66,10 +77,33 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             ])),
             signed_in: true,
             is_favorite: true,
+            picture: sample_picture(640, 360, 60),
+            has_picture: true,
+            facts: "Published Mar 2, 2023 · Updated Nov 1, 2026 · PC, Android".into(),
+            badge: "".into(),
+            tags: "cozy · chill · music".into(),
+            fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Worlds 1 (12)"), SharedString::from("Chill (3)")])),
+            fav_index: 1,
         });
+        ui.set_detail_kind(2);
+    }
+    if with_avatar {
+        ui.set_avatar(AvatarView {
+            name: "Example Avatar".into(),
+            author: "Someone Else".into(),
+            description: "A made-up avatar for the screenshot.".into(),
+            picture: sample_picture(400, 300, 180),
+            has_picture: true,
+            facts: "Public · version 12 · updated Nov 1, 2026".into(),
+            platforms: "PC (Good), Android (Poor)".into(),
+            tags: "fox · cute".into(),
+            fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Avatars 1 (40)")])),
+            fav_index: 0,
+        });
+        ui.set_detail_kind(3);
     }
     if with_profile {
-        ui.set_profile_source(if tab == 2 { 1 } else { 0 });
+        ui.set_detail_kind(1);
         ui.set_profile(ProfileView {
             open: true,
             name: "Example Friend".into(),
@@ -95,6 +129,8 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             languages: "English, Japanese".into(),
             facts: "Joined Mar 4, 2021 · Plays on PC".into(),
             links: ModelRc::new(VecModel::from(vec![slint::SharedString::from("https://example.com/my-page")])),
+            fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Besties (4)")])),
+            fav_index: 1,
         });
     }
     ui.set_current_tab(tab);
@@ -178,11 +214,12 @@ fn fill_sample(ui: &MainWindow) {
         EventRow { time: "Oct 30".into(), text: "Busy Bee became your friend".into() },
     ])));
     ui.set_people(ModelRc::new(VecModel::from(vec![
-        ResultRow { title: "Example Person".into(), detail: "Known User · Friend".into() },
-        ResultRow { title: "Example Stranger".into(), detail: "User · building worlds".into() },
+        person("Example Person", "Known User · Friend", "", 140, ""),
+        person("Example Stranger", "User · building worlds", "", 0, ""),
     ])));
     ui.set_worlds(ModelRc::new(VecModel::from(vec![
-        ResultRow { title: "Example Cabin".into(), detail: "by Someone · 12 people now · capacity 32".into() },
+        thing("Example Cabin", "by Someone · 12 people now · capacity 32", 60, ""),
+        thing("Neon Plaza", "by Builder · Labs · 3 people now · capacity 40", 220, ""),
     ])));
     ui.set_notices(ModelRc::new(VecModel::from(vec![
         NoticeRow { time: "21:12".into(), text: "Example Stranger sent you a friend request".into(), can_accept: true },
@@ -191,18 +228,26 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_presets(ModelRc::new(VecModel::from(vec![SharedString::from("Ask Me · editing worlds"), SharedString::from("Join Me")])));
     ui.set_status_index(2);
     ui.set_status_text("editing worlds".into());
+    let header = |title: &str, count: &str, collapsed: bool| RichRow { header: true, key: title.into(), title: title.into(), count: count.into(), collapsed, ..Default::default() };
     ui.set_fav_friends(ModelRc::new(VecModel::from(vec![
-        ResultRow { title: "Example Friend".into(), detail: "Group 1 · Sample World (Public)".into() },
-        ResultRow { title: "Sleepy".into(), detail: "Group 1 · Offline".into() },
+        header("Besties", "2", false),
+        person("Example Friend", "Sample World (Public)", "join me", 140, ""),
+        person("Sleepy", "Offline", "offline", 0, ""),
+        header("Group 2", "5", true),
     ])));
     ui.set_fav_worlds(ModelRc::new(VecModel::from(vec![
-        ResultRow { title: "Example Cabin".into(), detail: "Worlds 1 · by Someone · 12 people now".into() },
+        header("Worlds 1", "2", false),
+        thing("Example Cabin", "by Someone · 12 people now", 60, ""),
+        thing("Neon Plaza", "by Builder · 3 people now", 220, ""),
+        header("Chill", "0", false),
     ])));
-    ui.set_my_avatars(ModelRc::new(VecModel::from(vec![ResultRow { title: "Example Avatar".into(), detail: "Private".into() }])));
-    ui.set_fav_avatars(ModelRc::new(VecModel::from(vec![ResultRow { title: "Borrowed Look".into(), detail: "Avatars 1 · by Someone Else".into() }])));
+    ui.set_fav_friends_title("Friends (7)".into());
+    ui.set_fav_worlds_title("Worlds (2)".into());
+    ui.set_my_avatars(ModelRc::new(VecModel::from(vec![thing("Example Avatar", "Private", 180, "Use")])));
+    ui.set_fav_avatars(ModelRc::new(VecModel::from(vec![header("Avatars 1", "1", false), thing("Borrowed Look", "by Someone Else", 30, "Use")])));
     ui.set_my_groups(ModelRc::new(VecModel::from(vec![
-        ResultRow { title: "Example Club".into(), detail: "CLUB.1234 · 42 members · on your profile".into() },
-        ResultRow { title: "Builders Guild".into(), detail: "BUILD.0042 · 310 members".into() },
+        person("Example Club", "CLUB.1234 · 1,042 members · on your profile", "", 200, ""),
+        person("Builders Guild", "BUILD.0042 · 310 members", "", 0, ""),
     ])));
     let msgs = vec![
         MessageRow { slot: 0, text: "Come hang out!".into(), can_edit: true, note: "".into() },
@@ -249,4 +294,22 @@ fn round_sample(hue: u8) -> slint::Image {
     let buf = img.to_rgba8().expect("made from pixels");
     let bytes: Vec<u8> = buf.as_slice().iter().flat_map(|p| [p.r, p.g, p.b, p.a]).collect();
     crate::account_ui::round_icon(&bytes, 64, 64)
+}
+
+fn person(name: &str, detail: &str, status: &str, hue: u8, action: &str) -> RichRow {
+    RichRow {
+        title: name.into(),
+        detail: detail.into(),
+        round: true,
+        status: status.into(),
+        initial: name[..1].into(),
+        has_picture: hue > 0,
+        picture: if hue > 0 { round_sample(hue) } else { Default::default() },
+        action: action.into(),
+        ..Default::default()
+    }
+}
+
+fn thing(name: &str, detail: &str, hue: u8, action: &str) -> RichRow {
+    RichRow { title: name.into(), detail: detail.into(), has_picture: true, picture: sample_picture(128, 96, hue), action: action.into(), ..Default::default() }
 }

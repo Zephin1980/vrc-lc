@@ -1,0 +1,206 @@
+import { Button, Palette, ScrollView } from "std-widgets.slint";
+import { AvatarView, FavoritePicker, Hint, ProfileView, WorldView } from "common.slint";
+import { ProfileBody } from "profile.slint";
+import { WorldBody } from "world.slint";
+
+component AvatarBody inherits VerticalLayout {
+    in property <AvatarView> avatar;
+    callback use-avatar();
+    callback set-favorite(int);
+    callback close();
+
+    alignment: start;
+    spacing: 8px;
+
+    if root.avatar.has-picture: Rectangle {
+        height: min(self.width * 0.75, 300px);
+        border-radius: 6px;
+        background: #0003;
+        Image {
+            source: root.avatar.picture;
+            width: parent.width;
+            height: parent.height;
+            image-fit: contain;
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.avatar.name;
+            font-size: 18px;
+            font-weight: 600;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Button {
+            text: "Use";
+            primary: true;
+            clicked => {
+                root.use-avatar();
+            }
+        }
+        Button {
+            text: "Close";
+            clicked => {
+                root.close();
+            }
+        }
+    }
+    Hint {
+        text: "by " + root.avatar.author;
+    }
+    if root.avatar.facts != "": Text {
+        text: root.avatar.facts;
+        wrap: word-wrap;
+    }
+    if root.avatar.platforms != "": Hint {
+        text: "Platforms: " + root.avatar.platforms;
+    }
+    if root.avatar.tags != "": Hint {
+        text: "Tags: " + root.avatar.tags;
+    }
+    FavoritePicker {
+        groups: root.avatar.fav-groups;
+        current: root.avatar.fav-index;
+        picked(i) => {
+            root.set-favorite(i);
+        }
+    }
+    if root.avatar.description != "": Text {
+        text: root.avatar.description;
+        wrap: word-wrap;
+    }
+}
+
+// Details of a person (kind 1), world (2) or avatar (3), over the whole window.
+// Clicking outside the card or pressing Escape closes it.
+export component DetailPopup inherits Rectangle {
+    in property <int> kind;
+    in property <ProfileView> profile;
+    in property <WorldView> world;
+    in property <AvatarView> avatar;
+    in property <[string]> invite-messages;
+    in property <[string]> request-messages;
+    callback close();
+    // People
+    callback join();
+    callback invite(int);
+    callback request-invite(int);
+    callback add-friend();
+    callback save-note(string);
+    callback open-link(int);
+    callback profile-favorite(int);
+    // Worlds
+    callback join-instance(int);
+    callback create-instance(int, int);
+    callback world-favorite(int);
+    callback open-author();
+    // Avatars
+    callback use-avatar();
+    callback avatar-favorite(int);
+
+    background: #0009;
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    init => {
+        keys.focus();
+    }
+
+    Rectangle {
+        width: min(root.width - 32px, 640px);
+        height: root.height - 32px;
+        x: (root.width - self.width) / 2;
+        y: 16px;
+        background: Palette.background;
+        border-radius: 10px;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #0008;
+        clip: true;
+        // Clicks on the card stay on the card.
+        TouchArea { }
+        ScrollView {
+            width: parent.width;
+            height: parent.height;
+            viewport-height: body.height;
+            body := VerticalLayout {
+                x: 0;
+                y: 0;
+                width: parent.visible-width;
+                height: self.preferred-height;
+                padding: 16px;
+                if root.kind == 1: ProfileBody {
+                    profile: root.profile;
+                    invite-messages: root.invite-messages;
+                    request-messages: root.request-messages;
+                    join => {
+                        root.join();
+                    }
+                    invite(m) => {
+                        root.invite(m);
+                    }
+                    request-invite(m) => {
+                        root.request-invite(m);
+                    }
+                    add-friend => {
+                        root.add-friend();
+                    }
+                    save-note(n) => {
+                        root.save-note(n);
+                    }
+                    set-favorite(i) => {
+                        root.profile-favorite(i);
+                    }
+                    open-link(i) => {
+                        root.open-link(i);
+                    }
+                    close => {
+                        root.close();
+                    }
+                }
+                if root.kind == 2: WorldBody {
+                    world: root.world;
+                    join-instance(i) => {
+                        root.join-instance(i);
+                    }
+                    create-instance(a, r) => {
+                        root.create-instance(a, r);
+                    }
+                    set-favorite(i) => {
+                        root.world-favorite(i);
+                    }
+                    open-author => {
+                        root.open-author();
+                    }
+                    close => {
+                        root.close();
+                    }
+                }
+                if root.kind == 3: AvatarBody {
+                    avatar: root.avatar;
+                    use-avatar => {
+                        root.use-avatar();
+                    }
+                    set-favorite(i) => {
+                        root.avatar-favorite(i);
+                    }
+                    close => {
+                        root.close();
+                    }
+                }
+            }
+        }
+    }
+}

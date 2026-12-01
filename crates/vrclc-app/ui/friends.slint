@@ -1,12 +1,10 @@
 import { Button, CheckBox, ListView, VerticalBox } from "std-widgets.slint";
-import { Avatar, FriendRow, ProfileView } from "common.slint";
-import { ProfilePanel } from "profile.slint";
+import { Avatar, FriendRow } from "common.slint";
 
 export component FriendsPage inherits HorizontalLayout {
     in property <string> summary;
     in property <bool> signed-in;
     in property <[FriendRow]> friends;
-    in property <ProfileView> profile;
     in-out property <bool> group-favorites;
     in-out property <bool> group-by-status;
     in-out property <bool> show-offline;
@@ -15,15 +13,6 @@ export component FriendsPage inherits HorizontalLayout {
     callback toggle-section(string);
     callback refresh();
     callback friend-clicked(int);
-    callback open-link(int);
-    callback join();
-    in property <[string]> invite-messages;
-    in property <[string]> request-messages;
-    callback invite(int);
-    callback request-invite(int);
-    callback save-note(string);
-    callback close-profile();
-    callback toggle-favorite();
 
     spacing: 8px;
 
@@ -145,34 +134,6 @@ export component FriendsPage inherits HorizontalLayout {
                     }
                 }
             }
-        }
-    }
-
-    if root.profile.open: ProfilePanel {
-        horizontal-stretch: 2;
-        profile: root.profile;
-        invite-messages: root.invite-messages;
-        request-messages: root.request-messages;
-        join => {
-            root.join();
-        }
-        invite(m) => {
-            root.invite(m);
-        }
-        request-invite(m) => {
-            root.request-invite(m);
-        }
-        save-note(n) => {
-            root.save-note(n);
-        }
-        open-link(i) => {
-            root.open-link(i);
-        }
-        close => {
-            root.close-profile();
-        }
-        toggle-favorite => {
-            root.toggle-favorite();
         }
     }
 }

@@ -28,11 +28,8 @@ use vrclc_core::secrets::SecretStore;
 use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
-use crate::{EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, WorldView};
-
-/// Pixel sizes pictures are fetched at: list icons, and the profile panel's picture.
-const ICON_PX: u32 = 96;
-const PICTURE_PX: u32 = 640;
+use crate::lists::{self, ICON_PX, Item, Lists, PICTURE_PX, THUMB_PX, Target, picture_key};
+use crate::{AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, RichRow, WorldView};
 
 /// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
@@ -81,11 +78,15 @@ struct UiState {
     friend_rows: Rc<VecModel<FriendRow>>,
     /// Which friend rows show which icon URL.
     icon_rows: HashMap<String, Vec<usize>>,
+    /// The picture lists on the Search, Favorites, Avatars and Groups tabs.
+    lists: Lists,
+    /// The avatar the details popup shows.
+    avatar: Option<Avatar>,
+    /// Folded sections of the Favorites and Avatars lists, as "list/key".
+    collapsed: std::collections::HashSet<String>,
 }
 
-fn picture_key(url: &str, size: u32) -> String {
-    format!("{size}:{url}")
-}
+
 
 thread_local! {
     // Lives on the UI thread; every callback and update runs there.
@@ -162,6 +163,9 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         pictures: HashMap::new(),
         friend_rows: Rc::new(VecModel::default()),
         icon_rows: HashMap::new(),
+        lists: Lists::default(),
+        avatar: None,
+        collapsed: Default::default(),
     };
     {
         let l = state.settings.lock().unwrap().friends_list.clone();
@@ -254,20 +258,10 @@ fn connect_callbacks(ui: &MainWindow) {
     let weak = ui.as_weak();
     ui.on_friend_clicked(move |i| {
         let Some(ui) = weak.upgrade() else { return };
-        with_state(|st| {
-            if let Some(v) = st.friends.get(i.max(0) as usize) {
-                st.profile = Some(ProfileSubject {
-                    user: v.friend.user.clone(),
-                    presence: Some(v.friend.presence.clone()),
-                    world_name: v.world_name.clone(),
-                    is_friend: true,
-                });
-                // The list has the basics; the full profile adds links, pronouns, dates.
-                let _ = st.tx.try_send(Command::LoadUser { user_id: v.friend.user.id.clone() });
-            }
-        });
-        ui.set_profile_source(0);
-        show_profile(&ui);
+        let person = with_state(|st| st.friends.get(i.max(0) as usize).map(|v| (v.friend.user.id.clone(), v.friend.user.display_name.clone()))).flatten();
+        if let Some((id, name)) = person {
+            open_person(&ui, &id, &name);
+        }
     });
     let weak = ui.as_weak();
     ui.on_friends_list_options_changed(move || {
@@ -305,32 +299,94 @@ fn connect_callbacks(ui: &MainWindow) {
         }
     });
     let weak = ui.as_weak();
-    ui.on_person_clicked(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        let id = with_state(|st| {
-            let user = st.people.get(i.max(0) as usize)?.clone();
-            let friend = st.friends.iter().find(|v| v.friend.user.id == user.id);
-            st.profile = Some(ProfileSubject {
-                presence: friend.map(|v| v.friend.presence.clone()),
-                world_name: friend.and_then(|v| v.world_name.clone()),
-                is_friend: friend.is_some() || user.is_friend,
-                user,
-            });
-            st.profile.as_ref().map(|p| p.user.id.clone())
-        })
-        .flatten();
-        ui.set_profile_source(1);
-        show_profile(&ui);
-        // Search results are brief; fetch the full profile for the panel.
-        if let Some(user_id) = id {
-            send(Command::LoadUser { user_id });
+    ui.on_detail_close(move || {
+        with_state(|st| {
+            st.profile = None;
+            st.world = None;
+            st.avatar = None;
+        });
+        if let Some(ui) = weak.upgrade() {
+            ui.set_detail_kind(0);
         }
     });
     let weak = ui.as_weak();
-    ui.on_profile_close(move || {
-        with_state(|st| st.profile = None);
-        if let Some(ui) = weak.upgrade() {
-            show_profile(&ui);
+    ui.on_list_clicked(move |list, row| {
+        let Some(ui) = weak.upgrade() else { return };
+        match with_state(|st| st.lists.target(&list, row.max(0) as usize)).flatten() {
+            Some(Target::Person { id, name }) => open_person(&ui, &id, &name),
+            Some(Target::World(id)) => open_world_by_id(&ui, &id),
+            Some(Target::Avatar(id)) => open_avatar(&ui, &id),
+            Some(Target::Group(i)) => ui.invoke_group_clicked(i as i32),
+            _ => {}
+        }
+    });
+    ui.on_list_action(|list, row| {
+        // The only row buttons are "Use" on avatars.
+        if let Some(Some(Target::Avatar(id))) = with_state(|st| st.lists.target(&list, row.max(0) as usize)) {
+            send(Command::SelectAvatar { avatar_id: id });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_list_toggle(move |list, key| {
+        let Some(ui) = weak.upgrade() else { return };
+        with_state(|st| {
+            let k = format!("{list}/{key}");
+            if !st.collapsed.remove(&k) {
+                st.collapsed.insert(k);
+            }
+        });
+        show_favorites(&ui);
+        show_avatars(&ui);
+    });
+    ui.on_profile_set_favorite(|i| {
+        let cmd = with_state(|st| {
+            let p = st.profile.as_ref()?;
+            let group = picked_group(&st.favorites, FavoriteKind::Friend, i);
+            Some(Command::SetFavoriteGroup { kind: FavoriteKind::Friend, thing_id: p.user.id.clone(), group })
+        })
+        .flatten();
+        if let Some(cmd) = cmd {
+            send(cmd);
+        }
+    });
+    ui.on_world_set_favorite(|i| {
+        let cmd = with_state(|st| {
+            let w = st.world.as_ref()?;
+            Some(Command::SetFavoriteGroup { kind: FavoriteKind::World, thing_id: w.id.clone(), group: picked_group(&st.favorites, FavoriteKind::World, i) })
+        })
+        .flatten();
+        if let Some(cmd) = cmd {
+            send(cmd);
+        }
+    });
+    ui.on_avatar_set_favorite(|i| {
+        let cmd = with_state(|st| {
+            let a = st.avatar.as_ref()?;
+            Some(Command::SetFavoriteGroup { kind: FavoriteKind::Avatar, thing_id: a.id.clone(), group: picked_group(&st.favorites, FavoriteKind::Avatar, i) })
+        })
+        .flatten();
+        if let Some(cmd) = cmd {
+            send(cmd);
+        }
+    });
+    ui.on_avatar_use(|| {
+        if let Some(Some(id)) = with_state(|st| st.avatar.as_ref().map(|a| a.id.clone())) {
+            send(Command::SelectAvatar { avatar_id: id });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_world_open_author(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if let Some(Some((id, name))) = with_state(|st| st.world.as_ref().map(|w| (w.author_id.clone(), w.author_name.clone()))) {
+            if !id.is_empty() {
+                open_person(&ui, &id, &name);
+            }
+        }
+    });
+    ui.on_group_open_link(|i| {
+        let link = with_state(|st| st.group.as_ref().and_then(|g| g.group.links.get(i.max(0) as usize).cloned())).flatten();
+        if let Some(link) = link {
+            open_in_browser(&link);
         }
     });
     let weak = ui.as_weak();
@@ -341,38 +397,6 @@ fn connect_callbacks(ui: &MainWindow) {
         }
     });
 
-    let weak = ui.as_weak();
-    ui.on_world_clicked(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        let id = with_state(|st| {
-            let w = st.worlds.get(i.max(0) as usize)?.clone();
-            st.world = Some(World {
-                id: w.id.clone(),
-                name: w.name,
-                author_name: w.author_name,
-                capacity: w.capacity,
-                occupants: w.occupants,
-                favorites: w.favorites,
-                thumbnail_image_url: w.thumbnail_image_url,
-                ..World::default()
-            });
-            st.profile = None;
-            Some(w.id)
-        })
-        .flatten();
-        show_profile(&ui);
-        show_world(&ui);
-        if let Some(world_id) = id {
-            send(Command::LoadWorld { world_id });
-        }
-    });
-    let weak = ui.as_weak();
-    ui.on_close_world(move || {
-        with_state(|st| st.world = None);
-        if let Some(ui) = weak.upgrade() {
-            show_world(&ui);
-        }
-    });
     let weak = ui.as_weak();
     ui.on_join_instance(move |i| {
         let Some(ui) = weak.upgrade() else { return };
@@ -432,99 +456,6 @@ fn connect_callbacks(ui: &MainWindow) {
         send(Command::LoadMyAvatars);
         send(Command::LoadFavorites);
     });
-    let weak = ui.as_weak();
-    ui.on_open_fav_friend(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        let found = with_state(|st| {
-            let fav = st.favorites.friends.get(i.max(0) as usize)?;
-            let v = st.friends.iter().find(|v| v.friend.user.id == fav.favorite_id)?.clone();
-            st.profile = Some(ProfileSubject { user: v.friend.user.clone(), presence: Some(v.friend.presence.clone()), world_name: v.world_name.clone(), is_friend: true });
-            Some(())
-        })
-        .flatten();
-        if found.is_some() {
-            ui.set_profile_source(0);
-            ui.set_current_tab(1);
-            show_profile(&ui);
-        }
-    });
-    ui.on_remove_fav_friend(|i| {
-        if let Some(Some(id)) = with_state(|st| st.favorites.friends.get(i.max(0) as usize).map(|f| f.id.clone())) {
-            send(Command::RemoveFavorite { favorite_id: id });
-        }
-    });
-    let weak = ui.as_weak();
-    ui.on_open_fav_world(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        let world = with_state(|st| {
-            st.favorites.worlds.get(i.max(0) as usize).map(|w| World {
-                id: w.id.clone(),
-                name: w.name.clone(),
-                author_name: w.author_name.clone(),
-                capacity: w.capacity,
-                occupants: w.occupants,
-                ..World::default()
-            })
-        })
-        .flatten();
-        if let Some(world) = world {
-            open_world(&ui, world);
-        }
-    });
-    ui.on_remove_fav_world(|i| {
-        if let Some(Some(id)) = with_state(|st| st.favorites.worlds.get(i.max(0) as usize).map(|w| w.favorite_id.clone())) {
-            send(Command::RemoveFavorite { favorite_id: id });
-        }
-    });
-    ui.on_use_my_avatar(|i| {
-        if let Some(Some(id)) = with_state(|st| st.my_avatars.get(i.max(0) as usize).map(|a| a.id.clone())) {
-            send(Command::SelectAvatar { avatar_id: id });
-        }
-    });
-    ui.on_use_fav_avatar(|i| {
-        if let Some(Some(id)) = with_state(|st| st.favorites.avatars.get(i.max(0) as usize).map(|a| a.id.clone())) {
-            send(Command::SelectAvatar { avatar_id: id });
-        }
-    });
-    ui.on_remove_fav_avatar(|i| {
-        if let Some(Some(id)) = with_state(|st| st.favorites.avatars.get(i.max(0) as usize).map(|a| a.favorite_id.clone())) {
-            send(Command::RemoveFavorite { favorite_id: id });
-        }
-    });
-    let weak = ui.as_weak();
-    ui.on_profile_toggle_favorite(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let action = with_state(|st| {
-            let p = st.profile.as_ref()?;
-            if !p.is_friend {
-                return Some(Err(()));
-            }
-            Some(Ok(match st.favorites.friends.iter().find(|f| f.favorite_id == p.user.id) {
-                Some(f) => Command::RemoveFavorite { favorite_id: f.id.clone() },
-                None => Command::AddFavorite { kind: FavoriteKind::Friend, thing_id: p.user.id.clone() },
-            }))
-        })
-        .flatten();
-        match action {
-            Some(Ok(cmd)) => send(cmd),
-            Some(Err(())) => toast(&ui, "Only friends can be favorited."),
-            None => {}
-        }
-    });
-    ui.on_world_toggle_favorite(|| {
-        let cmd = with_state(|st| {
-            let w = st.world.as_ref()?;
-            Some(match st.favorites.worlds.iter().find(|f| f.id == w.id) {
-                Some(f) => Command::RemoveFavorite { favorite_id: f.favorite_id.clone() },
-                None => Command::AddFavorite { kind: FavoriteKind::World, thing_id: w.id.clone() },
-            })
-        })
-        .flatten();
-        if let Some(cmd) = cmd {
-            send(cmd);
-        }
-    });
-
     ui.on_refresh_groups(|| send(Command::LoadMyGroups));
     let weak = ui.as_weak();
     ui.on_group_clicked(move |i| {
@@ -648,7 +579,270 @@ fn region_name(code: &str) -> &str {
     REGIONS.iter().find(|(c, _)| *c == code).map(|(_, name)| *name).unwrap_or(code)
 }
 
+/// Opens the details popup on a person, with what's known now; the full profile follows.
+fn open_person(ui: &MainWindow, id: &str, name: &str) {
+    with_state(|st| {
+        let friend = st.friends.iter().find(|v| v.friend.user.id == id);
+        let user = friend
+            .map(|v| v.friend.user.clone())
+            .or_else(|| st.people.iter().find(|u| u.id == id).cloned())
+            .unwrap_or_else(|| LimitedUser { id: id.to_string(), display_name: name.to_string(), ..Default::default() });
+        st.profile = Some(ProfileSubject {
+            is_friend: friend.is_some() || user.is_friend,
+            presence: friend.map(|v| v.friend.presence.clone()),
+            world_name: friend.and_then(|v| v.world_name.clone()),
+            user,
+        });
+        st.world = None;
+        st.avatar = None;
+    });
+    ui.set_detail_kind(1);
+    show_profile(ui);
+    send(Command::LoadUser { user_id: id.to_string() });
+}
+
+/// Opens the details popup on a world, from whatever list it was in; details follow.
+fn open_world_by_id(ui: &MainWindow, id: &str) {
+    with_state(|st| {
+        let world = if let Some(w) = st.worlds.iter().find(|w| w.id == id) {
+            World {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                author_name: w.author_name.clone(),
+                capacity: w.capacity,
+                occupants: w.occupants,
+                favorites: w.favorites,
+                thumbnail_image_url: w.thumbnail_image_url.clone(),
+                release_status: w.release_status.clone(),
+                tags: w.tags.clone(),
+                ..World::default()
+            }
+        } else if let Some(w) = st.favorites.worlds.iter().find(|w| w.id == id) {
+            World {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                author_name: w.author_name.clone(),
+                capacity: w.capacity,
+                occupants: w.occupants,
+                thumbnail_image_url: w.thumbnail_image_url.clone(),
+                image_url: w.image_url.clone(),
+                ..World::default()
+            }
+        } else {
+            World { id: id.to_string(), name: "Loading…".into(), ..World::default() }
+        };
+        st.world = Some(world);
+        st.profile = None;
+        st.avatar = None;
+    });
+    ui.set_detail_kind(2);
+    show_world(ui);
+    send(Command::LoadWorld { world_id: id.to_string() });
+}
+
+fn open_avatar(ui: &MainWindow, id: &str) {
+    let lookup = with_state(|st| {
+        let (avatar, mine) = if let Some(a) = st.my_avatars.iter().find(|a| a.id == id) {
+            (a.clone(), true)
+        } else if let Some(a) = st.favorites.avatars.iter().find(|a| a.id == id) {
+            let avatar = Avatar {
+                id: a.id.clone(),
+                name: a.name.clone(),
+                author_name: a.author_name.clone(),
+                thumbnail_image_url: a.thumbnail_image_url.clone(),
+                image_url: a.image_url.clone(),
+                release_status: a.release_status.clone(),
+                ..Avatar::default()
+            };
+            (avatar, false)
+        } else {
+            (Avatar { id: id.to_string(), ..Avatar::default() }, false)
+        };
+        // Other people's private avatars can't be looked up; don't ask.
+        let lookup = mine || avatar.release_status != "private";
+        st.avatar = Some(avatar);
+        st.profile = None;
+        st.world = None;
+        lookup
+    })
+    .unwrap_or(false);
+    ui.set_detail_kind(3);
+    show_avatar(ui);
+    if lookup {
+        send(Command::LoadAvatar { avatar_id: id.to_string() });
+    }
+}
+
+/// The favorite groups of one kind, in VRChat's order.
+fn fav_groups(favs: &FavoritesView, kind: FavoriteKind) -> Vec<&vrclc_core::api::FavoriteGroup> {
+    favs.groups.iter().filter(|g| g.kind == kind.api_name()).collect()
+}
+
+fn fav_group_title(g: &vrclc_core::api::FavoriteGroup) -> String {
+    if g.display_name.is_empty() { g.name.clone() } else { g.display_name.clone() }
+}
+
+/// The favorite picker's choices ("Not a favorite", then each group with its count) and
+/// which one is current, for something in group `current` (a group's tag), if any.
+fn fav_choices(favs: &FavoritesView, kind: FavoriteKind, current: Option<&str>) -> (ModelRc<SharedString>, i32) {
+    let groups = fav_groups(favs, kind);
+    let count = |name: &str| match kind {
+        FavoriteKind::Friend => favs.friends.iter().filter(|f| f.tags.iter().any(|t| t == name)).count(),
+        FavoriteKind::World => favs.worlds.iter().filter(|w| w.favorite_group == name).count(),
+        FavoriteKind::Avatar => favs.avatars.iter().filter(|a| a.favorite_group == name).count(),
+    };
+    let mut options: Vec<SharedString> = vec!["Not a favorite".into()];
+    options.extend(groups.iter().map(|g| SharedString::from(format!("{} ({})", fav_group_title(g), count(&g.name)))));
+    let index = current.and_then(|c| groups.iter().position(|g| g.name == c)).map(|i| i as i32 + 1).unwrap_or(0);
+    (ModelRc::new(VecModel::from(options)), index)
+}
+
+/// The group tag for the picker's choice `index` (0 is "Not a favorite").
+fn picked_group(favs: &FavoritesView, kind: FavoriteKind, index: i32) -> Option<String> {
+    if index <= 0 {
+        return None;
+    }
+    fav_groups(favs, kind).get(index as usize - 1).map(|g| g.name.clone())
+}
+
+fn show_avatar(ui: &MainWindow) {
+    let mut wanted = None;
+    let view = with_state(|st| {
+        let Some(a) = &st.avatar else { return AvatarView::default() };
+        let url = if a.image_url.is_empty() { a.thumbnail_image_url.clone() } else { a.image_url.clone() };
+        let mut picture = st.pictures.get(&picture_key(&url, PICTURE_PX)).cloned();
+        if picture.is_none() && !url.is_empty() {
+            wanted = Some(PictureRequest { url: url.clone(), size: PICTURE_PX });
+            picture = st.pictures.get(&picture_key(&a.thumbnail_image_url, THUMB_PX)).cloned();
+        }
+        let mut facts = vec![if a.release_status == "public" { "Public".to_string() } else if a.release_status.is_empty() { String::new() } else { "Private".to_string() }];
+        if a.version > 0 {
+            facts.push(format!("version {}", a.version));
+        }
+        if let Some(d) = short_date(&a.updated_at) {
+            facts.push(format!("updated {d}"));
+        }
+        if let Some(d) = short_date(&a.created_at) {
+            facts.push(format!("uploaded {d}"));
+        }
+        facts.retain(|f| !f.is_empty());
+        let platforms: Vec<String> = ["standalonewindows", "android", "ios"]
+            .iter()
+            .filter_map(|p| {
+                let pkg = a.unity_packages.iter().find(|u| u.platform == *p && !u.performance_rating.is_empty()).or_else(|| a.unity_packages.iter().find(|u| u.platform == *p))?;
+                let word = match *p {
+                    "standalonewindows" => "PC",
+                    "android" => "Android",
+                    _ => "iOS",
+                };
+                Some(if pkg.performance_rating.is_empty() || pkg.performance_rating == "None" { word.to_string() } else { format!("{word} ({})", performance_words(&pkg.performance_rating)) })
+            })
+            .collect();
+        let current = st.favorites.avatars.iter().find(|f| f.id == a.id).map(|f| f.favorite_group.as_str());
+        let (fav_groups, fav_index) = fav_choices(&st.favorites, FavoriteKind::Avatar, current);
+        AvatarView {
+            name: (if a.name.is_empty() { "Avatar" } else { &a.name }).into(),
+            author: a.author_name.clone().into(),
+            description: a.description.clone().into(),
+            has_picture: picture.is_some(),
+            picture: picture.unwrap_or_default(),
+            facts: facts.join(" · ").into(),
+            platforms: platforms.join(", ").into(),
+            tags: vrclc_core::api::author_tags(&a.tags).join(" · ").into(),
+            fav_groups,
+            fav_index,
+        }
+    })
+    .unwrap_or_default();
+    ui.set_avatar(view);
+    if let Some(req) = wanted {
+        send(Command::LoadPictures { requests: vec![req], urgent: true });
+    }
+}
+
+fn performance_words(rating: &str) -> &str {
+    match rating {
+        "VeryPoor" => "Very Poor",
+        other => other,
+    }
+}
+
+/// "Mar 4, 2021" from an ISO 8601 time; `None` for empty or "none".
+fn short_date(iso: &str) -> Option<String> {
+    chrono::DateTime::parse_from_rfc3339(iso).ok().map(|t| t.with_timezone(&Local).format("%b %-d, %Y").to_string())
+}
+
+/// Sets a picture list and asks for the pictures it's missing.
+fn set_list(name: &'static str, items: Vec<Item>) -> ModelRc<RichRow> {
+    let (model, wanted) = with_state(|st| st.lists.set(name, items, &st.pictures)).unwrap_or_default();
+    if !wanted.is_empty() {
+        send(Command::LoadPictures { requests: wanted, urgent: false });
+    }
+    model
+}
+
+fn person_item(id: &str, name: &str, detail: String, status: &str, picture_url: &str) -> Item {
+    Item {
+        row: RichRow { title: name.into(), detail: detail.into(), round: true, status: status.into(), initial: lists::initial(name), ..Default::default() },
+        target: Target::Person { id: id.to_string(), name: name.to_string() },
+        picture_url: picture_url.to_string(),
+    }
+}
+
+fn thing_item(title: &str, detail: String, picture_url: &str, target: Target, action: &str) -> Item {
+    Item {
+        row: RichRow { title: title.into(), detail: detail.into(), action: action.into(), ..Default::default() },
+        target,
+        picture_url: picture_url.to_string(),
+    }
+}
+
+/// Items grouped under one header per favorite group, folded ones left out.
+fn grouped(list: &str, collapsed: &std::collections::HashSet<String>, sections: Vec<(String, String, Vec<Item>)>) -> Vec<Item> {
+    let mut out = Vec::new();
+    for (key, title, items) in sections {
+        let folded = collapsed.contains(&format!("{list}/{key}"));
+        out.push(Item::header(&key, &title, items.len(), folded));
+        if !folded {
+            out.extend(items);
+        }
+    }
+    out
+}
+
+fn show_avatars(ui: &MainWindow) {
+    let Some((mine, favs, counts)) = with_state(|st| {
+        let mine: Vec<Item> = st
+            .my_avatars
+            .iter()
+            .map(|a| thing_item(&a.name, (if a.release_status == "public" { "Public" } else { "Private" }).to_string(), &a.thumbnail_image_url, Target::Avatar(a.id.clone()), "Use"))
+            .collect();
+        let sections: Vec<(String, String, Vec<Item>)> = fav_groups(&st.favorites, FavoriteKind::Avatar)
+            .into_iter()
+            .map(|g| {
+                let items = st
+                    .favorites
+                    .avatars
+                    .iter()
+                    .filter(|a| a.favorite_group == g.name)
+                    .map(|a| thing_item(&a.name, format!("by {}", a.author_name), &a.thumbnail_image_url, Target::Avatar(a.id.clone()), "Use"))
+                    .collect();
+                (g.name.clone(), fav_group_title(g), items)
+            })
+            .collect();
+        let counts = (st.my_avatars.len(), st.favorites.avatars.len());
+        (mine, grouped("fav-avatars", &st.collapsed, sections), counts)
+    }) else {
+        return;
+    };
+    ui.set_my_avatars(set_list("my-avatars", mine));
+    ui.set_fav_avatars(set_list("fav-avatars", favs));
+    ui.set_my_avatars_title(format!("Your avatars ({})", counts.0).into());
+    ui.set_fav_avatars_title(format!("Favorite avatars ({})", counts.1).into());
+}
+
 fn show_world(ui: &MainWindow) {
+    let mut wanted = None;
     let view = with_state(|st| {
         let signed_in = st.me.is_some();
         let Some(w) = &st.world else { return WorldView::default() };
@@ -663,43 +857,110 @@ fn show_world(ui: &MainWindow) {
                 ResultRow { title: format!("#{name}{region}").into(), detail: people.into() }
             })
             .collect();
-        let mut stats = format!("capacity {}", w.capacity);
+        let mut stats = vec![if w.public_occupants + w.private_occupants > 0 {
+            format!("{} people now ({} public, {} private)", w.occupants, w.public_occupants, w.private_occupants)
+        } else {
+            format!("{} people now", w.occupants)
+        }];
+        stats.push(if w.recommended_capacity > 0 && w.recommended_capacity != w.capacity {
+            format!("capacity {} (best with {})", w.capacity, w.recommended_capacity)
+        } else {
+            format!("capacity {}", w.capacity)
+        });
         if w.visits > 0 {
-            stats.push_str(&format!(" · {} visits", w.visits));
+            stats.push(format!("{} visits", thousands(w.visits)));
         }
         if w.favorites > 0 {
-            stats.push_str(&format!(" · {} favorites", w.favorites));
+            stats.push(format!("{} favorites", thousands(w.favorites)));
         }
+        if w.popularity > 0 || w.heat > 0 {
+            stats.push(format!("popularity {} · heat {}", w.popularity, w.heat));
+        }
+        let mut facts = Vec::new();
+        if let Some(d) = short_date(&w.publication_date) {
+            facts.push(format!("Published {d}"));
+        } else if let Some(d) = short_date(&w.labs_publication_date) {
+            facts.push(format!("In Labs since {d}"));
+        }
+        if let Some(d) = short_date(&w.updated_at) {
+            facts.push(format!("Updated {d}"));
+        }
+        let platforms = vrclc_core::api::platform_list(&w.unity_packages);
+        if !platforms.is_empty() {
+            facts.push(platforms);
+        }
+        let badge = if w.release_status == "private" {
+            "Private"
+        } else if w.tags.iter().any(|t| t == "system_labs") {
+            "Community Labs"
+        } else {
+            ""
+        };
+        let url = if w.image_url.is_empty() { w.thumbnail_image_url.clone() } else { w.image_url.clone() };
+        let mut picture = st.pictures.get(&picture_key(&url, PICTURE_PX)).cloned();
+        if picture.is_none() && !url.is_empty() {
+            wanted = Some(PictureRequest { url: url.clone(), size: PICTURE_PX });
+            picture = st.pictures.get(&picture_key(&w.thumbnail_image_url, THUMB_PX)).cloned();
+        }
+        let current = st.favorites.worlds.iter().find(|f| f.id == w.id).map(|f| f.favorite_group.as_str());
+        let (fav_groups, fav_index) = fav_choices(&st.favorites, FavoriteKind::World, current);
         WorldView {
             open: true,
             name: w.name.clone().into(),
             author: w.author_name.clone().into(),
-            stats: stats.into(),
+            stats: stats.join(" · ").into(),
             description: w.description.clone().into(),
             instances: ModelRc::new(VecModel::from(instances)),
             signed_in,
-            is_favorite: st.favorites.worlds.iter().any(|f| f.id == w.id),
+            is_favorite: current.is_some(),
+            has_picture: picture.is_some(),
+            picture: picture.unwrap_or_default(),
+            facts: facts.join(" · ").into(),
+            badge: badge.into(),
+            tags: vrclc_core::api::author_tags(&w.tags).join(" · ").into(),
+            fav_groups,
+            fav_index,
         }
     })
     .unwrap_or_default();
     ui.set_world(view);
+    if let Some(req) = wanted {
+        send(Command::LoadPictures { requests: vec![req], urgent: true });
+    }
 }
 
-fn member_rows(list: &[GroupMember], what: &str) -> Vec<ResultRow> {
+/// 48210 as "48,210".
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn member_items(list: &[GroupMember], what: &str) -> Vec<Item> {
     list.iter()
         .map(|m| {
-            let date = chrono::DateTime::parse_from_rfc3339(&m.since).map(|t| t.format("%b %-d, %Y").to_string()).unwrap_or_default();
-            let detail = if date.is_empty() { m.user_id.clone() } else { format!("{what} {date} · {}", m.user_id) };
-            ResultRow { title: m.display_name.clone().into(), detail: detail.into() }
+            let detail = match short_date(&m.since) {
+                Some(d) => format!("{what} {d}"),
+                None => String::new(),
+            };
+            person_item(&m.user_id, &m.display_name, detail, "", &m.picture_url)
         })
         .collect()
 }
 
 fn show_group(ui: &MainWindow) {
-    let view = with_state(|st| {
-        let Some(d) = &st.group else { return GroupView::default() };
+    let mut wanted = Vec::new();
+    let Some((view, members, bans)) = with_state(|st| {
+        let Some(d) = &st.group else { return (GroupView::default(), Vec::new(), Vec::new()) };
         let g = &d.group;
-        let representing = st.my_groups.iter().any(|m| m.group_id == g.id && m.is_representing);
+        let mine = st.my_groups.iter().find(|m| m.group_id == g.id);
+        let representing = mine.is_some_and(|m| m.is_representing);
         let posts: Vec<ResultRow> = d
             .posts
             .iter()
@@ -709,22 +970,73 @@ fn show_group(ui: &MainWindow) {
                 ResultRow { title: format!("{date} · {title}").into(), detail: p.text.replace('\n', " ").into() }
             })
             .collect();
-        GroupView {
+        // The banner and icon, falling back to what the groups list had.
+        let banner_url = if g.banner_url.is_empty() { mine.map(|m| m.banner_url.clone()).unwrap_or_default() } else { g.banner_url.clone() };
+        let icon_url = if g.icon_url.is_empty() { mine.map(|m| m.icon_url.clone()).unwrap_or_default() } else { g.icon_url.clone() };
+        let banner = st.pictures.get(&picture_key(&banner_url, PICTURE_PX)).cloned();
+        let icon = st.pictures.get(&picture_key(&icon_url, ICON_PX)).cloned();
+        if banner.is_none() && !banner_url.is_empty() {
+            wanted.push(PictureRequest { url: banner_url, size: PICTURE_PX });
+        }
+        if icon.is_none() && !icon_url.is_empty() {
+            wanted.push(PictureRequest { url: icon_url, size: ICON_PX });
+        }
+        let mut facts = Vec::new();
+        facts.push(if g.privacy == "private" { "Private group".to_string() } else { "Public group".to_string() });
+        facts.push(
+            match g.join_state.as_str() {
+                "open" => "anyone can join",
+                "request" => "join by request",
+                "invite" => "invite only",
+                "closed" => "closed to new members",
+                _ => "",
+            }
+            .to_string(),
+        );
+        if let Some(d) = short_date(&g.created_at) {
+            facts.push(format!("created {d}"));
+        }
+        let languages: Vec<&str> = g.languages.iter().map(|l| language_name(l)).collect();
+        if !languages.is_empty() {
+            facts.push(format!("speaks {}", languages.join(", ")));
+        }
+        facts.retain(|f| !f.is_empty());
+        let links: Vec<SharedString> = g.links.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim().into()).collect();
+        let view = GroupView {
             open: true,
             name: g.name.clone().into(),
             code: format!("{}.{}", g.short_code, g.discriminator).into(),
-            stats: format!("{} members, {} online", g.member_count, g.online_member_count).into(),
+            stats: format!("{} members · {} online now", thousands(g.member_count as u64), thousands(g.online_member_count as u64)).into(),
             description: g.description.clone().into(),
             representing,
             posts: ModelRc::new(VecModel::from(posts)),
-            members: ModelRc::new(VecModel::from(member_rows(&d.members, "Joined"))),
+            members: ModelRc::default(),
             more_members: st.more_members,
             can_moderate: d.bans.is_some(),
-            bans: ModelRc::new(VecModel::from(d.bans.as_deref().map(|b| member_rows(b, "Banned")).unwrap_or_default())),
+            bans: ModelRc::default(),
+            has_banner: banner.is_some(),
+            banner: banner.unwrap_or_default(),
+            has_icon: icon.is_some(),
+            icon: icon.unwrap_or_default(),
+            facts: facts.join(" · ").into(),
+            rules: g.rules.clone().into(),
+            links: ModelRc::new(VecModel::from(links)),
+        };
+        let mut bans = member_items(d.bans.as_deref().unwrap_or_default(), "Banned");
+        for b in &mut bans {
+            b.row.action = "Unban".into();
         }
-    })
-    .unwrap_or_default();
+        (view, member_items(&d.members, "Joined"), bans)
+    }) else {
+        return;
+    };
+    let mut view = view;
+    view.members = set_list("group-members", members);
+    view.bans = set_list("group-bans", bans);
     ui.set_group(view);
+    if !wanted.is_empty() {
+        send(Command::LoadPictures { requests: wanted, urgent: true });
+    }
 }
 
 fn group_name(favs: &FavoritesView, tag: &str) -> String {
@@ -736,57 +1048,58 @@ fn group_name(favs: &FavoritesView, tag: &str) -> String {
 }
 
 fn show_favorites(ui: &MainWindow) {
-    let (friends, worlds, avatars) = with_state(|st| {
+    let Some((friends, worlds, counts)) = with_state(|st| {
         let favs = &st.favorites;
-        let friends: Vec<ResultRow> = favs
-            .friends
-            .iter()
-            .map(|f| {
-                let view = st.friends.iter().find(|v| v.friend.user.id == f.favorite_id);
-                let name = view.map(|v| v.friend.user.display_name.clone()).unwrap_or_else(|| "Not on your friends list".into());
-                let place = view
-                    .map(|v| match &v.friend.presence {
-                        Presence::InGame { location } => place_text(location, v.world_name.as_deref()),
-                        Presence::Website => "On the website".into(),
-                        Presence::Offline => "Offline".into(),
+        let friend_sections = fav_groups(favs, FavoriteKind::Friend)
+            .into_iter()
+            .map(|g| {
+                let mut items: Vec<(u8, Item)> = favs
+                    .friends
+                    .iter()
+                    .filter(|f| f.tags.contains(&g.name))
+                    .map(|f| {
+                        let view = st.friends.iter().find(|v| v.friend.user.id == f.favorite_id);
+                        match view {
+                            Some(v) => {
+                                let u = &v.friend.user;
+                                let (place, status, rank) = match &v.friend.presence {
+                                    Presence::InGame { location } => (place_text(location, v.world_name.as_deref()), u.status.as_str(), 0),
+                                    Presence::Website => (u.platform_name().to_string(), u.status.as_str(), 1),
+                                    Presence::Offline => ("Offline".to_string(), "offline", 2),
+                                };
+                                (rank, person_item(&u.id, &u.display_name, place, status, u.icon_url()))
+                            }
+                            None => (3, person_item(&f.favorite_id, "Not on your friends list", String::new(), "", "")),
+                        }
                     })
-                    .unwrap_or_default();
-                let group = f.tags.first().map(|t| group_name(favs, t)).unwrap_or_default();
-                ResultRow { title: name.into(), detail: format!("{group} · {place}").into() }
+                    .collect();
+                // In VRChat first, then elsewhere, then offline; by name within each.
+                items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.row.title.to_lowercase().cmp(&b.1.row.title.to_lowercase())));
+                (g.name.clone(), fav_group_title(g), items.into_iter().map(|(_, i)| i).collect())
             })
             .collect();
-        let worlds: Vec<ResultRow> = favs
-            .worlds
-            .iter()
-            .map(|w| ResultRow {
-                title: w.name.clone().into(),
-                detail: format!("{} · by {} · {} people now", group_name(favs, &w.favorite_group), w.author_name, w.occupants).into(),
+        let world_sections = fav_groups(favs, FavoriteKind::World)
+            .into_iter()
+            .map(|g| {
+                let items = favs
+                    .worlds
+                    .iter()
+                    .filter(|w| w.favorite_group == g.name)
+                    .map(|w| thing_item(&w.name, format!("by {} · {} people now", w.author_name, w.occupants), &w.thumbnail_image_url, Target::World(w.id.clone()), ""))
+                    .collect();
+                (g.name.clone(), fav_group_title(g), items)
             })
             .collect();
-        let avatars: Vec<ResultRow> = favs
-            .avatars
-            .iter()
-            .map(|a| ResultRow { title: a.name.clone().into(), detail: format!("{} · by {}", group_name(favs, &a.favorite_group), a.author_name).into() })
-            .collect();
-        (friends, worlds, avatars)
-    })
-    .unwrap_or_default();
-    ui.set_fav_friends(ModelRc::new(VecModel::from(friends)));
-    ui.set_fav_worlds(ModelRc::new(VecModel::from(worlds)));
-    ui.set_fav_avatars(ModelRc::new(VecModel::from(avatars)));
-}
-
-/// Opens the world panel on the Search tab and loads its details.
-fn open_world(ui: &MainWindow, world: World) {
-    let id = world.id.clone();
-    with_state(|st| {
-        st.world = Some(world);
-        st.profile = None;
-    });
-    ui.set_current_tab(2);
-    show_profile(ui);
-    show_world(ui);
-    send(Command::LoadWorld { world_id: id });
+        let counts = (favs.friends.len(), favs.worlds.len());
+        (grouped("fav-friends", &st.collapsed, friend_sections), grouped("fav-worlds", &st.collapsed, world_sections), counts)
+    }) else {
+        return;
+    };
+    ui.set_fav_friends(set_list("fav-friends", friends));
+    ui.set_fav_worlds(set_list("fav-worlds", worlds));
+    ui.set_fav_friends_title(format!("Friends ({})", counts.0).into());
+    ui.set_fav_worlds_title(format!("Worlds ({})", counts.1).into());
+    show_avatars(ui);
 }
 
 /// Writes friends, favorites, avatars and notes into a new folder under Documents/VRC-LC.
@@ -920,8 +1233,10 @@ fn apply(ui: &MainWindow, update: Update) {
                 st.me = None;
                 st.notices.clear();
                 st.profile = None;
+                st.world = None;
+                st.avatar = None;
             });
-            show_profile(ui);
+            ui.set_detail_kind(0);
         }
         Update::NeedsTwoFactor { mut methods, message } => {
             // Offer the usual methods first; recovery codes last.
@@ -988,22 +1303,22 @@ fn apply(ui: &MainWindow, update: Update) {
             with_state(|st| st.notices = list);
         }
         Update::SearchResults { query, users, worlds } => {
-            let people: Vec<ResultRow> = users
+            let friends: std::collections::HashSet<String> = with_state(|st| st.friends.iter().map(|v| v.friend.user.id.clone()).collect()).unwrap_or_default();
+            let people: Vec<Item> = users
                 .iter()
                 .map(|u| {
-                    let friend = with_state(|st| st.friends.iter().any(|v| v.friend.user.id == u.id)).unwrap_or(false);
                     let mut detail = u.trust_rank().to_string();
-                    if friend || u.is_friend {
+                    if friends.contains(&u.id) || u.is_friend {
                         detail.push_str(" · Friend");
                     }
                     if !u.status_description.is_empty() {
                         detail.push_str(&format!(" · {}", u.status_description));
                     }
-                    ResultRow { title: u.display_name.clone().into(), detail: detail.into() }
+                    person_item(&u.id, &u.display_name, detail, "", u.icon_url())
                 })
                 .collect();
             let my_name = with_state(|st| st.me.as_ref().map(|m| m.display_name.clone())).flatten().unwrap_or_default();
-            let world_rows: Vec<ResultRow> = worlds
+            let world_items: Vec<Item> = worlds
                 .iter()
                 .map(|w| {
                     let mine = !my_name.is_empty() && w.author_name == my_name;
@@ -1013,16 +1328,16 @@ fn apply(ui: &MainWindow, update: Update) {
                         (true, _) => format!("Yours · Public · {labs}{} people now · capacity {}", w.occupants, w.capacity),
                         _ => format!("by {} · {labs}{} people now · capacity {}", w.author_name, w.occupants, w.capacity),
                     };
-                    ResultRow { title: w.name.clone().into(), detail: detail.into() }
+                    thing_item(&w.name, detail, &w.thumbnail_image_url, Target::World(w.id.clone()), "")
                 })
                 .collect();
-            ui.set_people(ModelRc::new(VecModel::from(people)));
-            ui.set_worlds(ModelRc::new(VecModel::from(world_rows)));
             toast(ui, &format!("{} people and {} worlds match \"{query}\"", users.len(), worlds.len()));
             with_state(|st| {
                 st.people = users;
                 st.worlds = worlds;
             });
+            ui.set_people(set_list("search-people", people));
+            ui.set_worlds(set_list("search-worlds", world_items));
         }
         Update::WorldInfo(world) => {
             with_state(|st| {
@@ -1032,6 +1347,14 @@ fn apply(ui: &MainWindow, update: Update) {
             });
             show_world(ui);
         }
+        Update::AvatarInfo(avatar) => {
+            with_state(|st| {
+                if st.avatar.as_ref().is_some_and(|a| a.id == avatar.id) {
+                    st.avatar = Some(*avatar);
+                }
+            });
+            show_avatar(ui);
+        }
         Update::InstanceCreated { location } => join_location(ui, location),
         Update::Favorites(favs) => {
             with_state(|st| st.favorites = *favs);
@@ -1039,6 +1362,7 @@ fn apply(ui: &MainWindow, update: Update) {
             show_friends(ui);
             show_profile(ui);
             show_world(ui);
+            show_avatar(ui);
         }
         Update::SavedMessages { invite, request } => {
             let options = |list: &[SavedMessage]| {
@@ -1068,18 +1392,23 @@ fn apply(ui: &MainWindow, update: Update) {
             });
         }
         Update::MyGroups(list) => {
-            let rows: Vec<ResultRow> = list
+            let items: Vec<Item> = list
                 .iter()
-                .map(|g| {
-                    let mut detail = format!("{}.{} · {} members", g.short_code, g.discriminator, g.member_count);
+                .enumerate()
+                .map(|(i, g)| {
+                    let mut detail = format!("{}.{} · {} members", g.short_code, g.discriminator, thousands(g.member_count as u64));
                     if g.is_representing {
                         detail.push_str(" · on your profile");
                     }
-                    ResultRow { title: g.name.clone().into(), detail: detail.into() }
+                    Item {
+                        row: RichRow { title: g.name.clone().into(), detail: detail.into(), round: true, initial: lists::initial(&g.name), ..Default::default() },
+                        target: Target::Group(i),
+                        picture_url: g.icon_url.clone(),
+                    }
                 })
                 .collect();
-            ui.set_my_groups(ModelRc::new(VecModel::from(rows)));
             with_state(|st| st.my_groups = list);
+            ui.set_my_groups(set_list("my-groups", items));
             show_group(ui);
         }
         Update::GroupDetail(detail) => {
@@ -1107,12 +1436,8 @@ fn apply(ui: &MainWindow, update: Update) {
             show_group(ui);
         }
         Update::MyAvatars(list) => {
-            let rows: Vec<ResultRow> = list
-                .iter()
-                .map(|a| ResultRow { title: a.name.clone().into(), detail: (if a.release_status == "public" { "Public" } else { "Private" }).into() })
-                .collect();
-            ui.set_my_avatars(ModelRc::new(VecModel::from(rows)));
             with_state(|st| st.my_avatars = list);
+            show_avatars(ui);
         }
         Update::UserProfile(user) => {
             with_state(|st| {
@@ -1243,7 +1568,11 @@ fn show_profile(ui: &MainWindow) {
         }
         let languages: Vec<&str> = u.languages().into_iter().map(language_name).collect();
         let links: Vec<SharedString> = u.bio_links.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim().into()).collect();
+        let current = st.favorites.friends.iter().find(|f| f.favorite_id == u.id).and_then(|f| f.tags.first()).map(String::as_str);
+        let (fav_groups, fav_index) = fav_choices(&st.favorites, FavoriteKind::Friend, current);
         ProfileView {
+            fav_groups,
+            fav_index,
             open: true,
             has_picture: picture.is_some(),
             picture: picture.unwrap_or_default(),
@@ -1526,18 +1855,21 @@ fn show_friends(ui: &MainWindow) {
     }
 }
 
-/// A picture arrived: put it on the friend rows and profile that show it.
+/// A picture arrived: put it on every row and popup showing it.
 fn show_picture(ui: &MainWindow, result: PictureResult) {
     let Some(pic) = result.picture else { return };
-    let image = if result.request.size == ICON_PX {
+    let size = result.request.size;
+    let image = if size == ICON_PX {
         round_icon(&pic.rgba, pic.width, pic.height)
     } else {
         slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&pic.rgba, pic.width, pic.height))
     };
     let url = result.request.url;
-    let profile_shows_it = with_state(|st| {
-        st.pictures.insert(picture_key(&url, result.request.size), image.clone());
-        if result.request.size == ICON_PX {
+    let key = picture_key(&url, size);
+    let shown_in = with_state(|st| {
+        st.pictures.insert(key.clone(), image.clone());
+        st.lists.picture_arrived(&key, &image);
+        if size == ICON_PX {
             for &i in st.icon_rows.get(&url).into_iter().flatten() {
                 if let Some(mut row) = st.friend_rows.row_data(i) {
                     row.icon = image.clone();
@@ -1546,11 +1878,24 @@ fn show_picture(ui: &MainWindow, result: PictureResult) {
                 }
             }
         }
-        st.profile.as_ref().is_some_and(|p| p.user.picture_url() == url)
-    })
-    .unwrap_or(false);
-    if profile_shows_it {
+        let profile = st.profile.as_ref().is_some_and(|p| p.user.picture_url() == url || p.user.icon_url() == url);
+        let world = st.world.as_ref().is_some_and(|w| w.image_url == url || w.thumbnail_image_url == url);
+        let avatar = st.avatar.as_ref().is_some_and(|a| a.image_url == url || a.thumbnail_image_url == url);
+        let group = st.group.is_some();
+        (profile, world, avatar, group)
+    });
+    let Some((profile, world, avatar, group)) = shown_in else { return };
+    if profile {
         show_profile(ui);
+    }
+    if world {
+        show_world(ui);
+    }
+    if avatar {
+        show_avatar(ui);
+    }
+    if group && size != THUMB_PX {
+        show_group(ui);
     }
 }
 

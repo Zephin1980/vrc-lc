@@ -43,6 +43,21 @@ pub fn start(ui: &MainWindow) {
             open_with_desktop(&path);
         }
     });
+    let weak = ui.as_weak();
+    ui.on_remove_shot(move || {
+        if let Some(path) = selected_path() {
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some(h) = s.history.as_mut() {
+                    let _ = h.remove_screenshot(&path);
+                }
+                s.selected = None;
+            });
+        }
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui);
+        }
+    });
     ui.on_open_shot_folder(|| {
         if let Some(path) = selected_path() {
             if let Some(dir) = std::path::Path::new(&path).parent() {
@@ -71,7 +86,15 @@ fn open_with_desktop(path: &str) {
 pub fn refresh(ui: &MainWindow) {
     let rows = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let rows = s.history.as_ref().and_then(|h| h.screenshots(&s.query, LIMIT).ok()).unwrap_or_default();
+        let mut rows = s.history.as_ref().and_then(|h| h.screenshots(&s.query, LIMIT).ok()).unwrap_or_default();
+        // Pictures deleted or moved since: take them off the list for good.
+        let (here, gone): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| std::path::Path::new(&r.path).exists());
+        rows = here;
+        if let Some(h) = s.history.as_mut() {
+            for r in gone {
+                let _ = h.remove_screenshot(&r.path);
+            }
+        }
         // Keep the selection on the same picture if it's still listed.
         let selected_path = s.selected.and_then(|i| s.rows.get(i)).map(|r| r.path.clone());
         s.selected = selected_path.and_then(|p| rows.iter().position(|r| r.path == p));

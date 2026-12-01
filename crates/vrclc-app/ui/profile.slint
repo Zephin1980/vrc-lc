@@ -1,5 +1,5 @@
 import { Button, ComboBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
-import { Hint, ProfileView, StatusDot } from "common.slint";
+import { FavoritePicker, Hint, ProfileView, StatusDot } from "common.slint";
 import { Palette } from "std-widgets.slint";
 
 // When someone tends to be online, by weekday and hour.
@@ -26,7 +26,7 @@ component Heatmap inherits Rectangle {
     }
 }
 
-component ProfileBody inherits VerticalBox {
+export component ProfileBody inherits VerticalLayout {
     in property <ProfileView> profile;
     // "No message" first, then your saved messages.
     in property <[string]> invite-messages;
@@ -37,7 +37,7 @@ component ProfileBody inherits VerticalBox {
     callback request-invite(int);
     callback add-friend();
     callback save-note(string);
-    callback toggle-favorite();
+    callback set-favorite(int);
     callback close();
     callback open-link(int);
 
@@ -72,16 +72,17 @@ component ProfileBody inherits VerticalBox {
             vertical-alignment: center;
         }
         Button {
-            text: root.profile.is-favorite ? "★ Favorite" : "☆ Favorite";
-            clicked => {
-                root.toggle-favorite();
-            }
-        }
-        Button {
             text: "Close";
             clicked => {
                 root.close();
             }
+        }
+    }
+    if root.profile.is-friend: FavoritePicker {
+        groups: root.profile.fav-groups;
+        current: root.profile.fav-index;
+        picked(i) => {
+            root.set-favorite(i);
         }
     }
     Text {
@@ -198,56 +199,6 @@ component ProfileBody inherits VerticalBox {
             clicked => {
                 root.save-note(note-field.text);
             }
-        }
-    }
-}
-
-// The panel beside a list that shows one person and what you can do with them.
-export component ProfilePanel inherits ScrollView {
-    in property <ProfileView> profile;
-    in property <[string]> invite-messages;
-    in property <[string]> request-messages;
-    callback join();
-    callback invite(int);
-    callback request-invite(int);
-    callback add-friend();
-    callback save-note(string);
-    callback toggle-favorite();
-    callback close();
-    callback open-link(int);
-    min-width: 280px;
-    viewport-height: body.height;
-    body := ProfileBody {
-        x: 0;
-        y: 0;
-        width: parent.visible-width;
-        height: self.preferred-height;
-        profile: root.profile;
-        invite-messages: root.invite-messages;
-        request-messages: root.request-messages;
-        join => {
-            root.join();
-        }
-        invite(m) => {
-            root.invite(m);
-        }
-        request-invite(m) => {
-            root.request-invite(m);
-        }
-        add-friend => {
-            root.add-friend();
-        }
-        save-note(n) => {
-            root.save-note(n);
-        }
-        toggle-favorite => {
-            root.toggle-favorite();
-        }
-        close => {
-            root.close();
-        }
-        open-link(i) => {
-            root.open-link(i);
         }
     }
 }

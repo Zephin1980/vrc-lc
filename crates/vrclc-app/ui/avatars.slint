@@ -1,20 +1,22 @@
 import { Button, GroupBox, VerticalBox } from "std-widgets.slint";
-import { Hint, ResultRow } from "common.slint";
-import { ActionList } from "favorites.slint";
+import { Hint, RichList, RichRow } from "common.slint";
 
 export component AvatarsPage inherits VerticalBox {
     in property <bool> signed-in;
-    in property <[ResultRow]> mine;
-    in property <[ResultRow]> favorites;
+    in property <[RichRow]> mine;
+    in property <[RichRow]> favorites;
+    in property <string> mine-title;
+    in property <string> favorites-title;
     callback refresh();
-    callback use-mine(int);
-    callback use-favorite(int);
-    callback remove-favorite(int);
+    // Lists "my-avatars" and "fav-avatars".
+    callback list-clicked(string, int);
+    callback list-action(string, int);
+    callback list-toggle(string, string);
 
     HorizontalLayout {
         spacing: 8px;
         Hint {
-            text: root.signed-in ? "Switching takes effect in game right away." : "Sign in on the Account tab to see your avatars.";
+            text: root.signed-in ? "Click an avatar for its details. Use switches right away, in game too." : "Sign in on the Account tab to see your avatars.";
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
@@ -30,26 +32,32 @@ export component AvatarsPage inherits VerticalBox {
         spacing: 12px;
         vertical-stretch: 1;
         GroupBox {
-            title: "Your avatars (" + root.mine.length + ")";
-            ActionList {
+            title: root.mine-title;
+            RichList {
                 rows: root.mine;
-                first-label: "Use";
-                first(i) => {
-                    root.use-mine(i);
+                clicked(i) => {
+                    root.list-clicked("my-avatars", i);
+                }
+                action(i) => {
+                    root.list-action("my-avatars", i);
+                }
+                toggle(k) => {
+                    root.list-toggle("my-avatars", k);
                 }
             }
         }
         GroupBox {
-            title: "Favorite avatars (" + root.favorites.length + ")";
-            ActionList {
+            title: root.favorites-title;
+            RichList {
                 rows: root.favorites;
-                first-label: "Use";
-                second-label: "Remove";
-                first(i) => {
-                    root.use-favorite(i);
+                clicked(i) => {
+                    root.list-clicked("fav-avatars", i);
                 }
-                second(i) => {
-                    root.remove-favorite(i);
+                action(i) => {
+                    root.list-action("fav-avatars", i);
+                }
+                toggle(k) => {
+                    root.list-toggle("fav-avatars", k);
                 }
             }
         }

@@ -195,7 +195,7 @@ impl History {
                     world_name   TEXT,
                     -- JSON list of {id, name} for everyone there at the time
                     players      TEXT NOT NULL DEFAULT '[]',
-                    -- pending, done, missing or failed
+                    -- pending, done, missing, failed, or removed (taken off the list)
                     state        TEXT NOT NULL DEFAULT 'pending',
                     attempts     INTEGER NOT NULL DEFAULT 0
                 );
@@ -447,7 +447,7 @@ impl History {
         let like = format!("%{}%", query.trim().replace('%', "").replace('_', ""));
         let mut stmt = self.conn.prepare(
             "SELECT real_path, taken_at, COALESCE(world_name, ''), players FROM screenshots
-             WHERE real_path IS NOT NULL AND state != 'missing'
+             WHERE real_path IS NOT NULL AND state NOT IN ('missing', 'removed')
                AND (?1 = '%%' OR world_name LIKE ?1 OR players LIKE ?1)
              ORDER BY taken_at DESC LIMIT ?2",
         )?;
@@ -462,6 +462,13 @@ impl History {
             Ok(parse_time(&taken).map(|taken_at| ScreenshotRow { path, taken_at, world_name, players: names }))
         })?;
         rows.filter_map(|r| r.transpose()).collect()
+    }
+
+    /// Takes a screenshot off the list (the file is left alone). It stays off even if
+    /// the game log mentioning it is read again.
+    pub fn remove_screenshot(&mut self, real_path: &str) -> Result<()> {
+        self.conn.execute("UPDATE screenshots SET state = 'removed' WHERE real_path = ?1", params![real_path])?;
+        Ok(())
     }
 
     /// Every note you've written, by user ID.

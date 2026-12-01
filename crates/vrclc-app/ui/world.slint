@@ -1,17 +1,29 @@
-import { Button, ComboBox, ListView, ScrollView, VerticalBox } from "std-widgets.slint";
-import { Hint, WorldView } from "common.slint";
+import { Button, ComboBox } from "std-widgets.slint";
+import { FavoritePicker, Hint, WorldView } from "common.slint";
 
-// The panel beside the search results that shows one world.
-export component WorldPanel inherits VerticalBox {
+// One world in the details popup: picture, stats, instances, and starting a new one.
+export component WorldBody inherits VerticalLayout {
     in property <WorldView> world;
     callback join-instance(int);
     callback create-instance(int, int);
-    callback toggle-favorite();
+    callback set-favorite(int);
+    callback open-author();
     callback close();
 
-    min-width: 280px;
+    alignment: start;
     spacing: 8px;
 
+    if root.world.has-picture: Rectangle {
+        height: min(self.width * 0.56, 260px);
+        border-radius: 6px;
+        background: #0003;
+        Image {
+            source: root.world.picture;
+            width: parent.width;
+            height: parent.height;
+            image-fit: contain;
+        }
+    }
     HorizontalLayout {
         spacing: 8px;
         Text {
@@ -22,11 +34,10 @@ export component WorldPanel inherits VerticalBox {
             horizontal-stretch: 1;
             vertical-alignment: center;
         }
-        Button {
-            text: root.world.is-favorite ? "★ Favorite" : "☆ Favorite";
-            clicked => {
-                root.toggle-favorite();
-            }
+        if root.world.badge != "": Text {
+            text: root.world.badge;
+            vertical-alignment: center;
+            opacity: 0.8;
         }
         Button {
             text: "Close";
@@ -35,16 +46,47 @@ export component WorldPanel inherits VerticalBox {
             }
         }
     }
-    Hint {
-        text: "by " + root.world.author + " · " + root.world.stats;
-    }
-    if root.world.description != "": ScrollView {
-        height: min(120px, body.preferred-height);
-        body := Text {
-            text: root.world.description;
-            wrap: word-wrap;
-            width: parent.visible-width;
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text {
+            text: "by";
+            vertical-alignment: center;
+            opacity: 0.7;
         }
+        // The author's name opens their profile.
+        TouchArea {
+            width: author.preferred-width;
+            clicked => {
+                root.open-author();
+            }
+            author := Text {
+                text: root.world.author;
+                color: #3b82f6;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Text {
+        text: root.world.stats;
+        wrap: word-wrap;
+    }
+    if root.world.facts != "": Hint {
+        text: root.world.facts;
+    }
+    if root.world.tags != "": Hint {
+        text: "Tags: " + root.world.tags;
+    }
+    if root.world.signed-in: FavoritePicker {
+        groups: root.world.fav-groups;
+        current: root.world.fav-index;
+        picked(i) => {
+            root.set-favorite(i);
+        }
+    }
+    if root.world.description != "": Text {
+        text: root.world.description;
+        wrap: word-wrap;
     }
 
     Text {
@@ -74,28 +116,25 @@ export component WorldPanel inherits VerticalBox {
         text: root.world.instances.length == 0 ? "No public instances right now" : "Public instances (" + root.world.instances.length + ")";
         font-weight: 600;
     }
-    ListView {
-        vertical-stretch: 1;
-        for inst[i] in root.world.instances: HorizontalLayout {
-            padding: 4px;
-            spacing: 8px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                Text {
-                    text: inst.title;
-                    overflow: elide;
-                }
-                Text {
-                    text: inst.detail;
-                    font-size: 12px;
-                    opacity: 0.7;
-                }
+    for inst[i] in root.world.instances: HorizontalLayout {
+        padding: 2px;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: inst.title;
+                overflow: elide;
             }
-            Button {
-                text: "Join";
-                clicked => {
-                    root.join-instance(i);
-                }
+            Text {
+                text: inst.detail;
+                font-size: 12px;
+                opacity: 0.7;
+            }
+        }
+        Button {
+            text: "Join";
+            clicked => {
+                root.join-instance(i);
             }
         }
     }

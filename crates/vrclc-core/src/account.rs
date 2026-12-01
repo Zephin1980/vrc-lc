@@ -45,6 +45,10 @@ pub enum Command {
     /// Load a user's full profile (for a profile panel).
     LoadUser { user_id: String },
     LoadWorld { world_id: String },
+    LoadAvatar { avatar_id: String },
+    /// Puts a friend, world or avatar in the favorite group named `group` (moving it if
+    /// it's in another), or takes it out of favorites with `None`.
+    SetFavoriteGroup { kind: FavoriteKind, thing_id: String, group: Option<String> },
     LoadFavorites,
     /// Adds to your first favorite group of that kind.
     AddFavorite { kind: FavoriteKind, thing_id: String },
@@ -96,6 +100,7 @@ pub enum Update {
     Notifications(Vec<Notification>),
     UserProfile(Box<LimitedUser>),
     WorldInfo(Box<World>),
+    AvatarInfo(Box<Avatar>),
     Favorites(Box<FavoritesView>),
     MyAvatars(Vec<Avatar>),
     MyGroups(Vec<MyGroup>),
@@ -566,6 +571,33 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             Err(e) => report(st, e, "Couldn't load that world", send).await,
         },
+        Command::LoadAvatar { avatar_id } => match st.api.avatar(&avatar_id).await {
+            Ok(a) => send(Update::AvatarInfo(Box::new(a))),
+            Err(e) => report(st, e, "Couldn't load that avatar's details", send).await,
+        },
+        Command::SetFavoriteGroup { kind, thing_id, group } => {
+            let existing = match st.api.favorites(kind).await {
+                Ok(list) => list.into_iter().find(|f| f.favorite_id == thing_id),
+                Err(e) => return report(st, e, "Couldn't load your favorites", send).await,
+            };
+            if existing.as_ref().is_some_and(|f| group.as_ref().is_some_and(|g| f.tags.contains(g))) {
+                return;
+            }
+            if let Some(f) = existing {
+                if let Err(e) = st.api.remove_favorite(&f.id).await {
+                    return report(st, e, "Couldn't change the favorite", send).await;
+                }
+            }
+            match group {
+                Some(g) => match st.api.add_favorite(kind, &thing_id, &g).await {
+                    Ok(_) => send(Update::Done("Favorite saved.".into())),
+                    // A full group comes back as an error from VRChat; show what it said.
+                    Err(e) => report(st, e, "Couldn't add the favorite", send).await,
+                },
+                None => send(Update::Done("Removed from favorites.".into())),
+            }
+            load_favorites(st, send).await;
+        }
         Command::CreateInstance { world_id, access, region } => {
             let Some(owner) = st.me.as_ref().map(|m| m.id.clone()) else { return };
             match st.api.create_instance(&world_id, access, &region, &owner).await {

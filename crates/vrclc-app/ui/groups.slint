@@ -1,5 +1,5 @@
 import { Button, GroupBox, LineEdit, ListView, ScrollView, TabWidget, TextEdit, VerticalBox } from "std-widgets.slint";
-import { GroupView, Hint, ResultRow } from "common.slint";
+import { Avatar, GroupView, Hint, ResultRow, RichList, RichRow } from "common.slint";
 import { ActionList } from "favorites.slint";
 
 component GroupPanel inherits VerticalBox {
@@ -11,10 +11,35 @@ component GroupPanel inherits VerticalBox {
     callback import-bans(string);
     pure callback count-ids(string) -> int;
     callback close();
+    callback list-clicked(string, int);
+    callback list-action(string, int);
+    callback open-link(int);
 
     spacing: 8px;
+    if root.group.has-banner: Rectangle {
+        height: min(self.width / 3, 140px);
+        border-radius: 6px;
+        background: #0003;
+        clip: true;
+        Image {
+            source: root.group.banner;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+    }
     HorizontalLayout {
         spacing: 8px;
+        if root.group.has-icon: VerticalLayout {
+            alignment: center;
+            Avatar {
+                icon: root.group.icon;
+                has-icon: true;
+                initial: "";
+                dot: false;
+                size: 44px;
+            }
+        }
         Text {
             text: root.group.name;
             font-size: 18px;
@@ -36,19 +61,57 @@ component GroupPanel inherits VerticalBox {
             }
         }
     }
-    Hint {
+    Text {
         text: root.group.code + " · " + root.group.stats;
+        wrap: word-wrap;
     }
-    if root.group.description != "": ScrollView {
-        height: min(90px, desc.preferred-height);
-        desc := Text {
-            text: root.group.description;
-            wrap: word-wrap;
-            width: parent.visible-width;
-        }
+    if root.group.facts != "": Hint {
+        text: root.group.facts;
     }
     TabWidget {
         vertical-stretch: 1;
+        Tab {
+            title: "About";
+            ScrollView {
+                viewport-height: about.height;
+                about := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.visible-width;
+                    height: self.preferred-height;
+                    padding: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: root.group.description == "" ? "No description." : root.group.description;
+                        wrap: word-wrap;
+                    }
+                    for link[i] in root.group.links: HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: link;
+                            color: #3b82f6;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            text: "Open";
+                            clicked => {
+                                root.open-link(i);
+                            }
+                        }
+                    }
+                    if root.group.rules != "": Text {
+                        text: "Rules";
+                        font-weight: 600;
+                    }
+                    if root.group.rules != "": Text {
+                        text: root.group.rules;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
         Tab {
             title: "Posts (" + root.group.posts.length + ")";
             ActionList {
@@ -58,9 +121,12 @@ component GroupPanel inherits VerticalBox {
         Tab {
             title: "Members";
             VerticalLayout {
-                ActionList {
+                RichList {
                     rows: root.group.members;
                     vertical-stretch: 1;
+                    clicked(i) => {
+                        root.list-clicked("group-members", i);
+                    }
                 }
                 if root.group.more-members: HorizontalLayout {
                     alignment: start;
@@ -100,10 +166,12 @@ component GroupPanel inherits VerticalBox {
                         text: "Bans (" + root.group.bans.length + ")";
                         font-weight: 600;
                     }
-                    ActionList {
+                    RichList {
                         rows: root.group.bans;
-                        first-label: "Unban";
-                        first(i) => {
+                        clicked(i) => {
+                            root.list-clicked("group-bans", i);
+                        }
+                        action(i) => {
                             root.unban(i);
                         }
                         vertical-stretch: 1;
@@ -137,10 +205,13 @@ component GroupPanel inherits VerticalBox {
 
 export component GroupsPage inherits HorizontalLayout {
     in property <bool> signed-in;
-    in property <[ResultRow]> groups;
+    in property <[RichRow]> groups;
     in property <GroupView> group;
     callback refresh();
     callback group-clicked(int);
+    callback list-clicked(string, int);
+    callback list-action(string, int);
+    callback open-link(int);
     callback represent(bool);
     callback more-members();
     callback ban(string);
@@ -167,30 +238,11 @@ export component GroupsPage inherits HorizontalLayout {
                 }
             }
         }
-        ListView {
+        RichList {
             vertical-stretch: 1;
-            for g[i] in root.groups: TouchArea {
-                height: line.preferred-height;
-                clicked => {
-                    root.group-clicked(i);
-                }
-                Rectangle {
-                    background: parent.has-hover ? #8882 : transparent;
-                    border-radius: 4px;
-                }
-                line := VerticalLayout {
-                    padding: 6px;
-                    Text {
-                        text: g.title;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: g.detail;
-                        font-size: 12px;
-                        opacity: 0.7;
-                        overflow: elide;
-                    }
-                }
+            rows: root.groups;
+            clicked(i) => {
+                root.group-clicked(i);
             }
         }
     }
@@ -217,6 +269,15 @@ export component GroupsPage inherits HorizontalLayout {
         }
         close => {
             root.close();
+        }
+        list-clicked(l, i) => {
+            root.list-clicked(l, i);
+        }
+        list-action(l, i) => {
+            root.list-action(l, i);
+        }
+        open-link(i) => {
+            root.open-link(i);
         }
     }
 }

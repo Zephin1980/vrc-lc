@@ -57,11 +57,20 @@ pub struct FavoriteGroup {
 pub struct Avatar {
     pub id: String,
     pub name: String,
+    pub author_id: String,
     pub author_name: String,
     pub description: String,
+    pub image_url: String,
     pub thumbnail_image_url: String,
     /// `public` or `private`.
     pub release_status: String,
+    #[serde(rename = "created_at")]
+    pub created_at: String,
+    #[serde(rename = "updated_at")]
+    pub updated_at: String,
+    pub version: u32,
+    pub tags: Vec<String>,
+    pub unity_packages: Vec<super::UnityPackage>,
 }
 
 /// A world or avatar as the "favorites" listings return it, with the favorite's group.
@@ -75,6 +84,9 @@ pub struct FavoritedThing {
     pub favorite_group: String,
     pub occupants: u32,
     pub capacity: u32,
+    pub thumbnail_image_url: String,
+    pub image_url: String,
+    pub release_status: String,
 }
 
 const PAGE: usize = 100;
@@ -130,6 +142,12 @@ impl ApiClient {
     /// Your own uploaded avatars, public and private.
     pub async fn my_avatars(&self) -> ApiResult<Vec<Avatar>> {
         self.pages("avatars", &[("user", "me".into()), ("releaseStatus", "all".into())]).await
+    }
+
+    /// One avatar's details. Others' private avatars can't be looked up.
+    pub async fn avatar(&self, avatar_id: &str) -> ApiResult<Avatar> {
+        let path = format!("avatars/{}", utf8_percent_encode(avatar_id, URI_COMPONENT));
+        decode(self.send(|| self.request(Method::GET, &path)).await?).await
     }
 
     /// Switches your avatar.

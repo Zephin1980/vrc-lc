@@ -1,5 +1,6 @@
 import { ComboBox, Palette, ScrollView, TabWidget, VerticalBox } from "std-widgets.slint";
-import { EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView } from "common.slint";
+import { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView } from "common.slint";
+import { DetailPopup } from "detail.slint";
 import { InstancePage } from "instance.slint";
 import { FriendsPage } from "friends.slint";
 import { SearchPage } from "search.slint";
@@ -11,7 +12,7 @@ import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
-export { EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, WorldView }
+export { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -27,12 +28,25 @@ export component MainWindow inherits Window {
     in property <[PlayerRow]> players;
     in property <[EventRow]> events;
 
-    // Friends tab, and the profile panel it shares with Search
+    // The details popup: 0 closed, 1 a person, 2 a world, 3 an avatar.
+    in property <int> detail-kind;
+    in property <ProfileView> profile;
+    in property <WorldView> world;
+    in property <AvatarView> avatar;
+    callback detail-close();
+    callback profile-set-favorite(int);
+    callback world-set-favorite(int);
+    callback world-open-author();
+    callback avatar-use();
+    callback avatar-set-favorite(int);
+    // Any picture list: a row clicked, its button pressed, a section folded.
+    callback list-clicked(string, int);
+    callback list-action(string, int);
+    callback list-toggle(string, string);
+
+    // Friends tab
     in property <string> friends-summary: "Sign in on the Account tab to see your friends.";
     in property <[FriendRow]> friends;
-    in property <ProfileView> profile;
-    // Which list the profile panel belongs to: 0 friends, 1 search.
-    in property <int> profile-source;
     callback refresh-friends();
     callback friend-clicked(int);
     in-out property <bool> friends-group-favorites: true;
@@ -56,38 +70,29 @@ export component MainWindow inherits Window {
     pure callback count-fav-ids(int, string) -> int;
     callback profile-add-friend();
     callback profile-save-note(string);
-    callback profile-close();
 
     // Search tab
-    in property <[ResultRow]> people;
-    in property <[ResultRow]> worlds;
-    in property <WorldView> world;
+    in property <[RichRow]> people;
+    in property <[RichRow]> worlds;
     callback search(string, bool);
-    callback person-clicked(int);
-    callback world-clicked(int);
     callback join-instance(int);
     callback create-instance(int, int);
-    callback close-world();
 
     // Favorites and Avatars tabs
-    in property <[ResultRow]> fav-friends;
-    in property <[ResultRow]> fav-worlds;
-    in property <[ResultRow]> my-avatars;
-    in property <[ResultRow]> fav-avatars;
+    in property <[RichRow]> fav-friends;
+    in property <[RichRow]> fav-worlds;
+    in property <string> fav-friends-title: "Friends";
+    in property <string> fav-worlds-title: "Worlds";
+    in property <[RichRow]> my-avatars;
+    in property <[RichRow]> fav-avatars;
+    in property <string> my-avatars-title: "Your avatars";
+    in property <string> fav-avatars-title: "Favorite avatars";
     callback refresh-favorites();
-    callback open-fav-friend(int);
-    callback remove-fav-friend(int);
-    callback open-fav-world(int);
-    callback remove-fav-world(int);
     callback refresh-avatars();
-    callback use-my-avatar(int);
-    callback use-fav-avatar(int);
-    callback remove-fav-avatar(int);
-    callback profile-toggle-favorite();
-    callback world-toggle-favorite();
 
     // Groups tab
-    in property <[ResultRow]> my-groups;
+    in property <[RichRow]> my-groups;
+    callback group-open-link(int);
     in property <GroupView> group;
     callback refresh-groups();
     callback group-clicked(int);
@@ -109,6 +114,7 @@ export component MainWindow inherits Window {
     callback shot-clicked(int);
     callback open-shot();
     callback open-shot-folder();
+    callback remove-shot();
     in-out property <bool> annotate-screenshots: true;
     in property <[ResultRow]> launch-apps;
     in property <[ResultRow]> vrchat-backups;
@@ -207,7 +213,6 @@ export component MainWindow inherits Window {
                     summary: root.friends-summary;
                     signed-in: root.account-state == 2;
                     friends: root.friends;
-                    profile: root.profile-source == 0 ? root.profile : { open: false };
                     refresh => {
                         root.refresh-friends();
                     }
@@ -224,29 +229,6 @@ export component MainWindow inherits Window {
                     toggle-section(k) => {
                         root.friends-toggle-section(k);
                     }
-                    open-link(i) => {
-                        root.profile-open-link(i);
-                    }
-                    join => {
-                        root.profile-join();
-                    }
-                    invite-messages: root.invite-message-options;
-                    request-messages: root.request-message-options;
-                    invite(m) => {
-                        root.profile-invite(m);
-                    }
-                    request-invite(m) => {
-                        root.profile-request-invite(m);
-                    }
-                    save-note(n) => {
-                        root.profile-save-note(n);
-                    }
-                    close-profile => {
-                        root.profile-close();
-                    }
-                    toggle-favorite => {
-                        root.profile-toggle-favorite();
-                    }
                 }
             }
             Tab {
@@ -255,54 +237,11 @@ export component MainWindow inherits Window {
                     signed-in: root.account-state == 2;
                     people: root.people;
                     worlds: root.worlds;
-                    profile: root.profile-source == 1 ? root.profile : { open: false };
                     search(q, labs) => {
                         root.search(q, labs);
                     }
-                    open-link(i) => {
-                        root.profile-open-link(i);
-                    }
-                    person-clicked(i) => {
-                        root.person-clicked(i);
-                    }
-                    world: root.world;
-                    world-clicked(i) => {
-                        root.world-clicked(i);
-                    }
-                    join-instance(i) => {
-                        root.join-instance(i);
-                    }
-                    create-instance(a, r) => {
-                        root.create-instance(a, r);
-                    }
-                    close-world => {
-                        root.close-world();
-                    }
-                    toggle-world-favorite => {
-                        root.world-toggle-favorite();
-                    }
-                    join => {
-                        root.profile-join();
-                    }
-                    invite-messages: root.invite-message-options;
-                    request-messages: root.request-message-options;
-                    invite(m) => {
-                        root.profile-invite(m);
-                    }
-                    request-invite(m) => {
-                        root.profile-request-invite(m);
-                    }
-                    add-friend => {
-                        root.profile-add-friend();
-                    }
-                    save-note(n) => {
-                        root.profile-save-note(n);
-                    }
-                    close-profile => {
-                        root.profile-close();
-                    }
-                    toggle-favorite => {
-                        root.profile-toggle-favorite();
+                    list-clicked(l, i) => {
+                        root.list-clicked(l, i);
                     }
                 }
             }
@@ -312,20 +251,19 @@ export component MainWindow inherits Window {
                     signed-in: root.account-state == 2;
                     friends: root.fav-friends;
                     worlds: root.fav-worlds;
+                    friends-title: root.fav-friends-title;
+                    worlds-title: root.fav-worlds-title;
                     refresh => {
                         root.refresh-favorites();
                     }
-                    open-friend(i) => {
-                        root.open-fav-friend(i);
+                    list-clicked(l, i) => {
+                        root.list-clicked(l, i);
                     }
-                    remove-friend(i) => {
-                        root.remove-fav-friend(i);
+                    list-action(l, i) => {
+                        root.list-action(l, i);
                     }
-                    open-world(i) => {
-                        root.open-fav-world(i);
-                    }
-                    remove-world(i) => {
-                        root.remove-fav-world(i);
+                    list-toggle(l, k) => {
+                        root.list-toggle(l, k);
                     }
                 }
             }
@@ -362,6 +300,15 @@ export component MainWindow inherits Window {
                     close => {
                         root.group-close();
                     }
+                    list-clicked(l, i) => {
+                        root.list-clicked(l, i);
+                    }
+                    list-action(l, i) => {
+                        root.list-action(l, i);
+                    }
+                    open-link(i) => {
+                        root.group-open-link(i);
+                    }
                 }
             }
             Tab {
@@ -370,17 +317,19 @@ export component MainWindow inherits Window {
                     signed-in: root.account-state == 2;
                     mine: root.my-avatars;
                     favorites: root.fav-avatars;
+                    mine-title: root.my-avatars-title;
+                    favorites-title: root.fav-avatars-title;
                     refresh => {
                         root.refresh-avatars();
                     }
-                    use-mine(i) => {
-                        root.use-my-avatar(i);
+                    list-clicked(l, i) => {
+                        root.list-clicked(l, i);
                     }
-                    use-favorite(i) => {
-                        root.use-fav-avatar(i);
+                    list-action(l, i) => {
+                        root.list-action(l, i);
                     }
-                    remove-favorite(i) => {
-                        root.remove-fav-avatar(i);
+                    list-toggle(l, k) => {
+                        root.list-toggle(l, k);
                     }
                 }
             }
@@ -403,6 +352,9 @@ export component MainWindow inherits Window {
                     }
                     open-folder => {
                         root.open-shot-folder();
+                    }
+                    remove-shot => {
+                        root.remove-shot();
                     }
                 }
             }
@@ -575,6 +527,59 @@ export component MainWindow inherits Window {
                     root.theme-changed(root.theme-index);
                 }
             }
+        }
+    }
+
+    if root.detail-kind != 0: DetailPopup {
+        width: root.width;
+        height: root.height;
+        kind: root.detail-kind;
+        profile: root.profile;
+        world: root.world;
+        avatar: root.avatar;
+        invite-messages: root.invite-message-options;
+        request-messages: root.request-message-options;
+        close => {
+            root.detail-close();
+        }
+        join => {
+            root.profile-join();
+        }
+        invite(m) => {
+            root.profile-invite(m);
+        }
+        request-invite(m) => {
+            root.profile-request-invite(m);
+        }
+        add-friend => {
+            root.profile-add-friend();
+        }
+        save-note(n) => {
+            root.profile-save-note(n);
+        }
+        open-link(i) => {
+            root.profile-open-link(i);
+        }
+        profile-favorite(i) => {
+            root.profile-set-favorite(i);
+        }
+        join-instance(i) => {
+            root.join-instance(i);
+        }
+        create-instance(a, r) => {
+            root.create-instance(a, r);
+        }
+        world-favorite(i) => {
+            root.world-set-favorite(i);
+        }
+        open-author => {
+            root.world-open-author();
+        }
+        use-avatar => {
+            root.avatar-use();
+        }
+        avatar-favorite(i) => {
+            root.avatar-set-favorite(i);
         }
     }
 }
