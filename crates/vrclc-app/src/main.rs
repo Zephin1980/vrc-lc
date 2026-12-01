@@ -262,6 +262,16 @@ fn theme_from_index(index: i32) -> Theme {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Put crashes in the log too (stderr is often nowhere when started from the menu).
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+        vrclc_core::applog::warn(&format!(
+            "CRASH in thread {thread}: {info}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        ));
+        default_hook(info);
+    }));
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--screenshot") {
         if let Err(e) = screenshot::run(&args[1..]) {

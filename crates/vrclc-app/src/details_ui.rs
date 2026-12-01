@@ -744,7 +744,9 @@ pub fn refresh(ui: &MainWindow) {
         return;
     };
     let g = ui.global::<Details>();
-    let crumbs: Vec<SharedString> = with_d(|d| d.stack.iter().map(|n| crumb_name(n).into()).collect());
+    // Copy the trail first: crumb_name looks at other state and mustn't run while D is held.
+    let stack = with_d(|d| d.stack.clone());
+    let crumbs: Vec<SharedString> = stack.iter().enumerate().map(|(i, n)| crumb_name(n, i + 1 == stack.len()).into()).collect();
     g.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
     let (names, ids) = tabs_for(&nav);
     let tab = with_d(|d| {
@@ -815,7 +817,7 @@ enum Want {
     Command(Command),
 }
 
-fn crumb_name(n: &Nav) -> String {
+fn crumb_name(n: &Nav, is_last: bool) -> String {
     let name = match n {
         Nav::Person { name, .. } | Nav::World { name, .. } | Nav::Group { name, .. } | Nav::Avatar { name, .. } => name.clone(),
     };
@@ -827,7 +829,6 @@ fn crumb_name(n: &Nav) -> String {
     })
     .flatten()
     .filter(|s| !s.is_empty());
-    let is_last = with_d(|d| d.stack.last() == Some(n));
     match (is_last, loaded) {
         (true, Some(l)) => l,
         _ if !name.is_empty() => name,
