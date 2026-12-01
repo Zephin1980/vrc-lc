@@ -38,6 +38,7 @@ export component MainWindow inherits Window {
     in-out property <bool> friends-group-favorites: true;
     in-out property <bool> friends-group-by-status: true;
     in-out property <bool> friends-show-offline;
+    in-out property <bool> friends-show-elsewhere: true;
     callback friends-list-options-changed();
     callback friends-toggle-section(string);
     callback profile-open-link(int);
@@ -216,6 +217,7 @@ export component MainWindow inherits Window {
                     group-favorites <=> root.friends-group-favorites;
                     group-by-status <=> root.friends-group-by-status;
                     show-offline <=> root.friends-show-offline;
+                    show-elsewhere <=> root.friends-show-elsewhere;
                     list-options-changed => {
                         root.friends-list-options-changed();
                     }

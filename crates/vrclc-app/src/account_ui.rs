@@ -168,6 +168,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         ui.set_friends_group_favorites(l.favorite_groups);
         ui.set_friends_group_by_status(l.by_status);
         ui.set_friends_show_offline(l.show_offline);
+        ui.set_friends_show_elsewhere(l.show_elsewhere);
     }
     ui.set_friends(ModelRc::from(state.friend_rows.clone()));
     STATE.with(|s| *s.borrow_mut() = Some(state));
@@ -276,6 +277,7 @@ fn connect_callbacks(ui: &MainWindow) {
             s.friends_list.favorite_groups = ui.get_friends_group_favorites();
             s.friends_list.by_status = ui.get_friends_group_by_status();
             s.friends_list.show_offline = ui.get_friends_show_offline();
+            s.friends_list.show_elsewhere = ui.get_friends_show_elsewhere();
             save_settings(&s);
         });
         show_friends(&ui);
@@ -953,7 +955,7 @@ fn apply(ui: &MainWindow, update: Update) {
                 // Keep an open friend profile in step with the list.
                 if let Some(p) = st.profile.as_mut().filter(|p| p.is_friend) {
                     if let Some(v) = list.iter().find(|v| v.friend.user.id == p.user.id) {
-                        p.user = v.friend.user.clone();
+                        p.user.refresh_from(&v.friend.user);
                         p.presence = Some(v.friend.presence.clone());
                         p.world_name = v.world_name.clone();
                     }
@@ -1221,9 +1223,11 @@ fn show_profile(ui: &MainWindow) {
             })
             .unwrap_or_default();
         let picture_url = u.picture_url();
-        let picture = st.pictures.get(&picture_key(picture_url, PICTURE_PX)).cloned();
+        let mut picture = st.pictures.get(&picture_key(picture_url, PICTURE_PX)).cloned();
         if picture.is_none() && !picture_url.is_empty() {
             wanted = Some(PictureRequest { url: picture_url.to_string(), size: PICTURE_PX });
+            // Until the big one arrives, show the list icon if it's here already.
+            picture = st.pictures.get(&picture_key(u.icon_url(), ICON_PX)).cloned();
         }
         let mut facts = Vec::new();
         if let Ok(d) = chrono::NaiveDate::parse_from_str(&u.date_joined, "%Y-%m-%d") {
@@ -1503,6 +1507,12 @@ fn show_friends(ui: &MainWindow) {
                     ..Default::default()
                 });
             }
+        }
+        // Once a run, say how many friends have a picture link, for checking the log.
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !list.is_empty() && !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let with_link = list.iter().filter(|v| !v.friend.user.icon_url().is_empty()).count();
+            vrclc_core::applog::info(&format!("friends list: {} friends, {with_link} with a picture link, {} pictures to fetch", list.len(), wanted.len()));
         }
         st.friend_rows.set_vec(rows);
         st.icon_rows = icon_rows;

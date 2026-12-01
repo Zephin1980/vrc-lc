@@ -10,6 +10,7 @@ export component FriendsPage inherits HorizontalLayout {
     in-out property <bool> group-favorites;
     in-out property <bool> group-by-status;
     in-out property <bool> show-offline;
+    in-out property <bool> show-elsewhere;
     callback list-options-changed();
     callback toggle-section(string);
     callback refresh();
@@ -64,6 +65,13 @@ export component FriendsPage inherits HorizontalLayout {
             CheckBox {
                 text: "Show offline";
                 checked <=> root.show-offline;
+                toggled => {
+                    root.list-options-changed();
+                }
+            }
+            CheckBox {
+                text: "Show other platforms";
+                checked <=> root.show-elsewhere;
                 toggled => {
                     root.list-options-changed();
                 }

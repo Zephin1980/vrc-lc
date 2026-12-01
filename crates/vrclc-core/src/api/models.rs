@@ -54,6 +54,10 @@ pub struct LimitedUser {
     pub location: String,
     pub current_avatar_thumbnail_image_url: String,
     pub current_avatar_image_url: String,
+    /// The picture VRChat shows next to the name, already chosen (friends lists have
+    /// this instead of the separate icon and profile-picture fields).
+    #[serde(rename = "iconUrl")]
+    pub icon_link: String,
     /// A VRChat+ icon, shown instead of the avatar picture when set.
     pub user_icon: String,
     /// A VRChat+ profile picture, shown instead of the avatar picture when set.
@@ -78,8 +82,15 @@ pub struct LimitedUser {
 impl LimitedUser {
     /// The small picture VRChat shows next to the name: icon, profile picture, or avatar.
     pub fn icon_url(&self) -> &str {
-        [&self.user_icon, &self.profile_pic_override_thumbnail, &self.profile_pic_override, &self.current_avatar_thumbnail_image_url]
-            .into_iter()
+        [
+            &self.icon_link,
+            &self.user_icon,
+            &self.profile_pic_override_thumbnail,
+            &self.profile_pic_override,
+            &self.current_avatar_thumbnail_image_url,
+            &self.current_avatar_image_url,
+        ]
+        .into_iter()
             .find(|u| !u.is_empty())
             .map(String::as_str)
             .unwrap_or("")
@@ -101,6 +112,35 @@ impl LimitedUser {
             "android" => "Mobile app (Android)",
             "ios" => "Mobile app (iPhone)",
             _ => "Another platform",
+        }
+    }
+
+    /// Takes the live parts (status, place, platform) from a newer copy, such as a
+    /// friends-list refresh, and fills in anything this copy is missing. Details only a
+    /// full profile has (links, pronouns, dates) are kept.
+    pub fn refresh_from(&mut self, newer: &LimitedUser) {
+        self.display_name = newer.display_name.clone();
+        self.status = newer.status.clone();
+        self.status_description = newer.status_description.clone();
+        self.location = newer.location.clone();
+        self.platform = newer.platform.clone();
+        if !newer.last_platform.is_empty() {
+            self.last_platform = newer.last_platform.clone();
+        }
+        if !newer.tags.is_empty() {
+            self.tags = newer.tags.clone();
+        }
+        for (mine, theirs) in [
+            (&mut self.bio, &newer.bio),
+            (&mut self.icon_link, &newer.icon_link),
+            (&mut self.current_avatar_image_url, &newer.current_avatar_image_url),
+            (&mut self.current_avatar_thumbnail_image_url, &newer.current_avatar_thumbnail_image_url),
+            (&mut self.last_login, &newer.last_login),
+            (&mut self.last_activity, &newer.last_activity),
+        ] {
+            if mine.is_empty() {
+                *mine = theirs.clone();
+            }
         }
     }
 
