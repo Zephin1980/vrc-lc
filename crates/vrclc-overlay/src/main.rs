@@ -39,6 +39,11 @@ fn main() {
         return;
     }
     if let Err(e) = run() {
+        if let Some(e) = e.downcast_ref::<NotReady>() {
+            // Common while SteamVR starts, e.g. a wireless headset that hasn't connected yet.
+            eprintln!("waiting: {}", e.0);
+            std::process::exit(NOT_READY_EXIT);
+        }
         eprintln!("vrc-lc-overlay: {e}");
         std::process::exit(2);
     }
@@ -63,13 +68,28 @@ fn render_sample(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+/// Exit status for "SteamVR can't take overlays yet"; the app tries again shortly.
+/// Keep in step with `NOT_READY_EXIT` in the app's overlay_ui.rs.
+const NOT_READY_EXIT: i32 = 3;
+
+#[derive(Debug)]
+struct NotReady(String);
+
+impl std::fmt::Display for NotReady {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotReady {}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Connecting as an overlay can start SteamVR. Only ever join one that's already running.
     if !vrclc_core::process::steamvr_running() {
         return Err("SteamVR isn't running".into());
     }
     let renderer = Renderer::new()?;
-    let vr = vr::Vr::connect().map_err(|e| format!("can't connect to SteamVR: {e}"))?;
+    let vr = vr::Vr::connect().map_err(|e| NotReady(e.to_string()))?;
     let panel = vr.create_overlay("vrc-lc.panel", "VRC-LC")?;
     let toast = vr.create_overlay("vrc-lc.toast", "VRC-LC notifications")?;
     panel.set_width(PANEL_WIDTH)?;

@@ -14,10 +14,15 @@ use vrclc_core::process::steamvr_running;
 const REPLAY_LINES: usize = 8;
 /// Wait this long before restarting an overlay that exited on its own.
 const RESTART_DELAY: Duration = Duration::from_secs(15);
+/// The overlay exits with this when SteamVR is running but can't take overlays yet
+/// (still starting, or a wireless headset hasn't connected). Try again sooner, quietly.
+const NOT_READY_EXIT: i32 = 3;
+const NOT_READY_DELAY: Duration = Duration::from_secs(5);
 
 struct Running {
     child: Child,
     stdin: ChildStdin,
+    started: Instant,
 }
 
 #[derive(Default)]
@@ -31,6 +36,8 @@ struct Manager {
     recent: Vec<OverlayMessage>,
     /// Shown in Settings.
     status: String,
+    /// The last start found SteamVR not ready yet.
+    waiting_for_headset: bool,
 }
 
 thread_local! {
@@ -104,9 +111,14 @@ impl Manager {
         if let Some(r) = &mut self.running {
             if let Ok(Some(status)) = r.child.try_wait() {
                 self.running = None;
-                self.retry_at = Some(Instant::now() + RESTART_DELAY);
-                if !status.success() {
-                    vrclc_core::applog::warn(&format!("VR overlay stopped: {status}"));
+                if status.code() == Some(NOT_READY_EXIT) {
+                    self.retry_at = Some(Instant::now() + NOT_READY_DELAY);
+                    self.waiting_for_headset = true;
+                } else {
+                    self.retry_at = Some(Instant::now() + RESTART_DELAY);
+                    if !status.success() {
+                        vrclc_core::applog::warn(&format!("VR overlay stopped: {status}"));
+                    }
                 }
             }
         }
@@ -120,11 +132,21 @@ impl Manager {
             self.status = "Waiting for SteamVR".into();
             return;
         }
-        if self.running.is_some() {
-            self.status = "Showing in SteamVR".into();
+        if let Some(r) = &self.running {
+            // An overlay that lasts a few seconds got through; stop saying we're waiting.
+            if r.started.elapsed() >= NOT_READY_DELAY && self.waiting_for_headset {
+                self.waiting_for_headset = false;
+                vrclc_core::applog::info("VR overlay started (SteamVR is ready now)");
+            }
+            if !self.waiting_for_headset {
+                self.status = "Showing in SteamVR".into();
+            }
             return;
         }
         if self.retry_at.is_some_and(|t| Instant::now() < t) {
+            if self.waiting_for_headset {
+                self.status = "Waiting for SteamVR to be ready (a wireless headset may still be connecting)".into();
+            }
             return;
         }
         let Some(program) = overlay_program() else {
@@ -139,16 +161,20 @@ impl Manager {
                     std::thread::spawn(move || {
                         use std::io::BufRead;
                         for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                            if !line.trim().is_empty() {
+                            // "Not ready yet" is routine; the status line covers it.
+                            if !line.trim().is_empty() && !line.starts_with("waiting: ") {
                                 vrclc_core::applog::warn(&format!("VR overlay said: {line}"));
                             }
                         }
                     });
                 }
-                self.running = Some(Running { child, stdin });
+                self.running = Some(Running { child, stdin, started: Instant::now() });
                 self.retry_at = None;
-                self.status = "Showing in SteamVR".into();
-                vrclc_core::applog::info("VR overlay started");
+                // While SteamVR isn't ready this runs every few seconds; log it once.
+                if !self.waiting_for_headset {
+                    self.status = "Showing in SteamVR".into();
+                    vrclc_core::applog::info("VR overlay started");
+                }
                 // Bring the new overlay up to date.
                 let mut catch_up = vec![self.settings_message()];
                 catch_up.extend(self.last_where.clone());
