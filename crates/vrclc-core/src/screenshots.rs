@@ -196,3 +196,159 @@ mod tests {
         assert!(with_info(b"not a png", &info()).is_err());
     }
 }
+
+// ------------------------------------------------------------------ folder sync
+
+/// What a folder check changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    pub added: usize,
+    pub moved: usize,
+    pub missing: usize,
+}
+
+fn is_picture(p: &Path) -> bool {
+    matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
+}
+
+/// Pictures in `dir` and its subfolders (VRChat makes one per month), a few levels deep.
+fn pictures_in(dir: &Path, depth: u32, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if depth > 0 {
+                pictures_in(&p, depth - 1, out);
+            }
+        } else if is_picture(&p) {
+            out.push(p);
+        }
+    }
+}
+
+/// When a picture was taken: from VRChat's file name
+/// (`VRChat_2026-11-30_21-03-53.123_1920x1080.png`), else the file's modified time.
+pub fn taken_at(path: &Path) -> Option<chrono::NaiveDateTime> {
+    let name = path.file_name()?.to_str()?;
+    let from_name = name.strip_prefix("VRChat_").and_then(|rest| {
+        let stamp: String = rest.chars().take(19).collect();
+        chrono::NaiveDateTime::parse_from_str(&stamp, "%Y-%m-%d_%H-%M-%S").ok()
+    });
+    from_name.or_else(|| {
+        let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+        Some(chrono::DateTime::<chrono::Local>::from(modified).naive_local())
+    })
+}
+
+/// VRC-LC's details saved in a picture, reading only its start (they sit before the image data).
+fn info_from_file(path: &Path) -> Option<ScreenshotInfo> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path).ok()?.take(512 * 1024).read_to_end(&mut head).ok()?;
+    read_info(&head)
+}
+
+/// Matches the screenshot list against the folders on disk: pictures the log never
+/// mentioned are added, moved ones are followed by file name, gone ones are marked
+/// missing (and come back if they reappear). Pictures you removed from the list stay off.
+pub fn sync_folders(history: &mut crate::History, folders: &[std::path::PathBuf]) -> SyncReport {
+    let mut report = SyncReport::default();
+    let mut found = Vec::new();
+    for dir in folders {
+        pictures_in(dir, 3, &mut found);
+    }
+    found.sort();
+    found.dedup();
+    let by_name: std::collections::HashMap<String, &std::path::PathBuf> =
+        found.iter().filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), p))).collect();
+    let known = history.screenshot_files().unwrap_or_default();
+    let known_paths: std::collections::HashSet<&str> = known.iter().map(|(p, _)| p.as_str()).collect();
+    let known_names: std::collections::HashSet<String> =
+        known.iter().filter_map(|(p, _)| Some(Path::new(p).file_name()?.to_string_lossy().into_owned())).collect();
+    // Listed pictures whose file is gone: follow a move, or mark missing.
+    for (path, state) in &known {
+        if state == "removed" {
+            continue;
+        }
+        if Path::new(path).exists() {
+            // Back where it was.
+            if state == "missing" {
+                let _ = history.move_screenshot(path, path);
+            }
+            continue;
+        }
+        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match by_name.get(&name) {
+            Some(new_path) if !known_paths.contains(new_path.to_string_lossy().as_ref()) => {
+                if history.move_screenshot(path, &new_path.to_string_lossy()).is_ok() {
+                    report.moved += 1;
+                }
+            }
+            _ if state != "missing" => {
+                if history.screenshot_missing(path).is_ok() {
+                    report.missing += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    // Pictures nobody listed yet.
+    for p in &found {
+        let s = p.to_string_lossy();
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if known_paths.contains(s.as_ref()) || known_names.contains(&name) {
+            continue;
+        }
+        let Some(when) = taken_at(p) else { continue };
+        let info = info_from_file(p);
+        let world = info.as_ref().map(|i| i.world_name.clone()).unwrap_or_default();
+        let players = info.map(|i| serde_json::to_string(&i.players).unwrap_or_else(|_| "[]".into())).unwrap_or_else(|| "[]".into());
+        if history.add_found_screenshot(&s, when, &world, &players).is_ok() {
+            report.added += 1;
+        }
+    }
+    report
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    #[test]
+    fn folders_and_list_stay_in_step() {
+        let dir = std::env::temp_dir().join(format!("vrclc-sync-{}", std::process::id()));
+        let month = dir.join("2026-11");
+        std::fs::create_dir_all(&month).unwrap();
+        let a = month.join("VRChat_2026-11-30_21-03-53.123_1920x1080.png");
+        std::fs::write(&a, b"not really a png").unwrap();
+        let mut h = crate::History::open_in_memory().unwrap();
+
+        // Found in the folder although the log never mentioned it.
+        assert_eq!(sync_folders(&mut h, &[dir.clone()]).added, 1);
+        let rows = h.screenshots("", 10).unwrap();
+        assert_eq!(rows[0].taken_at.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-11-30 21:03:53");
+        assert_eq!(sync_folders(&mut h, &[dir.clone()]), SyncReport::default());
+
+        // Moved to another folder: followed by name.
+        let other = dir.join("kept");
+        std::fs::create_dir_all(&other).unwrap();
+        let b = other.join(a.file_name().unwrap());
+        std::fs::rename(&a, &b).unwrap();
+        assert_eq!(sync_folders(&mut h, &[dir.clone()]).moved, 1);
+        assert_eq!(h.screenshots("", 10).unwrap()[0].path, b.to_string_lossy());
+
+        // Deleted: off the list; back when it reappears.
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(sync_folders(&mut h, &[dir.clone()]).missing, 1);
+        assert!(h.screenshots("", 10).unwrap().is_empty());
+        std::fs::write(&b, b"again").unwrap();
+        sync_folders(&mut h, &[dir.clone()]);
+        assert_eq!(h.screenshots("", 10).unwrap().len(), 1);
+
+        // Removed from the list by you: stays off.
+        h.remove_screenshot(&b.to_string_lossy()).unwrap();
+        sync_folders(&mut h, &[dir.clone()]);
+        assert!(h.screenshots("", 10).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

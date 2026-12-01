@@ -17,6 +17,9 @@ export component SettingsPage inherits VerticalBox {
     callback remove-launch-app(int);
     in-out property <bool> annotate-screenshots;
     callback annotate-changed(bool);
+    // Extra screenshot folders, separated by ";".
+    in property <string> shot-folders;
+    callback shot-folders-changed(string);
     in-out property <bool> overlay-enabled;
     in-out property <bool> overlay-right-hand;
     in-out property <bool> overlay-panel;
@@ -329,6 +332,27 @@ export component SettingsPage inherits VerticalBox {
     }
     Text {
         text: "Saved inside the PNG next to VRChat's own details; the picture itself isn't changed. Screenshots are listed on the Screenshots tab either way.";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: "Also check";
+            vertical-alignment: center;
+        }
+        TextField {
+            horizontal-stretch: 1;
+            text: root.shot-folders;
+            placeholder: "Other folders with screenshots, separated by ;  (press Enter to save)";
+            accepted(t) => {
+                root.shot-folders-changed(t);
+            }
+        }
+    }
+    Text {
+        text: "VRChat's screenshot folder and its month folders are always checked when you open Screenshots. New pictures appear, moved ones are followed, deleted ones drop off.";
         wrap: word-wrap;
         opacity: 0.7;
         font-size: 12px;

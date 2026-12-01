@@ -133,6 +133,8 @@ export component MainWindow inherits Window {
     callback add-launch-app(string, bool);
     callback remove-launch-app(int);
     callback annotate-changed(bool);
+    in property <string> shot-folders;
+    callback shot-folders-changed(string);
 
     // Feed tab
     in property <[EventRow]> feed;
@@ -543,6 +545,10 @@ export component MainWindow inherits Window {
                                     annotate-screenshots <=> root.annotate-screenshots;
                                     annotate-changed(on) => {
                                         root.annotate-changed(on);
+                                    }
+                                    shot-folders: root.shot-folders;
+                                    shot-folders-changed(t) => {
+                                        root.shot-folders-changed(t);
                                     }
                                     overlay-enabled <=> root.overlay-enabled;
                                     overlay-right-hand <=> root.overlay-right-hand;

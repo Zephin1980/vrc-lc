@@ -378,6 +378,21 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.set_annotate_screenshots(settings.lock().unwrap().screenshots.annotate);
+    ui.set_shot_folders(settings.lock().unwrap().screenshots.extra_folders.join("; ").into());
+    ui.on_shot_folders_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        move |text| {
+            let folders: Vec<String> = text.split(';').map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect();
+            settings.lock().unwrap().screenshots.extra_folders = folders.clone();
+            save();
+            screenshots_ui::set_extra_folders(folders);
+            if let Some(ui) = weak.upgrade() {
+                screenshots_ui::sync(&ui);
+            }
+        }
+    });
     ui.on_annotate_changed({
         let settings = settings.clone();
         let save = save_settings.clone();
@@ -501,6 +516,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let app = Rc::new(RefCell::new(App::new(my_location, last_presence)));
+    screenshots_ui::set_extra_folders(settings.lock().unwrap().screenshots.extra_folders.clone());
     screenshots_ui::start(&ui);
     prefs_ui::start(&ui);
     app.borrow_mut().poll();

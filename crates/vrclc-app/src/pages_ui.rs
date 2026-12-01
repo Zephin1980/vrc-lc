@@ -354,6 +354,7 @@ pub fn opened(ui: &MainWindow, page: &str) {
         }
         "social-mod" => send(Command::LoadModerations),
         "notifications" => send(Command::LoadNotifications),
+        "screenshots" => crate::screenshots_ui::sync(ui),
         _ => {}
     }
     refresh(ui);

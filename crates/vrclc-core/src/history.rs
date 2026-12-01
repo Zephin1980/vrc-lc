@@ -519,6 +519,36 @@ impl History {
         rows.filter_map(|r| r.transpose()).collect()
     }
 
+    /// Every screenshot VRC-LC knows a file for: (file path, state). Used to match the
+    /// folders against what's listed.
+    pub fn screenshot_files(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare("SELECT real_path, state FROM screenshots WHERE real_path IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// Lists a picture found in a screenshot folder that the game log never mentioned.
+    pub fn add_found_screenshot(&mut self, path: &str, taken_at: NaiveDateTime, world_name: &str, players_json: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO screenshots(windows_path, taken_at, real_path, world_name, players, state) VALUES (?1, ?2, ?1, ?3, ?4, 'done')
+             ON CONFLICT(windows_path) DO NOTHING",
+            params![path, fmt_time(taken_at), world_name, players_json],
+        )?;
+        Ok(())
+    }
+
+    /// A listed picture turned up somewhere else (moved, or its folder renamed).
+    pub fn move_screenshot(&mut self, old_path: &str, new_path: &str) -> Result<()> {
+        self.conn.execute("UPDATE screenshots SET real_path = ?2, state = 'done' WHERE real_path = ?1", params![old_path, new_path])?;
+        Ok(())
+    }
+
+    /// A listed picture whose file is gone; it comes back if the file turns up again.
+    pub fn screenshot_missing(&mut self, path: &str) -> Result<()> {
+        self.conn.execute("UPDATE screenshots SET state = 'missing' WHERE real_path = ?1 AND state != 'removed'", params![path])?;
+        Ok(())
+    }
+
     /// Takes a screenshot off the list (the file is left alone). It stays off even if
     /// the game log mentioning it is read again.
     pub fn remove_screenshot(&mut self, real_path: &str) -> Result<()> {

@@ -134,11 +134,13 @@ pub fn zoom_step(zoom: f32, dir: i32) -> f32 {
 pub struct ScreenshotSettings {
     /// Write the instance and players into new screenshots.
     pub annotate: bool,
+    /// Folders to check for pictures besides VRChat's own (UI-PAGE-SHOTS-01).
+    pub extra_folders: Vec<String>,
 }
 
 impl Default for ScreenshotSettings {
     fn default() -> Self {
-        Self { annotate: true }
+        Self { annotate: true, extra_folders: Vec::new() }
     }
 }
 
