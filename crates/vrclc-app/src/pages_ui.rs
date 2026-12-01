@@ -36,18 +36,89 @@ enum Payload {
     Video(String),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct TState {
+    /// Column numbers as the table defines them (not as shown).
     sort: i32,
     asc: bool,
     page: usize,
     per_page: usize,
+    /// Columns left to right, by number; empty for the usual order.
+    order: Vec<usize>,
+    widths: HashMap<usize, f32>,
+    /// The order last shown (to turn a clicked position back into a column number).
+    shown: Vec<usize>,
+    /// The widths last shown, left to right, and which take spare width.
+    shown_widths: Vec<(f32, bool)>,
 }
 
 impl Default for TState {
     fn default() -> Self {
-        Self { sort: 0, asc: false, page: 1, per_page: 20 }
+        Self { sort: 0, asc: false, page: 1, per_page: 20, order: Vec::new(), widths: HashMap::new(), shown: Vec::new(), shown_widths: Vec::new() }
     }
+}
+
+/// A table's saved arrangement, or the defaults.
+fn load_table(name: &str, default_sort: i32) -> TState {
+    let saved = with_state(|st| st.settings.lock().unwrap().tables.get(name).cloned()).flatten();
+    match saved {
+        Some(l) => TState {
+            sort: if l.sort >= 0 { l.sort } else { default_sort },
+            asc: l.ascending,
+            per_page: if PER_PAGE.contains(&l.per_page) { l.per_page } else { 20 },
+            order: l.order,
+            widths: l.widths.iter().filter_map(|(k, v)| Some((k.parse().ok()?, *v))).collect(),
+            ..Default::default()
+        },
+        None => TState { sort: default_sort, ..Default::default() },
+    }
+}
+
+/// Saves a table's arrangement so it's the same next time.
+fn save_table(name: &str) {
+    let Some(t) = with_p(|p| p.tables.get(name).cloned()) else { return };
+    with_state(|st| {
+        let mut s = st.settings.lock().unwrap();
+        s.tables.insert(
+            name.to_string(),
+            vrclc_core::settings::TableLayout {
+                sort: t.sort,
+                ascending: t.asc,
+                per_page: t.per_page,
+                order: t.order.clone(),
+                widths: t.widths.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            },
+        );
+        crate::shell_ui::save(&s);
+    });
+}
+
+/// A valid left-to-right order for `n` columns: the saved one with unknown numbers
+/// dropped and new columns added at the end.
+fn column_order(saved: &[usize], n: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = saved.iter().copied().filter(|&i| i < n).collect();
+    order.dedup();
+    let mut seen = HashSet::new();
+    order.retain(|i| seen.insert(*i));
+    order.extend((0..n).filter(|i| !seen.contains(i)));
+    order
+}
+
+/// Where a column dropped at `x` lands, given the shown widths (spare width shared by the
+/// stretching columns, as the table lays them out).
+fn drop_index(widths: &[(f32, bool)], x: f32, table_width: f32) -> usize {
+    let content: f32 = widths.iter().map(|(w, _)| w + 10.0).sum::<f32>() + 20.0;
+    let stretchers = widths.iter().filter(|(_, s)| *s).count().max(1) as f32;
+    let extra = ((table_width - content) / stretchers).max(0.0);
+    let mut left = 11.0;
+    for (i, (w, s)) in widths.iter().enumerate() {
+        let right = left + w + if *s { extra } else { 0.0 } + 10.0;
+        if x < right {
+            return i;
+        }
+        left = right;
+    }
+    widths.len().saturating_sub(1)
 }
 
 #[derive(Default)]
@@ -195,7 +266,16 @@ fn page_buttons(page: usize, pages: usize) -> Vec<i32> {
 
 /// Sorts, pages and shows a table.
 fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, default_sort: i32) {
-    let mut st = with_p(|p| *p.tables.entry(tname.to_string()).or_insert(TState { sort: default_sort, ..Default::default() }));
+    let known = with_p(|p| p.tables.contains_key(tname));
+    if !known {
+        let loaded = load_table(tname, default_sort);
+        with_p(|p| p.tables.insert(tname.to_string(), loaded));
+    }
+    let mut st = with_p(|p| p.tables.get(tname).cloned()).unwrap_or_default();
+    let order = column_order(&st.order, cols.len());
+    let width_of = |i: usize| st.widths.get(&i).copied().unwrap_or(cols[i].width);
+    st.shown = order.clone();
+    st.shown_widths = order.iter().map(|&i| (width_of(i), cols[i].stretch)).collect();
     let sc = st.sort.max(0) as usize;
     if cols.get(sc).is_some_and(|c| c.sortable) {
         rows.sort_by(|a, b| {
@@ -206,22 +286,33 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
     let total = rows.len();
     let pages = total.div_ceil(st.per_page).max(1);
     st.page = st.page.clamp(1, pages);
-    with_p(|p| p.tables.insert(tname.to_string(), st));
+    with_p(|p| p.tables.insert(tname.to_string(), st.clone()));
     let start = (st.page - 1) * st.per_page;
     let shown: Vec<Row> = rows.into_iter().skip(start).take(st.per_page).collect();
     let payloads: Vec<Payload> = shown.iter().map(|r| r.payload.clone()).collect();
     with_p(|p| p.payloads.insert(tname.to_string(), payloads));
     let view = TableView {
         columns: ModelRc::new(VecModel::from(
-            cols.iter()
-                .map(|c| TableColumn { title: c.title.into(), width: c.width, stretch: c.stretch, sortable: c.sortable, align_right: c.right })
+            order
+                .iter()
+                .map(|&i| {
+                    let c = &cols[i];
+                    TableColumn { title: c.title.into(), width: width_of(i), stretch: c.stretch, sortable: c.sortable, align_right: c.right }
+                })
                 .collect::<Vec<_>>(),
         )),
         rows: ModelRc::new(VecModel::from(
-            shown.into_iter().map(|r| TableRow { cells: ModelRc::new(VecModel::from(r.cells)), dim: r.dim, header: false, collapsed: false }).collect::<Vec<_>>(),
+            shown
+                .into_iter()
+                .map(|r| {
+                    // Cells in the columns' order.
+                    let cells: Vec<TableCell> = if r.cells.len() == cols.len() { order.iter().map(|&i| r.cells[i].clone()).collect() } else { r.cells };
+                    TableRow { cells: ModelRc::new(VecModel::from(cells)), dim: r.dim, header: false, collapsed: false }
+                })
+                .collect::<Vec<_>>(),
         )),
-        content_width: cols.iter().map(|c| c.width + 10.0).sum::<f32>() + 20.0,
-        sort_column: st.sort,
+        content_width: order.iter().map(|&i| width_of(i) + 10.0).sum::<f32>() + 20.0,
+        sort_column: order.iter().position(|&i| i as i32 == st.sort).map(|p| p as i32).unwrap_or(-1),
         sort_ascending: st.asc,
         page: st.page as i32,
         pages: pages as i32,
@@ -1296,6 +1387,7 @@ pub fn start(ui: &MainWindow) {
     g.on_table_sort(move |table, c| {
         with_p(|p| {
             let s = p.tables.entry(table.to_string()).or_default();
+            let c = s.shown.get(c.max(0) as usize).map(|&i| i as i32).unwrap_or(c);
             if s.sort == c {
                 s.asc = !s.asc;
             } else {
@@ -1303,8 +1395,51 @@ pub fn start(ui: &MainWindow) {
                 s.asc = false;
             }
         });
+        save_table(&table);
         if let Some(ui) = weak.upgrade() {
             refresh(&ui);
+        }
+    });
+    // Column layout: resize and move (item 5), remembered per table.
+    let weak = ui.as_weak();
+    g.on_table_resize(move |table, c, w| {
+        with_p(|p| {
+            let s = p.tables.entry(table.to_string()).or_default();
+            let Some(&i) = s.shown.get(c.max(0) as usize) else { return };
+            if w < 0.0 {
+                s.widths.remove(&i);
+            } else {
+                s.widths.insert(i, w.round().max(30.0));
+            }
+        });
+        save_table(&table);
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    g.on_table_move(move |table, c, x, table_width| {
+        let moved = with_p(|p| {
+            let s = p.tables.entry(table.to_string()).or_default();
+            let from = c.max(0) as usize;
+            if from >= s.shown.len() {
+                return false;
+            }
+            let to = drop_index(&s.shown_widths, x, table_width);
+            if to == from {
+                return false;
+            }
+            let mut order = s.shown.clone();
+            let col = order.remove(from);
+            order.insert(to.min(order.len()), col);
+            s.order = order;
+            true
+        });
+        if moved {
+            save_table(&table);
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui);
+            }
         }
     });
     let weak = ui.as_weak();
@@ -1321,6 +1456,7 @@ pub fn start(ui: &MainWindow) {
             s.per_page = PER_PAGE.get(i.max(0) as usize).copied().unwrap_or(20);
             s.page = 1;
         });
+        save_table(&table);
         if let Some(ui) = weak.upgrade() {
             refresh(&ui);
         }
@@ -1339,6 +1475,8 @@ pub fn start(ui: &MainWindow) {
     g.on_table_cell(move |table, row, c| {
         let Some(ui) = weak.upgrade() else { return };
         let Some(p) = payload(&table, row) else { return };
+        // The column as the table defines it, wherever it's been moved to.
+        let c = with_p(|p| p.tables.get(table.as_str()).and_then(|s| s.shown.get(c.max(0) as usize).copied())).map(|i| i as i32).unwrap_or(c);
         cell_clicked(&ui, &table, c, p);
     });
     // Filters
@@ -1941,6 +2079,18 @@ fn remove_selected(ui: &MainWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn column_orders_and_drops() {
+        assert_eq!(column_order(&[], 3), [0, 1, 2]);
+        assert_eq!(column_order(&[2, 0, 9, 0], 3), [2, 0, 1]);
+        // 3 columns of 100, the middle one stretching; table 520 wide → 140 spare.
+        let w = [(100.0, false), (100.0, true), (100.0, false)];
+        assert_eq!(drop_index(&w, 50.0, 520.0), 0);
+        assert_eq!(drop_index(&w, 300.0, 520.0), 1);
+        assert_eq!(drop_index(&w, 480.0, 520.0), 2);
+        assert_eq!(drop_index(&w, 9999.0, 520.0), 2);
+    }
 
     #[test]
     fn pages_buttons() {

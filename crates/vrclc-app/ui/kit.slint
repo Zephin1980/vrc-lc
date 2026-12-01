@@ -650,8 +650,23 @@ export component Table inherits Rectangle {
     callback sort(int);
     callback row-clicked(int);
     callback cell-clicked(int, int);
+    // A column dragged to a new width; -1px puts it back to its usual width.
+    callback resize-column(int, length);
+    // A column dragged to x (in the scrolled content); the table's width for working out
+    // where the spare width went.
+    callback move-column(int, length, length);
     // Every column's width added up, so wide tables scroll sideways.
     in property <length> content-width;
+    // While dragging a column edge: which column and how far.
+    property <int> drag-col: -1;
+    property <length> drag-delta;
+    // While dragging a column header to move it.
+    property <int> moving-col: -1;
+    property <length> move-x;
+    property <bool> swallow-click;
+    pure function col-w(j: int) -> length {
+        return j == root.drag-col ? max(30px, root.columns[j].width + root.drag-delta) : root.columns[j].width;
+    }
     background: Theme.card;
     border-radius: Theme.radius;
     border-width: 1px;
@@ -670,10 +685,11 @@ export component Table inherits Rectangle {
             padding-left: 10px;
             padding-right: 10px;
             spacing: 10px;
-            for c[j] in root.columns: Rectangle {
-                min-width: c.width;
-                max-width: c.stretch ? 100000px : c.width;
+            for c[j] in root.columns: hc := Rectangle {
+                min-width: root.col-w(j);
+                max-width: c.stretch ? 100000px : root.col-w(j);
                 horizontal-stretch: c.stretch ? 1 : 0;
+                background: root.moving-col == j ? Theme.accent-bg : transparent;
                 HorizontalLayout {
                     spacing: 4px;
                     alignment: c.align-right ? end : start;
@@ -694,10 +710,59 @@ export component Table inherits Rectangle {
                         }
                     }
                 }
-                if c.sortable: TouchArea {
-                    mouse-cursor: pointer;
+                // Click to sort; drag sideways to move the column.
+                TouchArea {
+                    mouse-cursor: root.moving-col == j ? MouseCursor.grabbing : c.sortable ? MouseCursor.pointer : MouseCursor.default;
+                    moved => {
+                        if self.pressed && (root.moving-col == j || abs(self.mouse-x - self.pressed-x) > 6px) {
+                            root.moving-col = j;
+                            root.move-x = hc.x + self.mouse-x;
+                        }
+                    }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && root.moving-col == j {
+                            root.move-column(j, hc.x + self.mouse-x, sideways.viewport-width);
+                            root.moving-col = -1;
+                            root.swallow-click = true;
+                        }
+                    }
                     clicked => {
-                        root.sort(j);
+                        if root.swallow-click {
+                            root.swallow-click = false;
+                        } else if c.sortable {
+                            root.sort(j);
+                        }
+                    }
+                }
+                // Drag the right edge to resize; double-click it for the usual width.
+                Rectangle {
+                    x: parent.width + 1px;
+                    width: 8px;
+                    TouchArea {
+                        mouse-cursor: col-resize;
+                        moved => {
+                            if self.pressed {
+                                root.drag-col = j;
+                                root.drag-delta = self.mouse-x - self.pressed-x;
+                            }
+                        }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up && root.drag-col == j {
+                                root.resize-column(j, max(30px, c.width + root.drag-delta));
+                                root.drag-col = -1;
+                                root.drag-delta = 0;
+                            }
+                        }
+                        double-clicked => {
+                            root.resize-column(j, -1px);
+                        }
+                    }
+                    Rectangle {
+                        x: 3px;
+                        width: 1px;
+                        y: 8px;
+                        height: parent.height - 16px;
+                        background: Theme.border;
                     }
                 }
             }
@@ -722,8 +787,8 @@ export component Table inherits Rectangle {
                     padding-right: 10px;
                     spacing: 10px;
                     for c[j] in r.cells: Cell {
-                        min-width: r.header ? 0 : root.columns[j].width;
-                        max-width: r.header ? 100000px : root.columns[j].stretch ? 100000px : root.columns[j].width;
+                        min-width: r.header ? 0 : root.col-w(j);
+                        max-width: r.header ? 100000px : root.columns[j].stretch ? 100000px : root.col-w(j);
                         horizontal-stretch: r.header || root.columns[j].stretch ? 1 : 0;
                         cell: c;
                         dim: r.dim;
@@ -740,6 +805,14 @@ export component Table inherits Rectangle {
             }
         }
     }
+    }
+    // Where a moved column will land.
+    if root.moving-col >= 0: Rectangle {
+        x: root.move-x + sideways.viewport-x;
+        y: 4px;
+        width: 2px;
+        height: 30px;
+        background: Theme.accent;
     }
 }
 

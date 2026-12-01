@@ -69,6 +69,27 @@ pub struct Settings {
     pub friends_list: crate::friends_list::FriendsListSettings,
     pub window: WindowSettings,
     pub look: LookSettings,
+    /// Each table's sort, rows per page, column order and widths (UI-COMP-02).
+    pub tables: std::collections::BTreeMap<String, TableLayout>,
+}
+
+/// How you've arranged one table. Columns are numbered as the table defines them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TableLayout {
+    pub sort: i32,
+    pub ascending: bool,
+    pub per_page: usize,
+    /// Column numbers left to right; empty for the usual order.
+    pub order: Vec<usize>,
+    /// Widths you dragged columns to, by column number.
+    pub widths: std::collections::BTreeMap<String, f32>,
+}
+
+impl Default for TableLayout {
+    fn default() -> Self {
+        Self { sort: -1, ascending: false, per_page: 20, order: Vec::new(), widths: Default::default() }
+    }
 }
 
 /// Theme customization (spec phase 5): accent colour, background, corners.

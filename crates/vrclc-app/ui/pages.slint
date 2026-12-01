@@ -79,6 +79,9 @@ export struct PictureCard {
 }
 
 export global Pages {
+    // Column layout (item 5): new width (-1px = usual) / dropped at x in a table this wide.
+    callback table-resize(string, int, length);
+    callback table-move(string, int, length, length);
     // Tables, by name: "feed", "players", "friendlog", "friendlist", "moderation", "notifications".
     in-out property <TableView> feed;
     in-out property <TableView> players;
@@ -201,6 +204,12 @@ export component DataTable inherits VerticalLayout {
         }
         row-clicked(r) => {
             Pages.table-row(root.name, r);
+        }
+        resize-column(c, w) => {
+            Pages.table-resize(root.name, c, w);
+        }
+        move-column(c, x, w) => {
+            Pages.table-move(root.name, c, x, w);
         }
         cell-clicked(r, c) => {
             Pages.table-cell(root.name, r, c);

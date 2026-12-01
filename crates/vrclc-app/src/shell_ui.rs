@@ -44,7 +44,7 @@ fn with<R>(f: impl FnOnce(&mut Shell) -> R) -> Option<R> {
     SHELL.with(|s| s.borrow_mut().as_mut().map(f))
 }
 
-fn save(settings: &Settings) {
+pub(crate) fn save(settings: &Settings) {
     if let Some(path) = Settings::default_path() {
         if let Err(e) = settings.save(&path) {
             vrclc_core::applog::warn(&format!("couldn't save settings: {e}"));

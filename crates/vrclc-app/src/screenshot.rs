@@ -274,6 +274,24 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ui.invoke_apply_theme();
     ui.show()?;
 
+    // `--drag x1,y1,x2,y2`: press at the first point and move to the second without
+    // letting go, to see a column being resized or moved.
+    if let Some(d) = args.iter().position(|a| a == "--drag").and_then(|i| args.get(i + 1)) {
+        let v: Vec<f32> = d.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        if let [x1, y1, x2, y2] = v[..] {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            let win = ui.window();
+            let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+            slint::platform::update_timers_and_animations();
+            window.draw_if_needed(|_| {});
+            win.dispatch_event(WindowEvent::PointerMoved { position: at(x1, y1) });
+            win.dispatch_event(WindowEvent::PointerPressed { position: at(x1, y1), button: PointerEventButton::Left });
+            for k in 1..=10 {
+                let t = k as f32 / 10.0;
+                win.dispatch_event(WindowEvent::PointerMoved { position: at(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t) });
+            }
+        }
+    }
     let mut buffer = vec![PremultipliedRgbaColor::default(); (w * h) as usize];
     slint::platform::update_timers_and_animations();
     window.request_redraw();
