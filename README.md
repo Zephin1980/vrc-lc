@@ -4,7 +4,7 @@ A companion app for VRChat players on Linux. VRChat runs under Proton; VRC-LC re
 the game writes inside its Proton prefix and shows where you are, who is with you and what
 happened, without Wine, .NET or Electron.
 
-**Status: early development.** Working today:
+**Status: alpha.** Working today:
 
 - finds VRChat's Proton prefix and imports every game log into a local history database
   (VRChat deletes its own logs quickly), then follows the live log
@@ -17,15 +17,50 @@ happened, without Wine, .NET or Electron.
 - a SteamVR overlay: a wrist panel with your world and recent events, and pop-ups for invites
 - light, dark or system theme
 
-Still to come: screenshot metadata, image uploads, automation, exports, an activity heatmap,
-dashboards and more.
+Still to come: image uploads, translations, dashboards and more.
 
 ## Building
 
-You need Rust (stable) plus a few development packages. On Debian or Ubuntu:
+You need **Rust 1.92 or newer**, a C/C++ compiler, CMake and Clang (for the bundled OpenVR
+library), pkg-config and the fontconfig headers. The other libraries the window needs
+(Wayland, X11, xkbcommon, OpenGL) are loaded at run time, so no headers are needed for them.
+
+If your distro's Rust is older than 1.92 (Debian 13 ships 1.85), install it with
+[rustup](https://rustup.rs) instead:
 
 ```sh
-sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev cmake clang libclang-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**Arch Linux** (and Manjaro, EndeavourOS, CachyOS):
+
+```sh
+sudo pacman -S --needed base-devel git rust cmake clang pkgconf fontconfig
+```
+
+**Debian / Ubuntu** (and Mint, Pop!_OS), plus Rust from rustup:
+
+```sh
+sudo apt install build-essential git curl pkg-config cmake clang libclang-dev libfontconfig-dev
+```
+
+**Fedora**:
+
+```sh
+sudo dnf install gcc gcc-c++ make git rust cargo cmake clang clang-devel pkgconf-pkg-config fontconfig-devel
+```
+
+**openSUSE Tumbleweed**:
+
+```sh
+sudo zypper install gcc gcc-c++ make git rust cargo cmake clang clang-devel pkg-config fontconfig-devel
+```
+
+Then build and run:
+
+```sh
+git clone https://github.com/Zephin1980/vrc-lc.git
+cd vrc-lc
 cargo build --release && ./target/release/vrc-lc
 ```
 
@@ -40,7 +75,18 @@ without VR.
 needed: both programs go into `~/.local/bin`, and an app-menu entry and icon are added
 (set `PREFIX` to install elsewhere). Run it again after pulling changes to update.
 `packaging/install.sh --uninstall` removes it and keeps your settings and history.
-The icon is a placeholder.
+
+### Packages
+
+Ready-made packages are on the [Releases](https://github.com/Zephin1980/vrc-lc/releases) page.
+To build them yourself (each puts its file in `dist/`):
+
+| Package | Script | Also needs |
+|---|---|---|
+| Debian `.deb` | `packaging/deb/build-deb.sh` | `dpkg-dev`; run on the oldest Debian/Ubuntu you want to support |
+| Arch `.pkg.tar.zst` | `packaging/arch/build-pkg.sh` | Docker or Podman (builds in an Arch container). On Arch you can instead run `makepkg -si` in `packaging/arch` with a `git archive` tarball next to the PKGBUILD |
+| AppImage | `packaging/appimage/build-appimage.sh` | `curl` (downloads appimagetool once) |
+| Flatpak bundle | `packaging/flatpak/build-flatpak.sh` | `flatpak` and `flatpak-builder` (installs the freedesktop 25.08 SDK for your user once) |
 
 `cargo run -p vrclc-core --example summary` prints what VRC-LC reads from your logs in the
 terminal. `vrc-lc --screenshot out.png [--tab N] [--dark]` renders the window offscreen with
