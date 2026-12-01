@@ -186,6 +186,9 @@ export struct ProfileView {
     top-worlds: [Tile],
     top-rows: int,
     // Your own profile (UI-OWN-01)
+    // "None" then your groups; the index of the one you show.
+    rep-choices: [string],
+    rep-index: int,
     own-cloning: bool,
     own-booping: bool,
     own-mutuals: bool,
@@ -286,6 +289,8 @@ export struct GroupView {
     stats: string,
     description: string,
     representing: bool,
+    // You're a member (so you can show it on your profile).
+    is-member: bool,
     posts: [ResultRow],
     members: [RichRow],
     more-members: bool,

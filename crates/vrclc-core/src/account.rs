@@ -630,6 +630,9 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                     if let Ok(list) = st.api.my_groups(&me).await {
                         send(Update::MyGroups(list));
                     }
+                    // Your profile's Represented Group card.
+                    let group = st.api.represented_group(&me).await.ok().flatten();
+                    send(Update::Represented { user_id: me, group });
                 }
             }
             Err(e) => report(st, e, "Couldn't change which group you represent", send).await,

@@ -136,7 +136,14 @@ fn load(ui: &MainWindow, nav: &Nav) {
     ui.global::<Details>().set_kind(kind);
     refresh(ui);
     match nav {
-        Nav::Person { id, .. } => send(Command::LoadUser { user_id: id.clone() }),
+        Nav::Person { id, .. } => {
+            // Your own profile offers your groups to show on it.
+            let need_groups = with_state(|st| st.my_groups.is_empty() && st.me.as_ref().is_some_and(|m| m.id == *id)).unwrap_or(false);
+            if need_groups {
+                send(Command::LoadMyGroups);
+            }
+            send(Command::LoadUser { user_id: id.clone() });
+        }
         Nav::World { id, .. } => send(Command::LoadWorld { world_id: id.clone() }),
         Nav::Group { id, .. } => send(Command::LoadGroup { group_id: id.clone() }),
         Nav::Avatar { id, .. } => {
@@ -630,6 +637,19 @@ pub fn connect(ui: &MainWindow) {
         }
         if !page_changes.is_empty() {
             send(Command::UpdatePublicProfile { changes: serde_json::Value::Object(page_changes) });
+        }
+    });
+    d.on_own_represent(|i| {
+        let (current, chosen) = with_state(|st| {
+            let current = st.my_groups.iter().find(|g| g.is_representing).map(|g| g.group_id.clone());
+            let chosen = (i > 0).then(|| st.my_groups.get(i as usize - 1).map(|g| g.group_id.clone())).flatten();
+            (current, chosen)
+        })
+        .unwrap_or_default();
+        match (chosen, current) {
+            (Some(group_id), current) if current.as_ref() != Some(&group_id) => send(Command::RepresentGroup { group_id, on: true }),
+            (None, Some(group_id)) => send(Command::RepresentGroup { group_id, on: false }),
+            _ => {}
         }
     });
     let weak = ui.as_weak();
@@ -1407,7 +1427,12 @@ fn own_fields(st: &UiState, is_me: bool) -> ProfileView {
         .or_else(|| me.home_location.starts_with("wrld_").then(|| me.home_location.clone()))
         .map(|id| st.world_briefs.get(&id).map(|w| w.name.clone()).unwrap_or(id))
         .unwrap_or_default();
+    let mut rep_choices: Vec<SharedString> = vec!["None".into()];
+    rep_choices.extend(st.my_groups.iter().map(|g| SharedString::from(g.name.as_str())));
+    let rep_index = st.my_groups.iter().position(|g| g.is_representing).map(|i| i as i32 + 1).unwrap_or(0);
     ProfileView {
+        rep_choices: ModelRc::new(VecModel::from(rep_choices)),
+        rep_index,
         own_cloning: me.allow_avatar_copying,
         own_booping: me.is_booping_enabled,
         own_mutuals: !me.has_shared_connections_opt_out,
@@ -1633,6 +1658,7 @@ fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Vec<crate::li
         stats: format!("{} members · {} online now", thousands(g.member_count as u64), thousands(g.online_member_count as u64)).into(),
         description: g.description.clone().into(),
         representing: mine.is_some_and(|m| m.is_representing),
+        is_member: mine.is_some(),
         posts: ModelRc::new(VecModel::from(posts)),
         more_members: st.more_members,
         can_moderate: d.bans.is_some(),

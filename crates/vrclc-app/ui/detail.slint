@@ -532,6 +532,22 @@ component PersonLeft inherits VerticalLayout {
             }
         }
     }
+    // Your own: choose which group your profile shows (UI-OWN-01).
+    if root.p.is-me: Card {
+        title: "SHOW ON MY PROFILE";
+        Select {
+            model: root.p.rep-choices;
+            current-index: root.p.rep-index;
+            selected(i) => {
+                Details.own-represent(i);
+            }
+        }
+        if root.p.rep-choices.length <= 1: Text {
+            text: "Your groups are still loading.";
+            color: Theme.text-faint;
+            font-size: 11.5px;
+        }
+    }
     if root.p.has-group: Card {
         title: "REPRESENTED GROUP";
         TouchArea {
@@ -1278,7 +1294,7 @@ component GroupLeft inherits VerticalLayout {
                 ChipRow {
                     chips: root.g.chips;
                 }
-                HorizontalLayout {
+                if root.g.is-member: HorizontalLayout {
                     alignment: start;
                     KButton {
                         text: root.g.representing ? "Stop showing on my profile" : "Show on my profile";
@@ -1370,6 +1386,8 @@ export global Details {
     // pronouns, bio, links (one per line), languages (codes)
     callback own-save(string, string, string, string);
     callback own-home-here();
+    // Index into rep-choices: 0 none, then your groups.
+    callback own-represent(int);
     // The "…" menu
     in-out property <bool> menu-open;
     in-out property <[string]> menu-items;
