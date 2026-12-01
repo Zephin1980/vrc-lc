@@ -772,8 +772,15 @@ pub fn refresh(ui: &MainWindow) {
             g.set_world(view);
         }
         Nav::Group { .. } => {
-            let view = with_state(|st| group_view(st, &mut wanted)).unwrap_or_default();
-            g.set_group(view);
+            // The member lists go through set_list, which needs the state itself, so they
+            // are filled in after the state is let go.
+            if let Some((mut view, members, bans)) = with_state(|st| group_view(st, &mut wanted)) {
+                view.members = set_list("group-members", members);
+                view.bans = set_list("group-bans", bans);
+                g.set_group(view);
+            } else {
+                g.set_group(GroupView::default());
+            }
         }
         Nav::Avatar { .. } => {
             let view = with_state(|st| avatar_view(st, &mut wanted)).unwrap_or_default();
@@ -1492,8 +1499,9 @@ fn world_view(st: &mut UiState, wanted: &mut Vec<Want>) -> WorldView {
     }
 }
 
-fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
-    let Some(d) = &st.group else { return GroupView::default() };
+/// The group's view plus its member and ban rows (turned into lists by the caller).
+fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Vec<crate::lists::Item>, Vec<crate::lists::Item>) {
+    let Some(d) = &st.group else { return (GroupView::default(), Vec::new(), Vec::new()) };
     let g = &d.group;
     let mine = st.my_groups.iter().find(|m| m.group_id == g.id);
     let banner_url = if g.banner_url.is_empty() { mine.map(|m| m.banner_url.clone()).unwrap_or_default() } else { g.banner_url.clone() };
@@ -1575,10 +1583,9 @@ fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
     for b in &mut bans {
         b.row.action = "Unban".into();
     }
-    let members = set_list("group-members", member_items(&d.members, "Joined"));
-    let bans = set_list("group-bans", bans);
+    let member_rows = member_items(&d.members, "Joined");
     let tab = with_d(|dd| dd.tab);
-    GroupView {
+    let view = GroupView {
         open: true,
         name: g.name.clone().into(),
         code: format!("{}.{}", g.short_code, g.discriminator).into(),
@@ -1586,10 +1593,10 @@ fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
         description: g.description.clone().into(),
         representing: mine.is_some_and(|m| m.is_representing),
         posts: ModelRc::new(VecModel::from(posts)),
-        members,
         more_members: st.more_members,
         can_moderate: d.bans.is_some(),
-        bans,
+        members: Default::default(),
+        bans: Default::default(),
         has_banner: banner.is_some(),
         banner: banner.unwrap_or_default(),
         has_icon: icon.is_some(),
@@ -1607,7 +1614,8 @@ fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
         photos: ModelRc::new(VecModel::from(photos)),
         photo_rows,
         json: ModelRc::new(VecModel::from(if tab == JSON { json_rows(Some(&d.json).filter(|j| !j.is_null())) } else { Vec::new() })),
-    }
+    };
+    (view, member_rows, bans)
 }
 
 fn avatar_view(st: &UiState, wanted: &mut Vec<Want>) -> AvatarView {
