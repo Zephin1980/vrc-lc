@@ -1,5 +1,5 @@
-import { Button, ListView, VerticalBox } from "std-widgets.slint";
-import { FriendRow, ProfileView, StatusDot } from "common.slint";
+import { Button, CheckBox, ListView, VerticalBox } from "std-widgets.slint";
+import { Avatar, FriendRow, ProfileView } from "common.slint";
 import { ProfilePanel } from "profile.slint";
 
 export component FriendsPage inherits HorizontalLayout {
@@ -7,8 +7,14 @@ export component FriendsPage inherits HorizontalLayout {
     in property <bool> signed-in;
     in property <[FriendRow]> friends;
     in property <ProfileView> profile;
+    in-out property <bool> group-favorites;
+    in-out property <bool> group-by-status;
+    in-out property <bool> show-offline;
+    callback list-options-changed();
+    callback toggle-section(string);
     callback refresh();
     callback friend-clicked(int);
+    callback open-link(int);
     callback join();
     in property <[string]> invite-messages;
     in property <[string]> request-messages;
@@ -38,28 +44,85 @@ export component FriendsPage inherits HorizontalLayout {
                 }
             }
         }
+        HorizontalLayout {
+            spacing: 16px;
+            alignment: start;
+            CheckBox {
+                text: "Favorite groups";
+                checked <=> root.group-favorites;
+                toggled => {
+                    root.list-options-changed();
+                }
+            }
+            CheckBox {
+                text: "Group by status";
+                checked <=> root.group-by-status;
+                toggled => {
+                    root.list-options-changed();
+                }
+            }
+            CheckBox {
+                text: "Show offline";
+                checked <=> root.show-offline;
+                toggled => {
+                    root.list-options-changed();
+                }
+            }
+        }
         ListView {
             vertical-stretch: 1;
-            for f[i] in root.friends: TouchArea {
-                height: row.preferred-height;
+            for f in root.friends: TouchArea {
+                height: f.header ? 30px : row.preferred-height;
                 clicked => {
-                    root.friend-clicked(i);
+                    if f.header {
+                        root.toggle-section(f.key);
+                    } else {
+                        root.friend-clicked(f.index);
+                    }
                 }
                 Rectangle {
                     background: parent.has-hover ? #8882 : transparent;
                     border-radius: 4px;
                 }
+                if f.header: HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 6px;
+                    Text {
+                        text: f.collapsed ? "▸" : "▾";
+                        vertical-alignment: center;
+                        width: 12px;
+                    }
+                    Text {
+                        text: f.name;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: f.count;
+                        opacity: 0.7;
+                        vertical-alignment: center;
+                    }
+                }
                 row := HorizontalLayout {
-                    padding: 6px;
+                    visible: !f.header;
+                    padding: 5px;
+                    padding-left: 18px;
                     spacing: 10px;
                     VerticalLayout {
                         alignment: center;
-                        StatusDot {
+                        Avatar {
+                            icon: f.icon;
+                            has-icon: f.has-icon;
+                            initial: f.initial;
                             status: f.status;
                         }
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
+                        alignment: center;
                         Text {
                             text: f.name;
                             font-weight: f.in-game ? 600 : 400;
@@ -93,6 +156,9 @@ export component FriendsPage inherits HorizontalLayout {
         }
         save-note(n) => {
             root.save-note(n);
+        }
+        open-link(i) => {
+            root.open-link(i);
         }
         close => {
             root.close-profile();

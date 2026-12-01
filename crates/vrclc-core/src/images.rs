@@ -1,0 +1,244 @@
+//! Pictures from VRChat (profile icons, avatar and world thumbnails), downloaded once
+//! and kept small on disk in `$XDG_CACHE_HOME/vrc-lc/images/`.
+//!
+//! Pictures are fetched one at a time on their own queue, apart from API requests, so a
+//! long friends list never holds up anything else. Only VRChat's own servers are asked.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::Url;
+use tokio::sync::mpsc;
+
+/// Pause between downloads, to stay polite.
+const SPACING: Duration = Duration::from_millis(150);
+/// Pictures bigger than this are refused.
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Cached pictures older than this are deleted at startup (pictures change URL when
+/// their owner changes them, so old files would only pile up).
+const CACHE_DAYS: u64 = 30;
+
+/// A decoded picture, RGBA8, at most the requested size on its longer side.
+#[derive(Clone, PartialEq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({}x{})", self.width, self.height)
+    }
+}
+
+/// One picture to fetch.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PictureRequest {
+    pub url: String,
+    /// Longest side in pixels.
+    pub size: u32,
+}
+
+/// A finished request; `picture` is `None` if it couldn't be loaded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureResult {
+    pub request: PictureRequest,
+    pub picture: Option<Arc<Picture>>,
+}
+
+pub fn default_cache_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    Some(base.join("vrc-lc/images"))
+}
+
+/// Downloads pictures with the signed-in session (VRChat's file links need it).
+pub struct PictureFetcher {
+    pub(crate) http: reqwest::Client,
+    /// The API's host; also allowed (it serves `/file/…` and `/image/…` links).
+    pub(crate) api_host: String,
+    pub(crate) cache_dir: Option<PathBuf>,
+}
+
+impl PictureFetcher {
+    /// Only VRChat's servers, over HTTPS (or the API's own host, for tests).
+    fn allowed(&self, url: &Url) -> bool {
+        let Some(host) = url.host_str() else { return false };
+        if host == self.api_host {
+            return true;
+        }
+        let vrchat = ["vrchat.cloud", "vrchat.com"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")));
+        url.scheme() == "https" && vrchat
+    }
+
+    fn cache_path(&self, req: &PictureRequest) -> Option<PathBuf> {
+        Some(self.cache_dir.as_ref()?.join(format!("{:016x}-{}.png", fnv1a(req.url.as_bytes()), req.size)))
+    }
+
+    /// The picture, from the cache or downloaded. The flag says whether it was downloaded.
+    pub async fn get(&self, req: &PictureRequest) -> Result<(Picture, bool), String> {
+        let cached = self.cache_path(req);
+        if let Some(path) = cached.clone().filter(|p| p.is_file()) {
+            let pic = tokio::task::spawn_blocking(move || decode_file(&path)).await.map_err(|e| e.to_string())?;
+            if let Ok(pic) = pic {
+                return Ok((pic, false));
+            }
+        }
+        let url = Url::parse(&req.url).map_err(|e| format!("bad picture link: {e}"))?;
+        if !self.allowed(&url) {
+            return Err(format!("not a VRChat picture link: {}", url.host_str().unwrap_or("")));
+        }
+        let resp = self.http.get(url).send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status().as_u16()));
+        }
+        if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
+            return Err("picture too big".into());
+        }
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_BYTES {
+            return Err("picture too big".into());
+        }
+        let size = req.size;
+        tokio::task::spawn_blocking(move || {
+            let pic = decode_and_shrink(&bytes, size)?;
+            if let Some(path) = cached {
+                // Best effort: a missing cache only costs a download.
+                let _ = save_png(&path, &pic);
+            }
+            Ok((pic, true))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+/// Fetches requests as they arrive; `urgent` ones (`true`) jump the queue.
+pub async fn run_fetcher(fetcher: PictureFetcher, mut requests: mpsc::UnboundedReceiver<(PictureRequest, bool)>, done: mpsc::UnboundedSender<PictureResult>) {
+    if let Some(dir) = fetcher.cache_dir.clone() {
+        tokio::task::spawn_blocking(move || prune(&dir));
+    }
+    let mut queue: VecDeque<PictureRequest> = VecDeque::new();
+    let mut failures = 0u32;
+    loop {
+        while let Ok((req, urgent)) = requests.try_recv() {
+            if urgent { queue.push_front(req) } else { queue.push_back(req) }
+        }
+        let req = match queue.pop_front() {
+            Some(r) => r,
+            None => match requests.recv().await {
+                Some((r, _)) => r,
+                None => return,
+            },
+        };
+        let (picture, downloaded) = match fetcher.get(&req).await {
+            Ok((p, d)) => (Some(Arc::new(p)), d),
+            Err(e) => {
+                // A few are enough to see what's wrong; don't flood the log.
+                failures += 1;
+                if failures <= 5 {
+                    crate::applog::warn(&format!("picture {}: {e}", req.url));
+                }
+                (None, true)
+            }
+        };
+        if done.send(PictureResult { request: req, picture }).is_err() {
+            return;
+        }
+        if downloaded {
+            tokio::time::sleep(SPACING).await;
+        }
+    }
+}
+
+fn decode_file(path: &Path) -> Result<Picture, String> {
+    let img = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    Ok(Picture { width: img.width(), height: img.height(), rgba: img.into_raw() })
+}
+
+fn decode_and_shrink(bytes: &[u8], size: u32) -> Result<Picture, String> {
+    let mut img = image::load_from_memory(bytes).map_err(|e| format!("can't read picture: {e}"))?;
+    if img.width() > size || img.height() > size {
+        img = img.resize(size, size, image::imageops::FilterType::Triangle);
+    }
+    let img = img.to_rgba8();
+    Ok(Picture { width: img.width(), height: img.height(), rgba: img.into_raw() })
+}
+
+fn save_png(path: &Path, pic: &Picture) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("tmp");
+    image::save_buffer_with_format(&tmp, &pic.rgba, pic.width, pic.height, image::ColorType::Rgba8, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn prune(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let max_age = Duration::from_secs(CACHE_DAYS * 24 * 3600);
+    for e in entries.filter_map(|e| e.ok()) {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > max_age);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// A stable hash for cache file names (std's hasher may change between Rust versions).
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]));
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    }
+
+    #[tokio::test]
+    async fn downloads_shrinks_and_caches() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/image/file_x/1/256"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(png_bytes(400, 200)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = std::env::temp_dir().join(format!("vrclc-pictures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let host = Url::parse(&server.uri()).unwrap().host_str().unwrap().to_string();
+        let f = PictureFetcher { http: reqwest::Client::new(), api_host: host, cache_dir: Some(dir.clone()) };
+        let req = PictureRequest { url: format!("{}/api/1/image/file_x/1/256", server.uri()), size: 100 };
+        let (pic, downloaded) = f.get(&req).await.unwrap();
+        assert!(downloaded);
+        assert_eq!((pic.width, pic.height), (100, 50));
+        // Second time from disk; the server expects only one request.
+        let (again, downloaded) = f.get(&req).await.unwrap();
+        assert!(!downloaded);
+        assert_eq!(again, pic);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_other_hosts() {
+        let f = PictureFetcher { http: reqwest::Client::new(), api_host: "api.vrchat.cloud".into(), cache_dir: None };
+        let req = |u: &str| PictureRequest { url: u.into(), size: 64 };
+        assert!(f.get(&req("https://example.com/a.png")).await.unwrap_err().contains("not a VRChat"));
+        assert!(f.get(&req("http://files.vrchat.cloud/a.png")).await.unwrap_err().contains("not a VRChat"));
+        assert!(f.allowed(&Url::parse("https://files.vrchat.cloud/a.png").unwrap()));
+        assert!(!f.allowed(&Url::parse("https://evilvrchat.cloud/a.png").unwrap()));
+    }
+}

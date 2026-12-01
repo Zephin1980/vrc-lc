@@ -53,13 +53,62 @@ pub struct LimitedUser {
     /// `wrld_…:instance`, or a word such as `offline`, `private` or `traveling`.
     pub location: String,
     pub current_avatar_thumbnail_image_url: String,
+    pub current_avatar_image_url: String,
+    /// A VRChat+ icon, shown instead of the avatar picture when set.
+    pub user_icon: String,
+    /// A VRChat+ profile picture, shown instead of the avatar picture when set.
+    pub profile_pic_override: String,
+    pub profile_pic_override_thumbnail: String,
     pub last_platform: String,
-    /// Includes trust-rank tags such as `system_trust_known`.
+    /// Where they're signed in right now: `web`, `standalonewindows`, `android`, `ios`…
+    pub platform: String,
+    /// Includes trust-rank tags such as `system_trust_known`, and `language_…` tags.
     pub tags: Vec<String>,
     pub is_friend: bool,
+    // Only in a full profile (`GET /users/{id}`).
+    pub pronouns: String,
+    pub bio_links: Vec<String>,
+    /// `YYYY-MM-DD`.
+    pub date_joined: String,
+    /// ISO 8601 times; empty when hidden.
+    pub last_login: String,
+    pub last_activity: String,
 }
 
 impl LimitedUser {
+    /// The small picture VRChat shows next to the name: icon, profile picture, or avatar.
+    pub fn icon_url(&self) -> &str {
+        [&self.user_icon, &self.profile_pic_override_thumbnail, &self.profile_pic_override, &self.current_avatar_thumbnail_image_url]
+            .into_iter()
+            .find(|u| !u.is_empty())
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    /// The big picture for a profile: profile picture, else avatar picture.
+    pub fn picture_url(&self) -> &str {
+        [&self.profile_pic_override, &self.current_avatar_image_url, &self.current_avatar_thumbnail_image_url]
+            .into_iter()
+            .find(|u| !u.is_empty())
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    /// Where someone who's online but not in VRChat is, in words.
+    pub fn platform_name(&self) -> &'static str {
+        match self.platform.as_str() {
+            "web" | "" => "Website",
+            "android" => "Mobile app (Android)",
+            "ios" => "Mobile app (iPhone)",
+            _ => "Another platform",
+        }
+    }
+
+    /// Spoken languages from `language_eng`-style tags, as VRChat's three-letter codes.
+    pub fn languages(&self) -> Vec<&str> {
+        self.tags.iter().filter_map(|t| t.strip_prefix("language_")).collect()
+    }
+
     /// The trust rank shown on profiles, from the user's tags.
     pub fn trust_rank(&self) -> &'static str {
         let has = |t: &str| self.tags.iter().any(|x| x == t);

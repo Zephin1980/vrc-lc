@@ -3,13 +3,14 @@
 //! never freeze the window; its updates are applied here on the UI thread.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
 use vrclc_core::account::{self, AccountConfig, Command, FavoritesView, FriendView, GroupDetail, Update};
 use vrclc_core::api::{
@@ -17,7 +18,9 @@ use vrclc_core::api::{
     TwoFactorMethod, World, user_ids_in,
 };
 use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
-use vrclc_core::friends::{FriendChange, Presence};
+use vrclc_core::friends::{Friend, FriendChange, Presence};
+use vrclc_core::friends_list::{self, FavoriteGroupInfo};
+use vrclc_core::images::{PictureRequest, PictureResult};
 use vrclc_core::notify::notices_for;
 use vrclc_core::pipeline::Notification;
 use vrclc_core::process::vrchat_running;
@@ -26,6 +29,10 @@ use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
 use crate::{EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, WorldView};
+
+/// Pixel sizes pictures are fetched at: list icons, and the profile panel's picture.
+const ICON_PX: u32 = 96;
+const PICTURE_PX: u32 = 640;
 
 /// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
@@ -68,6 +75,16 @@ struct UiState {
     /// Newest first.
     friend_log: Vec<EventRow>,
     toast_timer: Timer,
+    /// Loaded pictures, by `picture_key`.
+    pictures: HashMap<String, slint::Image>,
+    /// The friends list as shown, updated in place when pictures arrive.
+    friend_rows: Rc<VecModel<FriendRow>>,
+    /// Which friend rows show which icon URL.
+    icon_rows: HashMap<String, Vec<usize>>,
+}
+
+fn picture_key(url: &str, size: u32) -> String {
+    format!("{size}:{url}")
 }
 
 thread_local! {
@@ -142,7 +159,17 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         feed: Vec::new(),
         friend_log: Vec::new(),
         toast_timer: Timer::default(),
+        pictures: HashMap::new(),
+        friend_rows: Rc::new(VecModel::default()),
+        icon_rows: HashMap::new(),
     };
+    {
+        let l = state.settings.lock().unwrap().friends_list.clone();
+        ui.set_friends_group_favorites(l.favorite_groups);
+        ui.set_friends_group_by_status(l.by_status);
+        ui.set_friends_show_offline(l.show_offline);
+    }
+    ui.set_friends(ModelRc::from(state.friend_rows.clone()));
     STATE.with(|s| *s.borrow_mut() = Some(state));
     load_saved(ui);
     show_presets(ui);
@@ -234,10 +261,46 @@ fn connect_callbacks(ui: &MainWindow) {
                     world_name: v.world_name.clone(),
                     is_friend: true,
                 });
+                // The list has the basics; the full profile adds links, pronouns, dates.
+                let _ = st.tx.try_send(Command::LoadUser { user_id: v.friend.user.id.clone() });
             }
         });
         ui.set_profile_source(0);
         show_profile(&ui);
+    });
+    let weak = ui.as_weak();
+    ui.on_friends_list_options_changed(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        with_state(|st| {
+            let mut s = st.settings.lock().unwrap();
+            s.friends_list.favorite_groups = ui.get_friends_group_favorites();
+            s.friends_list.by_status = ui.get_friends_group_by_status();
+            s.friends_list.show_offline = ui.get_friends_show_offline();
+            save_settings(&s);
+        });
+        show_friends(&ui);
+    });
+    let weak = ui.as_weak();
+    ui.on_friends_toggle_section(move |key| {
+        let Some(ui) = weak.upgrade() else { return };
+        with_state(|st| {
+            let mut s = st.settings.lock().unwrap();
+            let collapsed = &mut s.friends_list.collapsed;
+            match collapsed.iter().position(|k| k == key.as_str()) {
+                Some(i) => {
+                    collapsed.remove(i);
+                }
+                None => collapsed.push(key.to_string()),
+            }
+            save_settings(&s);
+        });
+        show_friends(&ui);
+    });
+    ui.on_profile_open_link(|i| {
+        let link = with_state(|st| st.profile.as_ref().and_then(|p| p.user.bio_links.get(i.max(0) as usize).cloned())).flatten();
+        if let Some(link) = link {
+            open_in_browser(&link);
+        }
     });
     let weak = ui.as_weak();
     ui.on_person_clicked(move |i| {
@@ -886,7 +949,6 @@ fn apply(ui: &MainWindow, update: Update) {
         }
         Update::Done(text) => toast(ui, &text),
         Update::Friends(list) => {
-            show_friends(ui, &list);
             with_state(|st| {
                 // Keep an open friend profile in step with the list.
                 if let Some(p) = st.profile.as_mut().filter(|p| p.is_friend) {
@@ -898,8 +960,10 @@ fn apply(ui: &MainWindow, update: Update) {
                 }
                 st.friends = list;
             });
+            show_friends(ui);
             show_profile(ui);
         }
+        Update::Picture(result) => show_picture(ui, result),
         Update::FriendChange { time, change } => push_feed(ui, time, describe_change(&change)),
         Update::Notification(n) => {
             let world = n.details.get("worldName").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -970,6 +1034,7 @@ fn apply(ui: &MainWindow, update: Update) {
         Update::Favorites(favs) => {
             with_state(|st| st.favorites = *favs);
             show_favorites(ui);
+            show_friends(ui);
             show_profile(ui);
             show_world(ui);
         }
@@ -1110,6 +1175,7 @@ fn joinable_location(p: &ProfileSubject) -> Option<String> {
 }
 
 fn show_profile(ui: &MainWindow) {
+    let mut wanted = None;
     let view = with_state(|st| {
         let Some(p) = &st.profile else { return ProfileView::default() };
         let u = &p.user;
@@ -1154,8 +1220,33 @@ fn show_profile(ui: &MainWindow) {
                 format!("Most often online on {day} around {h:02}:00")
             })
             .unwrap_or_default();
+        let picture_url = u.picture_url();
+        let picture = st.pictures.get(&picture_key(picture_url, PICTURE_PX)).cloned();
+        if picture.is_none() && !picture_url.is_empty() {
+            wanted = Some(PictureRequest { url: picture_url.to_string(), size: PICTURE_PX });
+        }
+        let mut facts = Vec::new();
+        if let Ok(d) = chrono::NaiveDate::parse_from_str(&u.date_joined, "%Y-%m-%d") {
+            facts.push(format!("Joined {}", d.format("%b %-d, %Y")));
+        }
+        if matches!(p.presence, Some(Presence::Offline) | None) {
+            if let Ok(t) = chrono::DateTime::parse_from_rfc3339(&u.last_login) {
+                facts.push(format!("Last online {}", t.with_timezone(&Local).format("%b %-d, %Y")));
+            }
+        }
+        if let Some(platform) = platform_words(&u.last_platform) {
+            facts.push(format!("Plays on {platform}"));
+        }
+        let languages: Vec<&str> = u.languages().into_iter().map(language_name).collect();
+        let links: Vec<SharedString> = u.bio_links.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim().into()).collect();
         ProfileView {
             open: true,
+            has_picture: picture.is_some(),
+            picture: picture.unwrap_or_default(),
+            pronouns: u.pronouns.clone().into(),
+            languages: languages.join(", ").into(),
+            facts: facts.join(" · ").into(),
+            links: ModelRc::new(VecModel::from(links)),
             name: u.display_name.clone().into(),
             status: status.into(),
             status_label: status_label.into(),
@@ -1176,6 +1267,58 @@ fn show_profile(ui: &MainWindow) {
     })
     .unwrap_or_default();
     ui.set_profile(view);
+    if let Some(req) = wanted {
+        send(Command::LoadPictures { requests: vec![req], urgent: true });
+    }
+}
+
+/// The platform someone last played on, in words.
+fn platform_words(platform: &str) -> Option<&'static str> {
+    match platform {
+        "standalonewindows" => Some("PC"),
+        "android" => Some("Android or Quest"),
+        "ios" => Some("iPhone or iPad"),
+        _ => None,
+    }
+}
+
+/// VRChat's three-letter language tags in words.
+fn language_name(code: &str) -> &str {
+    match code {
+        "eng" => "English",
+        "jpn" => "Japanese",
+        "kor" => "Korean",
+        "zho" => "Chinese",
+        "deu" => "German",
+        "fra" => "French",
+        "spa" => "Spanish",
+        "por" => "Portuguese",
+        "ita" => "Italian",
+        "nld" => "Dutch",
+        "rus" => "Russian",
+        "ukr" => "Ukrainian",
+        "pol" => "Polish",
+        "swe" => "Swedish",
+        "nor" => "Norwegian",
+        "dan" => "Danish",
+        "fin" => "Finnish",
+        "tur" => "Turkish",
+        "ara" => "Arabic",
+        "heb" => "Hebrew",
+        "tha" => "Thai",
+        "vie" => "Vietnamese",
+        "ind" => "Indonesian",
+        "msa" => "Malay",
+        "fil" | "tgl" => "Filipino",
+        "hin" => "Hindi",
+        "ase" => "American Sign Language",
+        "bfi" => "British Sign Language",
+        "dse" => "Dutch Sign Language",
+        "fsl" => "French Sign Language",
+        "jsl" => "Japanese Sign Language",
+        "kvk" => "Korean Sign Language",
+        other => other,
+    }
 }
 
 fn describe_notification(n: &Notification) -> String {
@@ -1293,27 +1436,143 @@ fn place_text(location: &str, world_name: Option<&str>) -> String {
     }
 }
 
-fn show_friends(ui: &MainWindow, list: &[FriendView]) {
-    let in_game = list.iter().filter(|v| matches!(v.friend.presence, Presence::InGame { .. })).count();
-    let website = list.iter().filter(|v| v.friend.presence == Presence::Website).count();
-    ui.set_friends_summary(format!("{} friends · {in_game} in game · {website} on the website", list.len()).into());
-    let rows: Vec<FriendRow> = list
-        .iter()
-        .map(|v| {
-            let f = &v.friend;
-            let (place, status, in_game) = match &f.presence {
-                Presence::InGame { location } => (place_text(location, v.world_name.as_deref()), f.user.status.clone(), true),
-                Presence::Website => ("On the website".to_string(), f.user.status.clone(), false),
-                Presence::Offline => ("Offline".to_string(), "offline".to_string(), false),
-            };
-            FriendRow {
-                name: f.user.display_name.clone().into(),
-                status: status.into(),
-                place: place.into(),
-                note: f.user.status_description.clone().into(),
-                in_game,
+fn show_friends(ui: &MainWindow) {
+    let Some((summary, wanted)) = with_state(|st| {
+        let list = &st.friends;
+        let in_game = list.iter().filter(|v| matches!(v.friend.presence, Presence::InGame { .. })).count();
+        let website = list.iter().filter(|v| v.friend.presence == Presence::Website).count();
+        let summary = format!("{} friends · {in_game} in VRChat · {website} on another platform", list.len());
+
+        let settings = st.settings.lock().unwrap().friends_list.clone();
+        let favorites: Vec<FavoriteGroupInfo> = st
+            .favorites
+            .groups
+            .iter()
+            .filter(|g| g.kind == "friend")
+            .map(|g| FavoriteGroupInfo {
+                name: g.name.clone(),
+                title: if g.display_name.is_empty() { g.name.clone() } else { g.display_name.clone() },
+                members: st.favorites.friends.iter().filter(|f| f.tags.contains(&g.name)).map(|f| f.favorite_id.clone()).collect(),
+            })
+            .collect();
+        let friends: Vec<&Friend> = list.iter().map(|v| &v.friend).collect();
+        let sections = friends_list::sections(&friends, &favorites, &settings);
+
+        let mut rows = Vec::new();
+        let mut icon_rows: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut wanted = Vec::new();
+        for sec in sections {
+            let collapsed = settings.collapsed.contains(&sec.key);
+            rows.push(FriendRow {
+                header: true,
+                key: sec.key.into(),
+                collapsed,
+                count: sec.members.len() as i32,
+                name: sec.title.into(),
+                ..Default::default()
+            });
+            if collapsed {
+                continue;
             }
-        })
-        .collect();
-    ui.set_friends(ModelRc::new(VecModel::from(rows)));
+            for i in sec.members {
+                let v = &list[i];
+                let f = &v.friend;
+                let (place, status, in_game) = match &f.presence {
+                    Presence::InGame { location } => (place_text(location, v.world_name.as_deref()), f.user.status.clone(), true),
+                    Presence::Website => (f.user.platform_name().to_string(), f.user.status.clone(), false),
+                    Presence::Offline => ("Offline".to_string(), "offline".to_string(), false),
+                };
+                let url = f.user.icon_url().to_string();
+                let icon = st.pictures.get(&picture_key(&url, ICON_PX)).cloned();
+                if !url.is_empty() {
+                    icon_rows.entry(url.clone()).or_default().push(rows.len());
+                    if icon.is_none() {
+                        wanted.push(PictureRequest { url, size: ICON_PX });
+                    }
+                }
+                rows.push(FriendRow {
+                    index: i as i32,
+                    name: f.user.display_name.clone().into(),
+                    initial: f.user.display_name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    status: status.into(),
+                    place: place.into(),
+                    note: f.user.status_description.clone().into(),
+                    in_game,
+                    ..Default::default()
+                });
+            }
+        }
+        st.friend_rows.set_vec(rows);
+        st.icon_rows = icon_rows;
+        (summary, wanted)
+    }) else {
+        return;
+    };
+    ui.set_friends_summary(summary.into());
+    if !wanted.is_empty() {
+        send(Command::LoadPictures { requests: wanted, urgent: false });
+    }
+}
+
+/// A picture arrived: put it on the friend rows and profile that show it.
+fn show_picture(ui: &MainWindow, result: PictureResult) {
+    let Some(pic) = result.picture else { return };
+    let image = if result.request.size == ICON_PX {
+        round_icon(&pic.rgba, pic.width, pic.height)
+    } else {
+        slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&pic.rgba, pic.width, pic.height))
+    };
+    let url = result.request.url;
+    let profile_shows_it = with_state(|st| {
+        st.pictures.insert(picture_key(&url, result.request.size), image.clone());
+        if result.request.size == ICON_PX {
+            for &i in st.icon_rows.get(&url).into_iter().flatten() {
+                if let Some(mut row) = st.friend_rows.row_data(i) {
+                    row.icon = image.clone();
+                    row.has_icon = true;
+                    st.friend_rows.set_row_data(i, row);
+                }
+            }
+        }
+        st.profile.as_ref().is_some_and(|p| p.user.picture_url() == url)
+    })
+    .unwrap_or(false);
+    if profile_shows_it {
+        show_profile(ui);
+    }
+}
+
+/// The middle square of a picture, cut to a circle (so it's round with any renderer).
+pub fn round_icon(rgba: &[u8], width: u32, height: u32) -> slint::Image {
+    let side = width.min(height);
+    let (x0, y0) = ((width - side) / 2, (height - side) / 2);
+    let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(side, side);
+    let r = side as f32 / 2.0;
+    for (i, p) in px.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i as u32 % side, i as u32 / side);
+        let src = (((y0 + y) * width + x0 + x) * 4) as usize;
+        let [red, green, blue, alpha] = [rgba[src], rgba[src + 1], rgba[src + 2], rgba[src + 3]];
+        // Distance from the centre; fade the last pixel for a smooth edge.
+        let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+        let cover = (r - d + 0.5).clamp(0.0, 1.0);
+        *p = slint::Rgba8Pixel { r: red, g: green, b: blue, a: (alpha as f32 * cover) as u8 };
+    }
+    slint::Image::from_rgba8(px)
+}
+
+/// Opens a web link from a profile in the default browser.
+fn open_in_browser(link: &str) {
+    let link = link.trim();
+    if !(link.starts_with("https://") || link.starts_with("http://")) {
+        return;
+    }
+    match std::process::Command::new("xdg-open").arg(link).spawn() {
+        // Reap it when it exits, without waiting here.
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => vrclc_core::applog::warn(&format!("couldn't open a link: {e}")),
+    }
 }

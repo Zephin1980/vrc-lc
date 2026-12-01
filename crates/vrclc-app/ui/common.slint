@@ -12,8 +12,21 @@ export struct EventRow {
     text: string,
 }
 
+// One row of the friends list: a section header, or a friend.
 export struct FriendRow {
+    header: bool,
+    // Header: the section's key, whether it's folded, and how many it holds.
+    key: string,
+    collapsed: bool,
+    count: int,
+    // Friend: their place in the account state's friends list.
+    index: int,
+    // Header: the section title.
     name: string,
+    // First letter of the name, shown until the picture arrives.
+    initial: string,
+    icon: image,
+    has-icon: bool,
     // VRChat status: "active", "join me", "ask me", "busy", or "offline".
     status: string,
     // Where they are, in words.
@@ -58,6 +71,14 @@ export struct ProfileView {
     heat: [int],
     // "Most often online on Fridays around 21:00", or empty.
     peak: string,
+    picture: image,
+    has-picture: bool,
+    pronouns: string,
+    // "English, Japanese", or empty.
+    languages: string,
+    // "Joined Mar 4, 2021 · Last online Nov 3, 2026 · Website", parts left out when unknown.
+    facts: string,
+    links: [string],
 }
 
 // One saved message slot.
@@ -109,6 +130,51 @@ export component StatusDot inherits Rectangle {
         : status == "ask me" ? #f59e0b
         : status == "busy" ? #ef4444
         : #9ca3af;
+}
+
+// A round picture with the status dot on its corner, like VRChat's friends list.
+export component Avatar inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <string> initial;
+    in property <string> status;
+    in property <length> size: 40px;
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        border-radius: root.size / 2;
+        clip: true;
+        background: #8884;
+        if root.has-icon: Image {
+            source: root.icon;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+        if !root.has-icon: Text {
+            text: root.initial;
+            font-size: root.size * 0.45;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        x: root.size - self.width + 1px;
+        y: root.size - self.height + 1px;
+        width: root.size * 0.32;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #0000;
+        border-width: 2px;
+        border-color: #fff;
+        StatusDot {
+            width: parent.width - 2px;
+            height: self.width;
+            border-radius: self.width / 2;
+            status: root.status;
+        }
+    }
 }
 
 export component EventList inherits ListView {

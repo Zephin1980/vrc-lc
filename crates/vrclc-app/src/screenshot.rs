@@ -89,6 +89,12 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             // Made-up evenings, busiest on Friday.
             heat: ModelRc::new(VecModel::from((0..168).map(|i| { let (d, h) = (i / 24, i % 24); if (19..=23).contains(&h) { 30 + d * 8 + (h - 19) * 5 } else { 0 } }).collect::<Vec<i32>>())),
             peak: "Most often online on Sundays around 23:00".into(),
+            picture: sample_picture(320, 180, 140),
+            has_picture: true,
+            pronouns: "they/them".into(),
+            languages: "English, Japanese".into(),
+            facts: "Joined Mar 4, 2021 · Plays on PC".into(),
+            links: ModelRc::new(VecModel::from(vec![slint::SharedString::from("https://example.com/my-page")])),
         });
     }
     ui.set_current_tab(tab);
@@ -128,19 +134,38 @@ fn fill_sample(ui: &MainWindow) {
         EventRow { time: "21:05".into(), text: "World: Sample World".into() },
         EventRow { time: "21:05".into(), text: "Joined an instance (Friends+)".into() },
     ])));
-    ui.set_friends_summary("4 friends · 2 in game · 1 on the website".into());
-    let friend = |name: &str, status: &str, place: &str, note: &str, in_game: bool| FriendRow {
+    ui.set_friends_summary("6 friends · 4 in VRChat · 1 on another platform".into());
+    let header = |key: &str, title: &str, count: i32, collapsed: bool| FriendRow {
+        header: true,
+        key: key.into(),
+        name: title.into(),
+        count,
+        collapsed,
+        ..Default::default()
+    };
+    let friend = |name: &str, status: &str, place: &str, note: &str, in_game: bool, hue: u8| FriendRow {
         name: name.into(),
+        initial: name[..1].into(),
         status: status.into(),
         place: place.into(),
         note: note.into(),
         in_game,
+        has_icon: hue > 0,
+        icon: if hue > 0 { round_sample(hue) } else { Default::default() },
+        ..Default::default()
     };
     ui.set_friends(ModelRc::new(VecModel::from(vec![
-        friend("Example Friend", "join me", "Sample World (Public)", "come hang out", true),
-        friend("Busy Bee", "busy", "In a private world", "", true),
-        friend("Web Watcher", "active", "On the website", "", false),
-        friend("Sleepy", "offline", "Offline", "", false),
+        header("fav:group_0", "Besties", 1, false),
+        friend("Example Friend", "join me", "Sample World (Public)", "come hang out", true, 140),
+        header("status:join me", "Join Me", 1, false),
+        friend("Bluebird", "join me", "Cozy Cabin (Friends+)", "", true, 0),
+        header("status:active", "Online", 1, false),
+        friend("Green Thumb", "active", "In a private world", "", true, 60),
+        header("status:ask me", "Ask Me", 0, true),
+        header("status:busy", "Do Not Disturb", 1, false),
+        friend("Busy Bee", "busy", "In a private world", "working", true, 200),
+        header("elsewhere", "On another platform", 1, false),
+        friend("Web Watcher", "active", "Website", "", false, 0),
     ])));
     ui.set_feed(ModelRc::new(VecModel::from(vec![
         EventRow { time: "21:10".into(), text: "Example Friend invited you to Sample World".into() },
@@ -206,4 +231,22 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));
     ui.set_status("VRChat is running · reading output_log_2026-11-04_21-03-26.txt".into());
+}
+
+/// A made-up gradient picture.
+fn sample_picture(w: u32, h: u32, hue: u8) -> slint::Image {
+    let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+    let width = px.width();
+    for (i, p) in px.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % width) as u8, (i as u32 / width) as u8);
+        *p = slint::Rgba8Pixel { r: hue.wrapping_add(x / 3), g: 90u8.wrapping_add(y / 2), b: 255 - hue / 2, a: 255 };
+    }
+    slint::Image::from_rgba8(px)
+}
+
+fn round_sample(hue: u8) -> slint::Image {
+    let img = sample_picture(64, 64, hue);
+    let buf = img.to_rgba8().expect("made from pixels");
+    let bytes: Vec<u8> = buf.as_slice().iter().flat_map(|p| [p.r, p.g, p.b, p.a]).collect();
+    crate::account_ui::round_icon(&bytes, 64, 64)
 }

@@ -134,6 +134,11 @@ impl ApiClient {
         Ok(Self { http, jar, base, config, next_request_at: Mutex::new(Instant::now()) })
     }
 
+    /// A picture downloader that shares this client's sign-in.
+    pub fn picture_fetcher(&self, cache_dir: Option<std::path::PathBuf>) -> crate::images::PictureFetcher {
+        crate::images::PictureFetcher { http: self.http.clone(), api_host: self.base.host_str().unwrap_or_default().to_string(), cache_dir }
+    }
+
     /// Restores a saved login.
     pub fn restore_session(&self, tokens: &SessionTokens) {
         if let Some(auth) = &tokens.auth {

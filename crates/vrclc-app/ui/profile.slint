@@ -39,10 +39,22 @@ component ProfileBody inherits VerticalBox {
     callback save-note(string);
     callback toggle-favorite();
     callback close();
+    callback open-link(int);
 
     alignment: start;
     spacing: 8px;
 
+    if root.profile.has-picture: Rectangle {
+        height: min(self.width * 0.56, 220px);
+        border-radius: 6px;
+        background: #0003;
+        Image {
+            source: root.profile.picture;
+            width: parent.width;
+            height: parent.height;
+            image-fit: contain;
+        }
+    }
     HorizontalLayout {
         spacing: 8px;
         VerticalLayout {
@@ -77,7 +89,13 @@ component ProfileBody inherits VerticalBox {
         wrap: word-wrap;
     }
     Hint {
-        text: root.profile.trust + (root.profile.place == "" ? "" : " · " + root.profile.place);
+        text: root.profile.trust + (root.profile.pronouns == "" ? "" : " · " + root.profile.pronouns) + (root.profile.place == "" ? "" : " · " + root.profile.place);
+    }
+    if root.profile.facts != "": Hint {
+        text: root.profile.facts;
+    }
+    if root.profile.languages != "": Hint {
+        text: "Speaks " + root.profile.languages;
     }
     if root.profile.met != "": Hint {
         text: root.profile.met;
@@ -145,6 +163,23 @@ component ProfileBody inherits VerticalBox {
         }
     }
 
+    for link[i] in root.profile.links: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: link;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            color: #3b82f6;
+        }
+        Button {
+            text: "Open";
+            clicked => {
+                root.open-link(i);
+            }
+        }
+    }
+
     Text {
         text: "Your note";
         font-weight: 600;
@@ -179,6 +214,7 @@ export component ProfilePanel inherits ScrollView {
     callback save-note(string);
     callback toggle-favorite();
     callback close();
+    callback open-link(int);
     min-width: 280px;
     viewport-height: body.height;
     body := ProfileBody {
@@ -209,6 +245,9 @@ export component ProfilePanel inherits ScrollView {
         }
         close => {
             root.close();
+        }
+        open-link(i) => {
+            root.open-link(i);
         }
     }
 }

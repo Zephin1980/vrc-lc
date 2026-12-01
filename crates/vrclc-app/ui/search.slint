@@ -55,6 +55,7 @@ export component SearchPage inherits HorizontalLayout {
     callback save-note(string);
     callback close-profile();
     callback toggle-favorite();
+    callback open-link(int);
 
     spacing: 8px;
 
@@ -157,6 +158,9 @@ export component SearchPage inherits HorizontalLayout {
         }
         toggle-favorite => {
             root.toggle-favorite();
+        }
+        open-link(i) => {
+            root.open-link(i);
         }
     }
 }

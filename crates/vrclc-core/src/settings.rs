@@ -64,6 +64,7 @@ pub struct Settings {
     pub overlay: crate::overlay_protocol::OverlaySettings,
     pub screenshots: ScreenshotSettings,
     pub automation: crate::automation::AutomationSettings,
+    pub friends_list: crate::friends_list::FriendsListSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

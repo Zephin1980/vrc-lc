@@ -35,6 +35,12 @@ export component MainWindow inherits Window {
     in property <int> profile-source;
     callback refresh-friends();
     callback friend-clicked(int);
+    in-out property <bool> friends-group-favorites: true;
+    in-out property <bool> friends-group-by-status: true;
+    in-out property <bool> friends-show-offline;
+    callback friends-list-options-changed();
+    callback friends-toggle-section(string);
+    callback profile-open-link(int);
     callback profile-join();
     callback profile-invite(int);
     callback profile-request-invite(int);
@@ -207,6 +213,18 @@ export component MainWindow inherits Window {
                     friend-clicked(i) => {
                         root.friend-clicked(i);
                     }
+                    group-favorites <=> root.friends-group-favorites;
+                    group-by-status <=> root.friends-group-by-status;
+                    show-offline <=> root.friends-show-offline;
+                    list-options-changed => {
+                        root.friends-list-options-changed();
+                    }
+                    toggle-section(k) => {
+                        root.friends-toggle-section(k);
+                    }
+                    open-link(i) => {
+                        root.profile-open-link(i);
+                    }
                     join => {
                         root.profile-join();
                     }
@@ -238,6 +256,9 @@ export component MainWindow inherits Window {
                     profile: root.profile-source == 1 ? root.profile : { open: false };
                     search(q, labs) => {
                         root.search(q, labs);
+                    }
+                    open-link(i) => {
+                        root.profile-open-link(i);
                     }
                     person-clicked(i) => {
                         root.person-clicked(i);

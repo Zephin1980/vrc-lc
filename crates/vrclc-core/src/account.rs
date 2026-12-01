@@ -40,6 +40,8 @@ pub enum Command {
     LoadNotifications,
     AcceptFriendRequest { notification_id: String },
     HideNotification { notification_id: String },
+    /// Fetch pictures; `urgent` ones go before any already waiting.
+    LoadPictures { requests: Vec<crate::images::PictureRequest>, urgent: bool },
     /// Load a user's full profile (for a profile panel).
     LoadUser { user_id: String },
     LoadWorld { world_id: String },
@@ -106,6 +108,8 @@ pub enum Update {
     GroupBans { group_id: String, bans: Option<Vec<GroupMember>> },
     /// A new instance was started; join it at `location`.
     InstanceCreated { location: String },
+    /// A picture asked for with `LoadPictures`.
+    Picture(crate::images::PictureResult),
     /// Something went wrong but the account is still usable.
     Problem(String),
 }
@@ -134,11 +138,13 @@ pub struct AccountConfig {
     pub pipeline: PipelineConfig,
     /// Where to keep the friend log and activity feed. `None` keeps nothing.
     pub history_path: Option<std::path::PathBuf>,
+    /// Where to keep downloaded pictures. `None` downloads them every time.
+    pub picture_cache: Option<std::path::PathBuf>,
 }
 
 impl Default for AccountConfig {
     fn default() -> Self {
-        Self { api: ApiConfig::default(), pipeline: PipelineConfig::default(), history_path: History::default_path() }
+        Self { api: ApiConfig::default(), pipeline: PipelineConfig::default(), history_path: History::default_path(), picture_cache: crate::images::default_cache_dir() }
     }
 }
 
@@ -158,6 +164,9 @@ struct State {
     my_worlds: Option<Vec<LimitedWorld>>,
     discord: Option<crate::discord::DiscordPresence>,
     world_details: HashMap<String, crate::discord::WorldDetails>,
+    pictures: mpsc::UnboundedSender<(crate::images::PictureRequest, bool)>,
+    /// Pictures asked for already, so each is fetched once.
+    pictures_requested: HashSet<crate::images::PictureRequest>,
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
@@ -167,6 +176,9 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         Err(e) => return send(Update::Problem(e.to_string())),
     };
     let history = config.history_path.as_deref().and_then(|p| History::open(p).ok());
+    let (pictures, picture_requests) = mpsc::unbounded_channel();
+    let (picture_done, mut pictures_done) = mpsc::unbounded_channel();
+    tokio::spawn(crate::images::run_fetcher(api.picture_fetcher(config.picture_cache), picture_requests, picture_done));
     let mut st = State {
         api,
         store,
@@ -181,6 +193,8 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         my_worlds: None,
         discord: None,
         world_details: HashMap::new(),
+        pictures,
+        pictures_requested: HashSet::new(),
     };
 
     restore(&mut st, &send).await;
@@ -198,6 +212,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
                 Some(cmd) => handle_command(&mut st, cmd, &send).await,
                 None => break,
             },
+            Some(done) = pictures_done.recv() => send(Update::Picture(done)),
             ev = event => match ev {
                 Some(ev) => handle_pipeline(&mut st, ev, &send).await,
                 None => pipeline_stopped(&mut st, &send).await,
@@ -559,6 +574,13 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't start a new instance", send).await,
             }
         }
+        Command::LoadPictures { requests, urgent } => {
+            for req in requests {
+                if !req.url.is_empty() && st.pictures_requested.insert(req.clone()) {
+                    let _ = st.pictures.send((req, urgent));
+                }
+            }
+        }
         Command::LoadUser { user_id } => match st.api.user(&user_id).await {
             Ok(user) => send(Update::UserProfile(Box::new(user))),
             Err(e) => report(st, e, "Couldn't load that profile", send).await,
@@ -807,6 +829,7 @@ mod tests {
             api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
             pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
             history_path: None,
+            picture_cache: None,
         };
         let updates = Arc::new(Mutex::new(Vec::new()));
         let (cmd_tx, cmd_rx) = mpsc::channel(8);
@@ -851,6 +874,7 @@ mod tests {
             api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
             pipeline: PipelineConfig::default(),
             history_path: None,
+            picture_cache: None,
         };
         run(config, store.clone(), cmd_rx, move |u| sink.lock().unwrap().push(u)).await;
         assert!(matches!(updates.lock().unwrap().last(), Some(Update::SignedOut { message: Some(m) }) if m.contains("expired")));
