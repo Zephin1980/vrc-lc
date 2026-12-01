@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{StatusLight, AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView};
+use crate::{Chip, Details, InfoPair, InstanceRow, JsonRow, Tile, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -47,99 +47,189 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = MainWindow::new()?;
     fill_sample(&ui);
+    let g = ui.global::<Details>();
+    let pairs = |v: &[(&str, &str)]| ModelRc::new(VecModel::from(v.iter().map(|(l, x)| InfoPair { label: (*l).into(), value: (*x).into() }).collect::<Vec<_>>()));
+    let chips = |v: &[(&str, u32, i32)]| {
+        ModelRc::new(VecModel::from(
+            v.iter().map(|(t, c, i)| Chip { text: (*t).into(), color: slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, *c as u8), icon: *i }).collect::<Vec<_>>(),
+        ))
+    };
+    let tile = |title: &str, detail: &str, hue: u8, round: bool, status: &str, col: i32, row: i32| Tile {
+        title: title.into(),
+        detail: detail.into(),
+        has_picture: hue > 0,
+        picture: if hue > 0 { if round { round_sample(hue) } else { sample_picture(96, 72, hue) } } else { Default::default() },
+        round,
+        status: status.into(),
+        initial: title[..1].into(),
+        col,
+        row,
+        ..Default::default()
+    };
+    let json = |rows: &[(i32, &str, &str, i32, bool)]| {
+        ModelRc::new(VecModel::from(
+            rows.iter().map(|(d, k, v, kind, f)| JsonRow { depth: *d, key: (*k).into(), value: (*v).into(), kind: *kind, foldable: *f, comma: *d > 0 && *kind != 3, ..Default::default() }).collect::<Vec<_>>(),
+        ))
+    };
+    let tabs = |names: &[&str], ids: &[i32]| {
+        g.set_tab_names(ModelRc::new(VecModel::from(names.iter().map(|n| SharedString::from(*n)).collect::<Vec<_>>())));
+        g.set_tab_ids(ModelRc::new(VecModel::from(ids.to_vec())));
+    };
+    let detail_tab: i32 = args.iter().position(|a| a == "--detail-tab").and_then(|i| args.get(i + 1)).and_then(|t| t.parse().ok()).unwrap_or(0);
+    g.set_tab(detail_tab);
+    if args.iter().any(|a| a == "--dock") {
+        g.set_dock(2);
+    }
     if with_group {
-        let rows = |v: Vec<(&str, &str)>| ModelRc::new(VecModel::from(v.into_iter().map(|(t, d)| ResultRow { title: t.into(), detail: d.into() }).collect::<Vec<_>>()));
-        let people = |v: Vec<(&str, &str, u8)>, action: &str| {
-            ModelRc::new(VecModel::from(v.into_iter().map(|(t, d, hue)| person(t, d, "", hue, action)).collect::<Vec<_>>()))
-        };
-        ui.set_group(GroupView {
+        g.set_kind(4);
+        g.set_crumbs(ModelRc::new(VecModel::from(vec![SharedString::from("Sample User"), SharedString::from("Example Club")])));
+        tabs(&["Group", "Info", "Posts", "Members", "Photos", "Moderation", "JSON"], &[-1, 0, 1, 2, 3, 4, 7]);
+        g.set_group(GroupView {
             open: true,
             name: "Example Club".into(),
             code: "CLUB.1234".into(),
-            stats: "1,042 members · 57 online now".into(),
             description: "A made-up group for the screenshot. Movie nights every Friday.".into(),
-            representing: false,
-            posts: rows(vec![("Nov 1 · Movie night", "Friday at 8, the usual cabin")]),
-            members: people(vec![("Example Friend", "Joined Jan 1, 2026", 140), ("Sleepy", "Joined Mar 3, 2026", 0)], ""),
-            more_members: true,
+            members: ModelRc::new(VecModel::from(vec![person("Example Friend", "Joined Jan 1, 2026", "", 140, ""), person("Sleepy", "Joined Mar 3, 2026", "", 0, "")])),
             can_moderate: true,
-            bans: people(vec![("Rule Breaker", "Banned Oct 2, 2026", 30)], "Unban"),
             banner: sample_picture(640, 200, 90),
             has_banner: true,
             icon: round_sample(200),
             has_icon: true,
-            facts: "Public group · anyone can join · created Mar 2, 2021 · speaks English".into(),
             rules: "Be kind.".into(),
             links: ModelRc::new(VecModel::from(vec![SharedString::from("https://example.com/club")])),
+            owner: "Sample User".into(),
+            is_owner: true,
+            chips: chips(&[("Public", 0xe5e7eb, 4), ("Open", 0xe5e7eb, 0), ("Joined", 0x4ade80, 0), ("English", 0xa0a0ab, 0)]),
+            info: pairs(&[("Short code", "CLUB.1234"), ("Members", "1,042"), ("Online members", "57"), ("Created", "4 years, 3 months")]),
+            local: pairs(&[("Last visited", "2 days ago"), ("Join count", "12")]),
+            member: pairs(&[("Visibility", "Everyone"), ("Joined at", "4 years"), ("Roles", "Founder, Host")]),
+            announcement: "Movie night this Friday at 8!".into(),
+            ..Default::default()
         });
     }
     if with_world {
-        ui.set_world(WorldView {
+        g.set_kind(2);
+        g.set_crumbs(ModelRc::new(VecModel::from(vec![SharedString::from("Example Friend"), SharedString::from("Example Cabin")])));
+        tabs(&["World", "Instances", "JSON"], &[-1, 0, 7]);
+        let people = ModelRc::new(VecModel::from(vec![tile("Example Friend", "2m", 140, true, "join me", 0, 0), tile("Bluebird", "15m", 0, true, "active", 1, 0)]));
+        g.set_world(WorldView {
             open: true,
             name: "Example Cabin".into(),
             author: "Someone".into(),
-            stats: "capacity 16 · 48210 visits · 1203 favorites".into(),
             description: "A made-up world for the screenshot: a warm cabin with a fireplace and a lake view.".into(),
-            instances: ModelRc::new(VecModel::from(vec![
-                ResultRow { title: "#12345 · Europe".into(), detail: "5 of 16 people".into() },
-                ResultRow { title: "#777 · US West".into(), detail: "1 of 16 people".into() },
-            ])),
             signed_in: true,
             is_favorite: true,
             picture: sample_picture(640, 360, 60),
             has_picture: true,
-            facts: "Published Mar 2, 2023 · Updated Nov 1, 2026 · PC, Android".into(),
-            badge: "".into(),
-            tags: "cozy · chill · music".into(),
-            fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Worlds 1 (12)"), SharedString::from("Chill (3)")])),
+            tags: "cozy, chill, music".into(),
+            fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Worlds 1 (12)")])),
             fav_index: 1,
+            release: "Public".into(),
+            sizes: chips(&[("95.96 MB", 0x60a5fa, 1), ("88.51 MB", 0x4ade80, 2)]),
+            info: pairs(&[("Created", "2 years, 8 months"), ("Last updated", "2 hours ago"), ("Capacity", "40 (80)"), ("Visits", "48,210"), ("Favorites", "1,203")]),
+            local: pairs(&[("Last visited", "3 days ago"), ("Visit count", "40"), ("Time spent", "1 day")]),
+            public_count: 66,
+            private_count: 38,
+            rich_instances: ModelRc::new(VecModel::from(vec![
+                InstanceRow { region: "US".into(), title: "Group Public · #Movie Night (Example Club)".into(), detail: "14/80".into(), people, rows: 1, age_gate: true },
+                InstanceRow { region: "EU".into(), title: "Public · #12345".into(), detail: "5/80".into(), ..Default::default() },
+            ])),
+            json: json(&[(0, "", "{", 3, true), (1, "id", "\"wrld_sample\"", 0, false), (1, "capacity", "80", 1, false), (1, "featured", "false", 2, false), (1, "tags", "[…]", 5, true), (0, "", "}", 4, false)]),
+            ..Default::default()
         });
-        ui.set_detail_kind(2);
     }
     if with_avatar {
-        ui.set_avatar(AvatarView {
+        g.set_kind(3);
+        g.set_crumbs(ModelRc::new(VecModel::from(vec![SharedString::from("Example Avatar")])));
+        tabs(&["Avatar", "Info", "JSON"], &[-1, 0, 7]);
+        g.set_avatar(AvatarView {
             name: "Example Avatar".into(),
             author: "Someone Else".into(),
             description: "A made-up avatar for the screenshot.".into(),
             picture: sample_picture(400, 300, 180),
             has_picture: true,
-            facts: "Public · version 12 · updated Nov 1, 2026".into(),
             platforms: "PC (Good), Android (Poor)".into(),
-            tags: "fox · cute".into(),
+            tags: "fox, cute".into(),
             fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Avatars 1 (40)")])),
             fav_index: 0,
+            info: pairs(&[("Release", "Public"), ("Version", "12"), ("Uploaded", "Mar 2, 2024"), ("Updated", "3 days ago")]),
+            ..Default::default()
         });
-        ui.set_detail_kind(3);
     }
     if with_profile {
-        ui.set_detail_kind(1);
-        ui.set_profile(ProfileView {
+        g.set_kind(1);
+        g.set_crumbs(ModelRc::new(VecModel::from(vec![SharedString::from("Example Friend")])));
+        tabs(&["Profile", "Info", "Mutual Friends", "Groups", "Worlds", "Favorite Worlds", "Avatars", "Activity", "JSON"], &[-1, 0, 1, 2, 3, 4, 5, 6, 7]);
+        let heat: Vec<i32> = (0..168).map(|i| { let (d, h) = (i / 24, i % 24); if (19..=23).contains(&h) { 30 + d * 8 + (h - 19) * 5 } else { 0 } }).collect();
+        let overlap: Vec<i32> = heat.iter().enumerate().map(|(i, v)| if i % 24 > 20 { *v } else { 0 }).collect();
+        g.set_profile(ProfileView {
             open: true,
             name: "Example Friend".into(),
             status: "join me".into(),
             status_label: "Join Me".into(),
             status_note: "come hang out".into(),
-            trust: "Known User".into(),
-            place: "Sample World (Public)".into(),
+            trust: "Trusted User".into(),
             bio: "Made-up profile text for the screenshot. Likes cozy worlds and long talks.".into(),
-            met: "In the same instance as you 3 times, last on Nov 4, 2026".into(),
             my_note: "met at the cabin".into(),
-            is_friend: tab != 2,
+            is_friend: true,
             can_join: true,
             can_invite: true,
             can_request: true,
-            is_favorite: false,
-            // Made-up evenings, busiest on Friday.
-            heat: ModelRc::new(VecModel::from((0..168).map(|i| { let (d, h) = (i / 24, i % 24); if (19..=23).contains(&h) { 30 + d * 8 + (h - 19) * 5 } else { 0 } }).collect::<Vec<i32>>())),
-            peak: "Most often online on Sundays around 23:00".into(),
-            picture: sample_picture(320, 180, 140),
-            has_picture: true,
+            heat: ModelRc::new(VecModel::from(heat)),
+            peak: "From the times VRC-LC was running.".into(),
             pronouns: "they/them".into(),
-            languages: "English, Japanese".into(),
-            facts: "Joined Mar 4, 2021 · Plays on PC".into(),
-            links: ModelRc::new(VecModel::from(vec![slint::SharedString::from("https://example.com/my-page")])),
-            fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Besties (4)")])),
+            links: ModelRc::new(VecModel::from(vec![SharedString::from("https://example.com/my-page")])),
+            fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Besties (4/150)")])),
             fav_index: 1,
+            banner: sample_picture(640, 260, 140),
+            has_banner: true,
+            icon: round_sample(140),
+            has_icon: true,
+            initial: "E".into(),
+            chips: chips(&[("Trusted User", 0xa78bfa, 6), ("18+", 0x60a5fa, 3), ("PC", 0x60a5fa, 1)]),
+            language_list: ModelRc::new(VecModel::from(vec![SharedString::from("English (eng)"), SharedString::from("Japanese (jpn)")])),
+            avatar_name: "—".into(),
+            avatar_detail: "VRChat doesn't say which avatar others wear".into(),
+            avatar_picture: sample_picture(120, 90, 30),
+            has_avatar_picture: true,
+            has_group: true,
+            group_name: "Example Club".into(),
+            group_detail: "CLUB.1234 · 1,042 members".into(),
+            group_owner: true,
+            group_icon: round_sample(200),
+            has_group_icon: true,
+            group_banner: sample_picture(400, 100, 90),
+            has_group_banner: true,
+            inst_has: true,
+            inst_world: "Example Cabin".into(),
+            inst_picture: sample_picture(160, 90, 60),
+            inst_has_picture: true,
+            inst_access: "US · Friends+ · #12345".into(),
+            inst_players: "7/16 · 2 friends".into(),
+            inst_people: ModelRc::new(VecModel::from(vec![tile("Bluebird", "", 0, true, "active", 0, 0), tile("Green Thumb", "building", 60, true, "join me", 1, 0)])),
+            inst_rows: 1,
+            vrchat_note: "".into(),
+            stats: pairs(&[("Online for", "21 mins"), ("Last seen with you", "2 days ago"), ("Friended", "1 year, 9 months ago"), ("Time together", "3 hours"), ("Join count", "20")]),
+            info: pairs(&[("Last activity", "1 min ago"), ("Date joined", "3 years"), ("Avatar cloning", "Enabled")]),
+            tab_tiles: ModelRc::new(VecModel::from(vec![
+                Tile { header: true, title: "Own Groups (1)".into(), row: 0, ..Default::default() },
+                tile("Example Club", "1,042 members", 200, true, "", 0, 1),
+                Tile { header: true, title: "Groups (4)".into(), row: 2, ..Default::default() },
+                tile("Builders Guild", "310 members", 60, true, "", 0, 3),
+                tile("Night Owls", "88 members", 0, true, "", 1, 3),
+                tile("Movie Fans", "2,410 members", 140, true, "", 2, 3),
+                tile("Quiet Corner", "12 members", 30, true, "", 0, 4),
+            ])),
+            tab_rows: 5,
+            tab_total: "Total 5".into(),
+            json: json(&[(0, "", "{", 3, true), (1, "displayName", "\"Example Friend\"", 0, false), (1, "ageVerified", "true", 2, false), (1, "badges", "[…]", 5, true), (1, "friendKey", "\"\"", 0, false), (0, "", "}", 4, false)]),
+            period_index: 1,
+            active_text: "Most active day: Sunday · Peak hours: 20:00–00:00".into(),
+            has_overlap: true,
+            overlap: ModelRc::new(VecModel::from(overlap)),
+            overlap_text: "Peak overlap: Sunday, 22:00–23:00".into(),
+            overlap_pct: 0.26,
+            ..Default::default()
         });
     }
     ui.set_page(page.into());

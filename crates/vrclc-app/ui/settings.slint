@@ -43,6 +43,8 @@ export component SettingsPage inherits VerticalBox {
     callback theme-changed(int);
     in property <string> zoom-text;
     callback zoom-step(int);
+    in-out property <int> details-dock;
+    callback details-dock-changed(int);
 
     alignment: start;
     spacing: 6px;
@@ -88,6 +90,21 @@ export component SettingsPage inherits VerticalBox {
             text: "Reset";
             clicked => {
                 root.zoom-step(0);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: "Details open";
+            vertical-alignment: center;
+        }
+        Select {
+            model: ["As a popup", "Docked on the left", "Docked on the right"];
+            current-index <=> root.details-dock;
+            selected(i) => {
+                root.details-dock-changed(i);
             }
         }
     }

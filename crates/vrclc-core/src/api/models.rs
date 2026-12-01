@@ -37,6 +37,13 @@ pub struct CurrentUser {
     pub user_icon: String,
     pub profile_pic_override: String,
     pub profile_pic_override_thumbnail: String,
+    /// The avatar you're wearing (`avtr_…`).
+    pub current_avatar: String,
+    pub allow_avatar_copying: bool,
+    pub pronouns: String,
+    pub bio_links: Vec<String>,
+    pub home_location: String,
+    pub date_joined: String,
     /// User IDs of every friend.
     pub friends: Vec<String>,
     pub online_friends: Vec<String>,
@@ -91,6 +98,24 @@ pub struct LimitedUser {
     /// ISO 8601 times; empty when hidden.
     pub last_login: String,
     pub last_activity: String,
+    /// A VRChat+ profile banner.
+    pub banner_url: String,
+    pub badges: Vec<Badge>,
+    /// "18+" when age verified.
+    pub age_verification_status: String,
+    pub allow_avatar_copying: bool,
+    /// Your VRChat note on them.
+    pub note: String,
+}
+
+/// A badge shown on a profile.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Badge {
+    pub badge_id: String,
+    pub badge_name: String,
+    pub badge_image_url: String,
+    pub showcased: bool,
 }
 
 impl LimitedUser {
@@ -222,6 +247,8 @@ pub struct UnityPackage {
     pub platform: String,
     /// Avatars: `Excellent`, `Good`, `Medium`, `Poor`, `VeryPoor`, when VRChat says.
     pub performance_rating: String,
+    /// The build's file (`…/file/file_x/N/file`), for its download size.
+    pub asset_url: String,
 }
 
 /// Platforms in words, each once, PC first: "PC, Android".

@@ -1,106 +1,1841 @@
-import { Button, Palette, ScrollView } from "std-widgets.slint";
-import { AvatarView, FavoritePicker, Hint, ProfileView, WorldView } from "common.slint";
-import { ProfileBody } from "profile.slint";
-import { WorldBody } from "world.slint";
+// Details of a person, world, group or avatar (UI-DET). Shown as a popup over the window,
+// or docked to a side (UI-DET-01). A breadcrumb steps back through what you opened.
 
-component AvatarBody inherits VerticalLayout {
-    in property <AvatarView> avatar;
-    callback use-avatar();
-    callback set-favorite(int);
-    callback close();
+import { ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Card, Check, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, TextField, Tooltip } from "kit.slint";
+import { AvatarView, Chip, GroupView, InfoPair, InstanceRow, JsonRow, ProfileView, RichList, RichRow, StatusDot, Tile, WorldView } from "common.slint";
 
+// ------------------------------------------------------------------ building blocks
+
+component TabBar inherits HorizontalLayout {
+    in property <[string]> names;
+    in property <[int]> ids;
+    in property <int> current;
+    // The "Profile"/"World" overview tab (id -1) only exists when docked narrow.
+    in property <bool> show-overview;
+    callback picked(int);
+    height: 38px;
+    spacing: 4px;
     alignment: start;
-    spacing: 8px;
-
-    if root.avatar.has-picture: Rectangle {
-        height: min(self.width * 0.75, 300px);
-        border-radius: 6px;
-        background: #0003;
-        Image {
-            source: root.avatar.picture;
-            width: parent.width;
-            height: parent.height;
-            image-fit: contain;
+    for n[i] in root.names: Rectangle {
+        visible: root.ids[i] != -1 || root.show-overview;
+        width: self.visible ? label.preferred-width + 20px : 0;
+        label := Text {
+            text: n;
+            color: root.ids[i] == root.current ? Theme.accent-text : Theme.text-dim;
+            font-size: 13.5px;
+            font-weight: root.ids[i] == root.current ? 600 : 400;
         }
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        Text {
-            text: root.avatar.name;
-            font-size: 18px;
-            font-weight: 600;
-            overflow: elide;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
+        Rectangle {
+            y: parent.height - 2px;
+            height: 2px;
+            background: root.ids[i] == root.current ? Theme.accent : transparent;
         }
-        Button {
-            text: "Use";
-            primary: true;
+        TouchArea {
+            mouse-cursor: pointer;
             clicked => {
-                root.use-avatar();
+                root.picked(root.ids[i]);
             }
         }
-        Button {
-            text: "Close";
-            clicked => {
-                root.close();
-            }
-        }
-    }
-    Hint {
-        text: "by " + root.avatar.author;
-    }
-    if root.avatar.facts != "": Text {
-        text: root.avatar.facts;
-        wrap: word-wrap;
-    }
-    if root.avatar.platforms != "": Hint {
-        text: "Platforms: " + root.avatar.platforms;
-    }
-    if root.avatar.tags != "": Hint {
-        text: "Tags: " + root.avatar.tags;
-    }
-    FavoritePicker {
-        groups: root.avatar.fav-groups;
-        current: root.avatar.fav-index;
-        picked(i) => {
-            root.set-favorite(i);
-        }
-    }
-    if root.avatar.description != "": Text {
-        text: root.avatar.description;
-        wrap: word-wrap;
     }
 }
 
-// Details of a person (kind 1), world (2) or avatar (3), over the whole window.
-// Clicking outside the card or pressing Escape closes it.
-export component DetailPopup inherits Rectangle {
-    in property <int> kind;
-    in property <ProfileView> profile;
-    in property <WorldView> world;
-    in property <AvatarView> avatar;
+component ChipRow inherits HorizontalLayout {
+    in property <[Chip]> chips;
+    spacing: 5px;
+    alignment: start;
+    // A fully transparent colour means "neutral": follow the theme.
+    for c in root.chips: Pill {
+        text: c.text;
+        fg: c.color.alpha == 0 ? Theme.text-dim : c.color;
+        has-icon: c.icon > 0;
+        icon: c.icon == 1 ? Icons.computer : c.icon == 2 ? Icons.phone : c.icon == 3 ? Icons.idcard : c.icon == 4 ? Icons.globe : c.icon == 5 ? Icons.lock : Icons.user;
+    }
+}
+
+component Pairs inherits VerticalLayout {
+    in property <[InfoPair]> pairs;
+    spacing: 6px;
+    for p in root.pairs: InfoLine {
+        label: p.label;
+        value: p.value;
+    }
+}
+
+// A banner picture with an optional round picture overlapping its bottom-left corner.
+component Banner inherits Rectangle {
+    in property <image> banner;
+    in property <bool> has-banner;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> round-icon: true;
+    in property <string> initial;
+    in property <length> banner-height: 130px;
+    height: root.has-icon ? root.banner-height + 34px : root.banner-height;
+    Rectangle {
+        y: 0;
+        height: root.banner-height;
+        border-radius: Theme.radius;
+        background: Theme.raised;
+        clip: true;
+        if root.has-banner: Image {
+            source: root.banner;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+    }
+    if root.has-icon || root.initial != "": Rectangle {
+        x: 14px;
+        y: root.banner-height - 46px;
+        width: 80px;
+        height: 80px;
+        border-radius: root.round-icon ? 40px : Theme.radius;
+        background: Theme.card;
+        border-width: 3px;
+        border-color: Theme.card;
+        clip: true;
+        if root.has-icon: Image {
+            source: root.icon;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+        if !root.has-icon: Text {
+            text: root.initial;
+            color: Theme.text;
+            font-size: 30px;
+            font-weight: 700;
+        }
+    }
+}
+
+// Tiles placed by Rust in three columns; headers span a row.
+export component TileGrid inherits Rectangle {
+    in property <[Tile]> tiles;
+    in property <int> rows;
+    in property <length> tile-height: 52px;
+    callback clicked(int);
+    height: root.rows * root.tile-height;
+    for t[i] in root.tiles: Rectangle {
+        x: t.header ? 0 : t.col * parent.width / 3;
+        y: t.row * root.tile-height;
+        width: t.header ? parent.width : parent.width / 3;
+        height: root.tile-height;
+        border-radius: Theme.radius-small;
+        background: !t.header && touch.has-hover ? Theme.card-hover : transparent;
+        touch := TouchArea {
+            enabled: !t.header;
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked(i);
+            }
+        }
+        if t.header: Text {
+            x: 4px;
+            text: t.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        if !t.header: HorizontalLayout {
+            padding: 6px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: t.round ? 19px : 6px;
+                    background: Theme.raised;
+                    clip: true;
+                    if t.has-picture: Image {
+                        source: t.picture;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                    if !t.has-picture && t.initial != "": Text {
+                        text: t.initial;
+                        color: Theme.text-dim;
+                        font-weight: 700;
+                    }
+                    if t.status != "": Rectangle {
+                        x: parent.width - 11px;
+                        y: parent.height - 11px;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: Theme.status-color(t.status);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: t.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if t.detail != "": Text {
+                    text: t.detail;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+// The raw API data as a collapsible tree (UI-DET-02).
+export component JsonView inherits VerticalLayout {
+    in property <[JsonRow]> rows;
+    callback toggle(string);
+    callback refresh();
+    callback save();
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        IconButton {
+            icon: Icons.refresh;
+            clicked => {
+                root.refresh();
+            }
+        }
+        IconButton {
+            icon: Icons.download;
+            clicked => {
+                root.save();
+            }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        background: Theme.input;
+        border-radius: Theme.radius-small;
+        border-width: 1px;
+        border-color: Theme.border;
+        ListView {
+            for r in root.rows: Rectangle {
+                height: 19px;
+                background: tt.has-hover && r.foldable ? Theme.card-hover : transparent;
+                tt := TouchArea {
+                    enabled: r.foldable;
+                    mouse-cursor: r.foldable ? pointer : default;
+                    clicked => {
+                        root.toggle(r.path);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 8px + r.depth * 16px;
+                    spacing: 0;
+                    Text {
+                        width: 12px;
+                        text: r.kind == 5 ? "▸" : r.foldable ? "▾" : "";
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    if r.key != "": Text {
+                        text: "\"" + r.key + "\": ";
+                        color: Theme.text;
+                        font-family: "monospace";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: r.value + (r.comma ? "," : "");
+                        color: r.kind == 0 ? (Theme.dark ? #4ade80 : #15803d) : r.kind == 1 || r.kind == 2 ? (Theme.dark ? #60a5fa : #1d4ed8) : Theme.text-dim;
+                        font-family: "monospace";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component NoteCard inherits Card {
+    in property <string> text;
+    in property <string> placeholder;
+    callback save(string);
+    property <bool> editing;
+    HorizontalLayout {
+        spacing: 6px;
+        if !root.editing: Text {
+            text: root.text == "" ? "—" : root.text;
+            color: root.text == "" ? Theme.text-faint : Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        if root.editing: field := TextField {
+            text: root.text;
+            placeholder: root.placeholder;
+            horizontal-stretch: 1;
+            accepted(t) => {
+                root.save(t);
+                root.editing = false;
+            }
+        }
+        IconButton {
+            icon: root.editing ? Icons.close : Icons.edit;
+            size: 26px;
+            clicked => {
+                root.editing = !root.editing;
+            }
+        }
+    }
+    if root.editing: Text {
+        text: "Press Enter to save.";
+        color: Theme.text-faint;
+        font-size: 11px;
+    }
+}
+
+// Heat map: 7 rows (Mon..Sun) × 24 hours. `values` 0..100.
+component Heat inherits Rectangle {
+    in property <[int]> values;
+    in property <color> tint: Theme.online;
+    property <length> cell: (self.width - 30px) / 24;
+    height: 7 * root.cell + 16px;
+    for day[d] in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]: Text {
+        x: 0;
+        y: d * root.cell;
+        height: root.cell;
+        text: day;
+        font-size: 10px;
+        color: Theme.text-faint;
+        vertical-alignment: center;
+    }
+    for v[i] in root.values: Rectangle {
+        x: 30px + mod(i, 24) * root.cell;
+        y: floor(i / 24) * root.cell;
+        width: root.cell - 2px;
+        height: root.cell - 2px;
+        border-radius: 2px;
+        background: v == 0 ? Theme.raised : root.tint.with-alpha(0.25 + v / 100 * 0.75);
+    }
+    for h[k] in ["00:00", "06:00", "12:00", "18:00"]: Text {
+        x: 30px + k * 6 * root.cell;
+        y: 7 * root.cell + 2px;
+        text: h;
+        font-size: 10px;
+        color: Theme.text-faint;
+    }
+}
+
+// Bars for hours per day.
+component Bars inherits Rectangle {
+    in property <[float]> values;
+    in property <[string]> labels;
+    height: 150px;
+    property <float> top: 24;
+    for v[i] in root.values: Rectangle {
+        x: i * root.width / max(1, root.values.length);
+        width: root.width / max(1, root.values.length) - 2px;
+        y: (root.height - 18px) * (1 - min(v, root.top) / root.top);
+        height: (root.height - 18px) * min(v, root.top) / root.top;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    for l[i] in root.labels: Text {
+        x: i * root.width / max(1, root.labels.length);
+        y: root.height - 14px;
+        text: l;
+        font-size: 10px;
+        color: Theme.text-faint;
+    }
+}
+
+// ------------------------------------------------------------------ person
+
+component PersonLeft inherits VerticalLayout {
+    in property <ProfileView> p;
+    callback set-favorite(int);
+    callback more();
+    callback open-group();
+    spacing: 10px;
+    Card {
+        pad: 0;
+        VerticalLayout {
+            spacing: 8px;
+            padding-bottom: 12px;
+            Banner {
+                banner: root.p.banner;
+                has-banner: root.p.has-banner;
+                icon: root.p.icon;
+                has-icon: root.p.has-icon;
+                initial: root.p.initial;
+            }
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: root.p.name;
+                            color: Theme.text;
+                            font-size: 19px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        if root.p.pronouns != "": Text {
+                            text: root.p.pronouns;
+                            color: Theme.text-dim;
+                            font-size: 12px;
+                            font-family: "monospace";
+                        }
+                    }
+                    if root.p.is-friend && !root.p.is-me: Select {
+                        width: 44px;
+                        model: root.p.fav-groups;
+                        current-index: root.p.fav-index;
+                        prefix: root.p.fav-index > 0 ? "★" : "☆";
+                        selected(i) => {
+                            root.set-favorite(i);
+                        }
+                    }
+                    IconButton {
+                        icon: Icons.more;
+                        clicked => {
+                            root.more();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        StatusDot {
+                            status: root.p.status;
+                        }
+                    }
+                    Text {
+                        text: root.p.status-note == "" ? root.p.status-label : root.p.status-note;
+                        color: Theme.text;
+                        font-size: 13px;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                ChipRow {
+                    chips: root.p.chips;
+                }
+                for l in root.p.language-list: HorizontalLayout {
+                    alignment: start;
+                    Pill {
+                        text: l;
+                        fg: Theme.text-dim;
+                    }
+                }
+                if root.p.badges.length > 0: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for b in root.p.badges: Rectangle {
+                        width: 30px;
+                        height: 30px;
+                        border-radius: 6px;
+                        clip: true;
+                        Image {
+                            source: b;
+                            width: parent.width;
+                            height: parent.height;
+                            image-fit: contain;
+                        }
+                    }
+                }
+                if root.p.own.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    padding-top: 4px;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    Pairs {
+                        pairs: root.p.own;
+                    }
+                }
+            }
+        }
+    }
+    Card {
+        title: "AVATAR INFO";
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: root.p.avatar-name == "" ? "—" : root.p.avatar-name;
+                    color: Theme.text;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+                if root.p.avatar-detail != "": Text {
+                    text: root.p.avatar-detail;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            if root.p.has-avatar-picture: Rectangle {
+                width: 80px;
+                height: 60px;
+                border-radius: 6px;
+                clip: true;
+                Image {
+                    source: root.p.avatar-picture;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: cover;
+                }
+            }
+        }
+    }
+    if root.p.has-group: Card {
+        title: "REPRESENTED GROUP";
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.open-group();
+            }
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            if root.p.group-owner: Icon {
+                                icon: Icons.crown;
+                                tint: #f59e0b;
+                                size: 13px;
+                            }
+                            Text {
+                                text: root.p.group-name;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+                        Text {
+                            text: root.p.group-detail;
+                            color: Theme.text-dim;
+                            font-size: 12px;
+                        }
+                    }
+                    if root.p.has-group-icon: Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        clip: true;
+                        Image {
+                            source: root.p.group-icon;
+                            width: parent.width;
+                            height: parent.height;
+                            image-fit: cover;
+                        }
+                    }
+                }
+                if root.p.has-group-banner: Rectangle {
+                    height: 80px;
+                    border-radius: 6px;
+                    clip: true;
+                    Image {
+                        source: root.p.group-banner;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component PersonInfo inherits VerticalLayout {
+    in property <ProfileView> p;
     in property <[string]> invite-messages;
     in property <[string]> request-messages;
+    callback join();
+    callback invite(int);
+    callback request-invite(int);
+    callback add-friend();
+    callback open-world();
+    callback person-clicked(int);
+    callback save-vrchat-note(string);
+    callback save-memo(string);
+    callback open-link(int);
+    spacing: 10px;
+    if root.p.inst-has: Card {
+        title: "CURRENT INSTANCE";
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    height: w.preferred-height;
+                    clicked => {
+                        root.open-world();
+                    }
+                    w := Text {
+                        x: 0;
+                        width: parent.width;
+                        text: root.p.inst-world;
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Pill {
+                        text: root.p.inst-access;
+                        fg: Theme.text-dim;
+                    }
+                    if root.p.inst-players != "": Pill {
+                        text: root.p.inst-players;
+                        fg: Theme.text-dim;
+                        has-icon: true;
+                        icon: Icons.user;
+                    }
+                }
+            }
+            if root.p.inst-has-picture: Rectangle {
+                width: 110px;
+                height: 62px;
+                border-radius: 6px;
+                clip: true;
+                Image {
+                    source: root.p.inst-picture;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: cover;
+                }
+            }
+        }
+        if root.p.inst-rows > 0: TileGrid {
+            tiles: root.p.inst-people;
+            rows: root.p.inst-rows;
+            clicked(i) => {
+                root.person-clicked(i);
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            if root.p.can-join: KButton {
+                text: "Join";
+                primary: true;
+                has-icon: true;
+                icon: Icons.join;
+                clicked => {
+                    root.join();
+                }
+            }
+            if root.p.can-request: KButton {
+                text: "Request invite";
+                has-icon: true;
+                icon: Icons.mail;
+                clicked => {
+                    root.request-invite(0);
+                }
+            }
+        }
+    }
+    if root.p.is-friend && !root.p.is-me: Card {
+        title: "INVITE";
+        HorizontalLayout {
+            spacing: 6px;
+            KButton {
+                text: "Invite to my instance";
+                enabled: root.p.can-invite;
+                clicked => {
+                    root.invite(msg.current-index);
+                }
+            }
+            msg := Select {
+                model: root.invite-messages;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+    if !root.p.is-friend && !root.p.is-me: HorizontalLayout {
+        alignment: start;
+        KButton {
+            text: "Add friend";
+            primary: true;
+            clicked => {
+                root.add-friend();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            spacing: 10px;
+            Card {
+                title: "BIO";
+                Text {
+                    text: root.p.bio == "" ? "—" : root.p.bio;
+                    color: root.p.bio == "" ? Theme.text-faint : Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                for link[i] in root.p.links: TouchArea {
+                    mouse-cursor: pointer;
+                    height: lt.preferred-height;
+                    clicked => {
+                        root.open-link(i);
+                    }
+                    lt := Text {
+                        x: 0;
+                        width: parent.width;
+                        text: link;
+                        color: Theme.accent-text;
+                        font-size: 12.5px;
+                        overflow: elide;
+                    }
+                }
+            }
+            if !root.p.is-me: NoteCard {
+                title: "NOTE (VRCHAT)";
+                text: root.p.vrchat-note;
+                placeholder: "Your note on VRChat (only you see it)";
+                save(t) => {
+                    root.save-vrchat-note(t);
+                }
+            }
+            NoteCard {
+                title: "MEMO (THIS COMPUTER)";
+                text: root.p.my-note;
+                placeholder: "Kept only in VRC-LC";
+                save(t) => {
+                    root.save-memo(t);
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 2;
+            spacing: 10px;
+            alignment: start;
+            Card {
+                title: "VRC-LC INFO";
+                Pairs {
+                    pairs: root.p.stats;
+                }
+            }
+            Card {
+                title: "INFO";
+                Pairs {
+                    pairs: root.p.info;
+                }
+            }
+        }
+    }
+}
+
+component PersonActivity inherits VerticalLayout {
+    in property <ProfileView> p;
+    callback period(int);
+    callback world-clicked(int);
+    spacing: 10px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.p.active-text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Period";
+            color: Theme.text-dim;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Select {
+            model: ["Last 7 days", "Last 30 days", "Last 90 days", "All time"];
+            current-index: root.p.period-index;
+            selected(i) => {
+                root.period(i);
+            }
+        }
+    }
+    Card {
+        title: root.p.is-me ? "WHEN YOU PLAY" : "WHEN THEY'RE ONLINE";
+        Heat {
+            values: root.p.heat;
+        }
+        Text {
+            text: root.p.peak;
+            color: Theme.text-dim;
+            font-size: 12px;
+        }
+    }
+    if root.p.has-overlap: Card {
+        title: "ONLINE OVERLAP";
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: round(root.p.overlap-pct * 100) + "%";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+            }
+            Rectangle {
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: Theme.raised;
+                horizontal-stretch: 1;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.p.overlap-pct;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                }
+            }
+        }
+        Text {
+            text: root.p.overlap-text;
+            color: Theme.text-dim;
+            font-size: 12px;
+        }
+        Heat {
+            values: root.p.overlap;
+            tint: Theme.accent;
+        }
+    }
+    if root.p.is-me: Card {
+        title: "DAILY PLAYTIME";
+        Text {
+            text: root.p.daily-avg;
+            color: Theme.text-dim;
+            font-size: 12px;
+        }
+        Bars {
+            values: root.p.daily;
+            labels: root.p.daily-labels;
+        }
+    }
+    if root.p.is-me && root.p.top-rows > 0: Card {
+        title: "MOST VISITED WORLDS";
+        TileGrid {
+            tiles: root.p.top-worlds;
+            rows: root.p.top-rows;
+            clicked(i) => {
+                root.world-clicked(i);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ world
+
+component WorldLeft inherits VerticalLayout {
+    in property <WorldView> w;
+    callback set-favorite(int);
+    callback open-author();
+    spacing: 10px;
+    Card {
+        pad: 0;
+        VerticalLayout {
+            spacing: 8px;
+            padding-bottom: 12px;
+            Banner {
+                banner: root.w.picture;
+                has-banner: root.w.has-picture;
+                banner-height: 170px;
+            }
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: root.w.name;
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    if root.w.signed-in: Select {
+                        width: 44px;
+                        model: root.w.fav-groups;
+                        current-index: root.w.fav-index;
+                        prefix: root.w.fav-index > 0 ? "★" : "☆";
+                        selected(i) => {
+                            root.set-favorite(i);
+                        }
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    height: au.preferred-height;
+                    clicked => {
+                        root.open-author();
+                    }
+                    au := Text {
+                        x: 0;
+                        width: parent.width;
+                        text: root.w.author;
+                        color: Theme.accent-text;
+                        font-size: 12.5px;
+                        font-family: "monospace";
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    alignment: start;
+                    if root.w.release != "": Pill {
+                        text: root.w.release;
+                        fg: Theme.text;
+                    }
+                    if root.w.badge != "": Pill {
+                        text: root.w.badge;
+                        fg: Theme.ask-me;
+                    }
+                }
+                ChipRow {
+                    chips: root.w.sizes;
+                }
+            }
+        }
+    }
+    Card {
+        title: "INFO";
+        Pairs {
+            pairs: root.w.info;
+        }
+        if root.w.tags != "": Text {
+            text: root.w.tags;
+            color: Theme.text-dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    Card {
+        title: "VRC-LC INFO";
+        Pairs {
+            pairs: root.w.local;
+        }
+    }
+}
+
+component WorldInstances inherits VerticalLayout {
+    in property <WorldView> w;
+    callback join-instance(int);
+    callback refresh();
+    callback create-instance(int, int);
+    callback person-clicked(int, int);
+    callback save-memo(string);
+    spacing: 10px;
+    Card {
+        HorizontalLayout {
+            spacing: 10px;
+            SectionTitle {
+                text: "INSTANCES";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                Icon {
+                    icon: Icons.globe;
+                    size: 12px;
+                }
+                Text {
+                    text: "Public " + root.w.public-count;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                Icon {
+                    icon: Icons.lock;
+                    size: 12px;
+                }
+                Text {
+                    text: "Private " + root.w.private-count;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            IconButton {
+                icon: Icons.refresh;
+                size: 24px;
+                clicked => {
+                    root.refresh();
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if root.w.rich-instances.length == 0: Text {
+            text: "No instances right now that VRC-LC can see.";
+            color: Theme.text-faint;
+            font-size: 13px;
+        }
+        for inst[i] in root.w.rich-instances: VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                Pill {
+                    text: inst.region;
+                    fg: Theme.text-dim;
+                }
+                Text {
+                    text: inst.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if inst.age-gate: Pill {
+                    text: "18+";
+                    fg: Theme.busy;
+                }
+                Pill {
+                    text: inst.detail;
+                    fg: Theme.text-dim;
+                    has-icon: true;
+                    icon: Icons.user;
+                }
+                KButton {
+                    text: "Join";
+                    has-icon: true;
+                    icon: Icons.join;
+                    clicked => {
+                        root.join-instance(i);
+                    }
+                }
+            }
+            if inst.rows > 0: TileGrid {
+                tiles: inst.people;
+                rows: inst.rows;
+                tile-height: 46px;
+                clicked(k) => {
+                    root.person-clicked(i, k);
+                }
+            }
+        }
+    }
+    Card {
+        title: "START A NEW INSTANCE";
+        HorizontalLayout {
+            spacing: 6px;
+            access := Select {
+                model: ["Public", "Friends+", "Friends", "Invite+", "Invite"];
+                current-index: 1;
+            }
+            region := Select {
+                model: ["US West", "US East", "Europe", "Japan"];
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            KButton {
+                text: "Start and join";
+                primary: true;
+                enabled: root.w.signed-in;
+                clicked => {
+                    root.create-instance(access.current-index, region.current-index);
+                }
+            }
+        }
+    }
+    Card {
+        title: "DESCRIPTION";
+        Text {
+            text: root.w.description == "" ? "—" : root.w.description;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+    NoteCard {
+        title: "MEMO";
+        text: root.w.memo;
+        placeholder: "Kept only in VRC-LC";
+        save(t) => {
+            root.save-memo(t);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ group
+
+component GroupLeft inherits VerticalLayout {
+    in property <GroupView> g;
+    callback represent(bool);
+    spacing: 10px;
+    Card {
+        pad: 0;
+        VerticalLayout {
+            spacing: 8px;
+            padding-bottom: 12px;
+            Banner {
+                banner: root.g.banner;
+                has-banner: root.g.has-banner;
+                icon: root.g.icon;
+                has-icon: root.g.has-icon;
+                banner-height: 110px;
+            }
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 5px;
+                    if root.g.is-owner: VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            icon: Icons.crown;
+                            tint: #f59e0b;
+                            size: 15px;
+                        }
+                    }
+                    Text {
+                        text: root.g.name;
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+                if root.g.owner != "": Text {
+                    text: root.g.owner;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    font-family: "monospace";
+                }
+                ChipRow {
+                    chips: root.g.chips;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    KButton {
+                        text: root.g.representing ? "Stop showing on my profile" : "Show on my profile";
+                        clicked => {
+                            root.represent(!root.g.representing);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Card {
+        title: "INFO";
+        Pairs {
+            pairs: root.g.info;
+        }
+    }
+    Card {
+        title: "VRC-LC INFO";
+        Pairs {
+            pairs: root.g.local;
+        }
+    }
+    if root.g.member.length > 0: Card {
+        title: "MEMBER INFO";
+        Pairs {
+            pairs: root.g.member;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the frame
+
+// Everything the details views show and do, set from Rust.
+export global Details {
+    in-out property <int> kind;
+    in-out property <[string]> crumbs;
+    in-out property <[string]> tab-names;
+    in-out property <[int]> tab-ids;
+    in-out property <int> tab;
+    in-out property <ProfileView> profile;
+    in-out property <WorldView> world;
+    in-out property <GroupView> group;
+    in-out property <AvatarView> avatar;
+    in-out property <[string]> invite-messages;
+    in-out property <[string]> request-messages;
     callback close();
-    // People
+    callback back();
+    callback tab-picked(int);
+    callback more();
     callback join();
     callback invite(int);
     callback request-invite(int);
     callback add-friend();
     callback save-note(string);
+    callback save-vrchat-note(string);
     callback open-link(int);
     callback profile-favorite(int);
-    // Worlds
+    callback open-current-world();
+    callback open-represented-group();
+    callback instance-person(int);
+    callback tile-clicked(int);
+    callback period(int);
+    callback top-world(int);
     callback join-instance(int);
     callback create-instance(int, int);
     callback world-favorite(int);
     callback open-author();
-    // Avatars
+    callback refresh-world();
+    callback instance-friend(int, int);
+    callback save-world-memo(string);
+    callback group-represent(bool);
+    callback group-more-members();
+    callback group-ban(string);
+    callback group-unban(int);
+    callback group-import-bans(string);
+    pure callback count-ids(string) -> int;
+    callback group-member(int);
+    callback group-open-link(int);
     callback use-avatar();
     callback avatar-favorite(int);
+    callback json-toggle(string);
+    callback json-refresh();
+    callback json-save();
+    // 0 popup, 1 docked left, 2 docked right
+    in-out property <int> dock;
+    // The "…" menu
+    in-out property <bool> menu-open;
+    in-out property <[string]> menu-items;
+    callback menu-picked(int);
+    // A confirmation dialog (shown while the title isn't empty)
+    in-out property <string> confirm-title;
+    in-out property <string> confirm-message;
+    in-out property <string> confirm-button: "Confirm";
+    callback confirmed();
+}
 
-    background: #0009;
+export component DetailContent inherits Rectangle {
+    // People
+    // Worlds
+    // Groups
+    // Avatars
+    // JSON
+
+    // Narrow (docked): the left column becomes a "Profile" tab (-1).
+    property <bool> narrow: root.width < 820px;
+    property <bool> show-left: !root.narrow || Details.tab == -1;
+    property <bool> show-right: !root.narrow || Details.tab != -1;
+    background: Theme.bg;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        // Breadcrumb + close
+        HorizontalLayout {
+            height: 34px;
+            spacing: 6px;
+            Rectangle {
+                background: Theme.card;
+                border-radius: Theme.radius-small;
+                border-width: 1px;
+                border-color: Theme.border;
+                width: crumbs.preferred-width + 8px;
+                crumbs := HorizontalLayout {
+                    x: 4px;
+                    spacing: 6px;
+                    IconButton {
+                        icon: Icons.chevron-left;
+                        size: 26px;
+                        y: 4px;
+                        enabled: Details.crumbs.length > 1;
+                        clicked => {
+                            Details.back();
+                        }
+                    }
+                    for c[i] in Details.crumbs: HorizontalLayout {
+                        spacing: 6px;
+                        if i > 0: VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                icon: Icons.chevron-right;
+                                size: 12px;
+                            }
+                        }
+                        Text {
+                            text: c;
+                            color: i == Details.crumbs.length - 1 ? Theme.text : Theme.text-dim;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 220px;
+                        }
+                    }
+                    Rectangle {
+                        width: 4px;
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.close;
+                clicked => {
+                    Details.close();
+                }
+            }
+        }
+        if root.narrow: TabBar {
+            show-overview: true;
+            names: Details.tab-names;
+            ids: Details.tab-ids;
+            current: Details.tab;
+            picked(id) => {
+                Details.tab-picked(id);
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 14px;
+            // Left column
+            if root.show-left: ScrollView {
+                max-height: 100000px;
+                width: root.narrow ? parent.width : 300px;
+                viewport-height: left.preferred-height;
+                left := VerticalLayout {
+                    width: parent.visible-width;
+                    if Details.kind == 1: PersonLeft {
+                        p: Details.profile;
+                        set-favorite(i) => {
+                            Details.profile-favorite(i);
+                        }
+                        more => {
+                            Details.more();
+                        }
+                        open-group => {
+                            Details.open-represented-group();
+                        }
+                    }
+                    if Details.kind == 2: WorldLeft {
+                        w: Details.world;
+                        set-favorite(i) => {
+                            Details.world-favorite(i);
+                        }
+                        open-author => {
+                            Details.open-author();
+                        }
+                    }
+                    if Details.kind == 4: GroupLeft {
+                        g: Details.group;
+                        represent(on) => {
+                            Details.group-represent(on);
+                        }
+                    }
+                    if Details.kind == 3: VerticalLayout {
+                        spacing: 10px;
+                        Card {
+                            pad: 0;
+                            VerticalLayout {
+                                spacing: 8px;
+                                padding-bottom: 12px;
+                                Banner {
+                                    banner: Details.avatar.picture;
+                                    has-banner: Details.avatar.has-picture;
+                                    banner-height: 220px;
+                                }
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Text {
+                                            text: Details.avatar.name;
+                                            color: Theme.text;
+                                            font-size: 18px;
+                                            font-weight: 700;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                        Select {
+                                            width: 44px;
+                                            model: Details.avatar.fav-groups;
+                                            current-index: Details.avatar.fav-index;
+                                            prefix: Details.avatar.fav-index > 0 ? "★" : "☆";
+                                            selected(i) => {
+                                                Details.avatar-favorite(i);
+                                            }
+                                        }
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        height: aa.preferred-height;
+                                        clicked => {
+                                            Details.open-author();
+                                        }
+                                        aa := Text {
+                                            x: 0;
+                                            width: parent.width;
+                                            text: Details.avatar.author;
+                                            color: Theme.accent-text;
+                                            font-size: 12.5px;
+                                            font-family: "monospace";
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        KButton {
+                                            text: "Use this avatar";
+                                            primary: true;
+                                            clicked => {
+                                                Details.use-avatar();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Card {
+                            title: "INFO";
+                            Pairs {
+                                pairs: Details.avatar.info;
+                            }
+                        }
+                    }
+                }
+            }
+            // Right column
+            if root.show-right: VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 10px;
+                if !root.narrow: TabBar {
+                    names: Details.tab-names;
+                    ids: Details.tab-ids;
+                    current: Details.tab;
+                    picked(id) => {
+                        Details.tab-picked(id);
+                    }
+                }
+                // Person: Info (0), grids (1-5), Activity (6), JSON (7)
+                if Details.kind == 1 && Details.tab == 0: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: pinfo.preferred-height;
+                    pinfo := PersonInfo {
+                        width: parent.visible-width;
+                        p: Details.profile;
+                        invite-messages: Details.invite-messages;
+                        request-messages: Details.request-messages;
+                        join => {
+                            Details.join();
+                        }
+                        invite(m) => {
+                            Details.invite(m);
+                        }
+                        request-invite(m) => {
+                            Details.request-invite(m);
+                        }
+                        add-friend => {
+                            Details.add-friend();
+                        }
+                        open-world => {
+                            Details.open-current-world();
+                        }
+                        person-clicked(i) => {
+                            Details.instance-person(i);
+                        }
+                        save-vrchat-note(t) => {
+                            Details.save-vrchat-note(t);
+                        }
+                        save-memo(t) => {
+                            Details.save-note(t);
+                        }
+                        open-link(i) => {
+                            Details.open-link(i);
+                        }
+                    }
+                }
+                if Details.kind == 1 && Details.tab >= 1 && Details.tab <= 5: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 8px;
+                    Text {
+                        text: Details.profile.tab-total;
+                        color: Theme.text-dim;
+                        font-size: 13px;
+                    }
+                    if Details.profile.tab-message != "": Text {
+                        text: Details.profile.tab-message;
+                        color: Theme.text-faint;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    ScrollView {
+                        max-height: 100000px;
+                        vertical-stretch: 1;
+                        viewport-height: grid.height;
+                        grid := TileGrid {
+                            width: parent.visible-width;
+                            tiles: Details.profile.tab-tiles;
+                            rows: Details.profile.tab-rows;
+                            clicked(i) => {
+                                Details.tile-clicked(i);
+                            }
+                        }
+                    }
+                }
+                if Details.kind == 1 && Details.tab == 6: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: pact.preferred-height;
+                    pact := PersonActivity {
+                        width: parent.visible-width;
+                        p: Details.profile;
+                        period(i) => {
+                            Details.period(i);
+                        }
+                        world-clicked(i) => {
+                            Details.top-world(i);
+                        }
+                    }
+                }
+                if Details.kind == 1 && Details.tab == 7: JsonView {
+                    vertical-stretch: 1;
+                    rows: Details.profile.json;
+                    toggle(p) => {
+                        Details.json-toggle(p);
+                    }
+                    refresh => {
+                        Details.json-refresh();
+                    }
+                    save => {
+                        Details.json-save();
+                    }
+                }
+                // World: Instances (0), JSON (7)
+                if Details.kind == 2 && Details.tab == 0: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: winst.preferred-height;
+                    winst := WorldInstances {
+                        width: parent.visible-width;
+                        w: Details.world;
+                        join-instance(i) => {
+                            Details.join-instance(i);
+                        }
+                        refresh => {
+                            Details.refresh-world();
+                        }
+                        create-instance(a, r) => {
+                            Details.create-instance(a, r);
+                        }
+                        person-clicked(i, k) => {
+                            Details.instance-friend(i, k);
+                        }
+                        save-memo(t) => {
+                            Details.save-world-memo(t);
+                        }
+                    }
+                }
+                if Details.kind == 2 && Details.tab == 7: JsonView {
+                    vertical-stretch: 1;
+                    rows: Details.world.json;
+                    toggle(p) => {
+                        Details.json-toggle(p);
+                    }
+                    refresh => {
+                        Details.json-refresh();
+                    }
+                    save => {
+                        Details.json-save();
+                    }
+                }
+                // Group: Info (0), Posts (1), Members (2), Photos (3), Moderation (4), JSON (7)
+                if Details.kind == 4 && Details.tab == 0: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: ginfo.preferred-height;
+                    ginfo := VerticalLayout {
+                        width: parent.visible-width;
+                        spacing: 10px;
+                        Card {
+                            title: "INFO";
+                            Text {
+                                text: Details.group.description == "" ? "—" : Details.group.description;
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                            for link[i] in Details.group.links: TouchArea {
+                                mouse-cursor: pointer;
+                                height: gl.preferred-height;
+                                clicked => {
+                                    Details.group-open-link(i);
+                                }
+                                gl := Text {
+                                    x: 0;
+                                    width: parent.width;
+                                    text: link;
+                                    color: Theme.accent-text;
+                                    font-size: 12.5px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        Card {
+                            title: "ANNOUNCEMENT";
+                            Text {
+                                text: Details.group.announcement == "" ? "—" : Details.group.announcement;
+                                color: Details.group.announcement == "" ? Theme.text-faint : Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Card {
+                            title: "RULES";
+                            Text {
+                                text: Details.group.rules == "" ? "—" : Details.group.rules;
+                                color: Details.group.rules == "" ? Theme.text-faint : Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+                if Details.kind == 4 && Details.tab == 1: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: posts.preferred-height;
+                    posts := VerticalLayout {
+                        width: parent.visible-width;
+                        spacing: 10px;
+                        if Details.group.posts.length == 0: Text {
+                            text: "No posts.";
+                            color: Theme.text-faint;
+                        }
+                        for post in Details.group.posts: Card {
+                            title: post.title;
+                            Text {
+                                text: post.detail;
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+                if Details.kind == 4 && Details.tab == 2: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 8px;
+                    RichList {
+                        vertical-stretch: 1;
+                        rows: Details.group.members;
+                        clicked(i) => {
+                            Details.group-member(i);
+                        }
+                    }
+                    if Details.group.more-members: HorizontalLayout {
+                        alignment: start;
+                        KButton {
+                            text: "Load more";
+                            clicked => {
+                                Details.group-more-members();
+                            }
+                        }
+                    }
+                }
+                if Details.kind == 4 && Details.tab == 3: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: photos.height;
+                    photos := Rectangle {
+                        width: parent.visible-width;
+                        height: max(40px, Details.group.photo-rows * (self.width / 3 * 0.6));
+                        if Details.group.photos.length == 0: Text {
+                            text: "No photos VRC-LC can see.";
+                            color: Theme.text-faint;
+                        }
+                        for ph in Details.group.photos: Rectangle {
+                            x: ph.col * parent.width / 3;
+                            y: ph.row * (parent.width / 3 * 0.6);
+                            width: parent.width / 3 - 6px;
+                            height: parent.width / 3 * 0.6 - 6px;
+                            border-radius: 6px;
+                            background: Theme.raised;
+                            clip: true;
+                            if ph.has-picture: Image {
+                                source: ph.picture;
+                                width: parent.width;
+                                height: parent.height;
+                                image-fit: cover;
+                            }
+                        }
+                    }
+                }
+                if Details.kind == 4 && Details.tab == 4: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 8px;
+                    if !Details.group.can-moderate: Text {
+                        text: "You don't have the right to see or change this group's bans.";
+                        color: Theme.text-faint;
+                        wrap: word-wrap;
+                    }
+                    if Details.group.can-moderate: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ban-id := TextField {
+                                placeholder: "User ID to ban (usr_…)";
+                                horizontal-stretch: 1;
+                            }
+                            KButton {
+                                text: "Ban";
+                                danger: true;
+                                enabled: ban-id.text != "";
+                                clicked => {
+                                    Details.group-ban(ban-id.text);
+                                    ban-id.text = "";
+                                }
+                            }
+                        }
+                        SectionTitle {
+                            text: "BANS (" + Details.group.bans.length + ")";
+                        }
+                        RichList {
+                            vertical-stretch: 1;
+                            rows: Details.group.bans;
+                            action(i) => {
+                                Details.group-unban(i);
+                            }
+                        }
+                        SectionTitle {
+                            text: "IMPORT BANS";
+                        }
+                        Text {
+                            text: "Paste a ban list: any text containing user IDs (usr_…), such as a CSV export. Users already banned are skipped.";
+                            color: Theme.text-dim;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        import-text := TextEdit {
+                            height: 70px;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            KButton {
+                                text: "Ban everyone listed (" + Details.count-ids(import-text.text) + ")";
+                                danger: true;
+                                enabled: Details.count-ids(import-text.text) > 0;
+                                clicked => {
+                                    Details.group-import-bans(import-text.text);
+                                }
+                            }
+                        }
+                    }
+                }
+                if Details.kind == 4 && Details.tab == 7: JsonView {
+                    vertical-stretch: 1;
+                    rows: Details.group.json;
+                    toggle(p) => {
+                        Details.json-toggle(p);
+                    }
+                    refresh => {
+                        Details.json-refresh();
+                    }
+                    save => {
+                        Details.json-save();
+                    }
+                }
+                // Avatar: Info (0), JSON (7)
+                if Details.kind == 3 && Details.tab == 0: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: ainfo.preferred-height;
+                    ainfo := VerticalLayout {
+                        width: parent.visible-width;
+                        spacing: 10px;
+                        Card {
+                            title: "DESCRIPTION";
+                            Text {
+                                text: Details.avatar.description == "" ? "—" : Details.avatar.description;
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Card {
+                            title: "PLATFORMS";
+                            Text {
+                                text: Details.avatar.platforms == "" ? "—" : Details.avatar.platforms;
+                                color: Theme.text;
+                                font-size: 13px;
+                            }
+                        }
+                        if Details.avatar.tags != "": Card {
+                            title: "TAGS";
+                            Text {
+                                text: Details.avatar.tags;
+                                color: Theme.text-dim;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+                if Details.kind == 3 && Details.tab == 7: JsonView {
+                    vertical-stretch: 1;
+                    rows: Details.avatar.json;
+                    toggle(p) => {
+                        Details.json-toggle(p);
+                    }
+                    refresh => {
+                        Details.json-refresh();
+                    }
+                    save => {
+                        Details.json-save();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The details over the whole window (Esc or a click outside closes it).
+export component DetailOverlay inherits Rectangle {
+    callback close();
+    background: Theme.overlay;
     TouchArea {
         clicked => {
             root.close();
@@ -118,86 +1853,74 @@ export component DetailPopup inherits Rectangle {
     init => {
         keys.focus();
     }
-
     Rectangle {
-        width: min(root.width - 32px, 640px);
-        height: root.height - 32px;
+        width: min(root.width - 48px, 1180px);
+        height: root.height - 48px;
         x: (root.width - self.width) / 2;
-        y: 16px;
-        background: Palette.background;
-        border-radius: 10px;
-        drop-shadow-blur: 20px;
-        drop-shadow-color: #0008;
+        y: 24px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000a;
         clip: true;
-        // Clicks on the card stay on the card.
         TouchArea { }
-        ScrollView {
+        DetailContent {
             width: parent.width;
             height: parent.height;
-            viewport-height: body.height;
-            body := VerticalLayout {
-                x: 0;
-                y: 0;
-                width: parent.visible-width;
-                height: self.preferred-height;
-                padding: 16px;
-                if root.kind == 1: ProfileBody {
-                    profile: root.profile;
-                    invite-messages: root.invite-messages;
-                    request-messages: root.request-messages;
-                    join => {
-                        root.join();
-                    }
-                    invite(m) => {
-                        root.invite(m);
-                    }
-                    request-invite(m) => {
-                        root.request-invite(m);
-                    }
-                    add-friend => {
-                        root.add-friend();
-                    }
-                    save-note(n) => {
-                        root.save-note(n);
-                    }
-                    set-favorite(i) => {
-                        root.profile-favorite(i);
-                    }
-                    open-link(i) => {
-                        root.open-link(i);
-                    }
-                    close => {
-                        root.close();
-                    }
-                }
-                if root.kind == 2: WorldBody {
-                    world: root.world;
-                    join-instance(i) => {
-                        root.join-instance(i);
-                    }
-                    create-instance(a, r) => {
-                        root.create-instance(a, r);
-                    }
-                    set-favorite(i) => {
-                        root.world-favorite(i);
-                    }
-                    open-author => {
-                        root.open-author();
-                    }
-                    close => {
-                        root.close();
+        }
+    }
+}
+
+// A confirmation dialog for things that can't be undone.
+export component Confirm inherits Rectangle {
+    in property <string> title;
+    in property <string> message;
+    in property <string> confirm-text: "Confirm";
+    in property <bool> danger: true;
+    callback confirmed();
+    callback cancelled();
+    background: Theme.overlay;
+    TouchArea { }
+    Rectangle {
+        width: min(root.width - 48px, 460px);
+        height: box.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.card;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border;
+        box := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 17px;
+                font-weight: 700;
+            }
+            Text {
+                text: root.message;
+                color: Theme.text-dim;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                KButton {
+                    text: "Cancel";
+                    clicked => {
+                        root.cancelled();
                     }
                 }
-                if root.kind == 3: AvatarBody {
-                    avatar: root.avatar;
-                    use-avatar => {
-                        root.use-avatar();
-                    }
-                    set-favorite(i) => {
-                        root.avatar-favorite(i);
-                    }
-                    close => {
-                        root.close();
+                KButton {
+                    text: root.confirm-text;
+                    danger: root.danger;
+                    primary: !root.danger;
+                    clicked => {
+                        root.confirmed();
                     }
                 }
             }

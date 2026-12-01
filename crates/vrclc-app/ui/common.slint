@@ -51,6 +51,57 @@ export struct NoticeRow {
 }
 
 // Everything the profile panel shows.
+// A small labelled pill (rank, 18+, platform, download size…).
+export struct Chip {
+    text: string,
+    color: color,
+    // 0 none, 1 pc, 2 phone, 3 id card, 4 globe, 5 lock, 6 user
+    icon: int,
+}
+
+// "Label ...... value" for info cards.
+export struct InfoPair {
+    label: string,
+    value: string,
+}
+
+// A tile in a details grid. Rust places it: `col` and `row` in a 3-column grid; a header
+// spans the row.
+export struct Tile {
+    header: bool,
+    title: string,
+    detail: string,
+    picture: image,
+    has-picture: bool,
+    round: bool,
+    status: string,
+    initial: string,
+    col: int,
+    row: int,
+}
+
+// One line of the JSON tree (UI-DET-02).
+export struct JsonRow {
+    depth: int,
+    key: string,
+    value: string,
+    // 0 string, 1 number, 2 true/false/null, 3 { or [, 4 } or ], 5 folded {…}/[…]
+    kind: int,
+    foldable: bool,
+    path: string,
+    comma: bool,
+}
+
+// One instance of a world (UI-DET-WORLD-01).
+export struct InstanceRow {
+    region: string,
+    title: string,
+    detail: string,
+    people: [Tile],
+    rows: int,
+    age-gate: bool,
+}
+
 export struct ProfileView {
     open: bool,
     name: string,
@@ -81,6 +132,59 @@ export struct ProfileView {
     links: [string],
     fav-groups: [string],
     fav-index: int,
+    // UI-DET-PERSON-01
+    banner: image,
+    has-banner: bool,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+    chips: [Chip],
+    language-list: [string],
+    badges: [image],
+    is-me: bool,
+    avatar-name: string,
+    avatar-detail: string,
+    avatar-picture: image,
+    has-avatar-picture: bool,
+    has-group: bool,
+    group-name: string,
+    group-detail: string,
+    group-owner: bool,
+    group-icon: image,
+    has-group-icon: bool,
+    group-banner: image,
+    has-group-banner: bool,
+    // Info tab
+    inst-has: bool,
+    inst-world: string,
+    inst-picture: image,
+    inst-has-picture: bool,
+    inst-access: string,
+    inst-players: string,
+    inst-people: [Tile],
+    inst-rows: int,
+    vrchat-note: string,
+    stats: [InfoPair],
+    info: [InfoPair],
+    own: [InfoPair],
+    // The open grid tab (Groups, Worlds…)
+    tab-tiles: [Tile],
+    tab-rows: int,
+    tab-message: string,
+    tab-total: string,
+    json: [JsonRow],
+    // Activity tab
+    period-index: int,
+    active-text: string,
+    has-overlap: bool,
+    overlap: [int],
+    overlap-text: string,
+    overlap-pct: float,
+    daily: [float],
+    daily-labels: [string],
+    daily-avg: string,
+    top-worlds: [Tile],
+    top-rows: int,
 }
 
 // One saved message slot.
@@ -114,6 +218,15 @@ export struct WorldView {
     // "Not a favorite" first, then your world groups.
     fav-groups: [string],
     fav-index: int,
+    release: string,
+    sizes: [Chip],
+    info: [InfoPair],
+    local: [InfoPair],
+    memo: string,
+    public-count: int,
+    private-count: int,
+    rich-instances: [InstanceRow],
+    json: [JsonRow],
 }
 
 // Everything the avatar popup shows.
@@ -130,6 +243,8 @@ export struct AvatarView {
     tags: string,
     fav-groups: [string],
     fav-index: int,
+    info: [InfoPair],
+    json: [JsonRow],
 }
 
 // One row of a picture list: a section header, or an item with its picture.
@@ -173,6 +288,16 @@ export struct GroupView {
     facts: string,
     rules: string,
     links: [string],
+    owner: string,
+    is-owner: bool,
+    chips: [Chip],
+    info: [InfoPair],
+    local: [InfoPair],
+    member: [InfoPair],
+    announcement: string,
+    photos: [Tile],
+    photo-rows: int,
+    json: [JsonRow],
 }
 
 // A small coloured dot for a VRChat status.

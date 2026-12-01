@@ -97,6 +97,18 @@ pub struct InstanceInfo {
     pub capacity: u32,
     pub region: String,
     pub full: bool,
+    /// For group instances: the group's name, when VRChat includes it.
+    #[serde(default, deserialize_with = "group_name")]
+    #[serde(rename = "group")]
+    pub group_name: String,
+    #[serde(default, rename = "ageGate")]
+    pub age_gate: bool,
+}
+
+/// Reads `group.name` from an instance.
+fn group_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    Ok(v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string())
 }
 
 /// Who can join a new instance.

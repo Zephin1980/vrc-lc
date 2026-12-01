@@ -81,11 +81,13 @@ pub struct WindowSettings {
     pub zoom: f32,
     /// Right panel tab: 0 friends, 1 groups.
     pub panel_tab: i32,
+    /// Where details open: 0 popup, 1 docked left, 2 docked right (UI-DET-01).
+    pub details_dock: i32,
 }
 
 impl Default for WindowSettings {
     fn default() -> Self {
-        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, zoom: 1.0, panel_tab: 0 }
+        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, zoom: 1.0, panel_tab: 0, details_dock: 0 }
     }
 }
 

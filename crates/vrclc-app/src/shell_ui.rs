@@ -69,6 +69,15 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
     ui.set_menu_favorites_open(w.favorites_open);
     ui.set_menu_social_open(w.social_open);
     ui.set_panel_tab(w.panel_tab);
+    ui.global::<crate::Details>().set_dock(w.details_dock);
+    ui.on_details_dock_changed({
+        let settings = settings.clone();
+        move |d| {
+            let mut s = settings.lock().unwrap();
+            s.window.details_dock = d;
+            save(&s);
+        }
+    });
     // The desktop's scale is known once the window is shown.
     let weak = ui.as_weak();
     slint::Timer::single_shot(Duration::from_millis(300), move || {

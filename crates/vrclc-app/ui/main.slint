@@ -3,7 +3,7 @@ import { Theme } from "theme.slint";
 import { EmptyState, Segmented } from "kit.slint";
 import { LeftMenu, RightPanel, StatusBar, StatusLight } from "shell.slint";
 import { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView } from "common.slint";
-import { DetailPopup } from "detail.slint";
+import { Details, DetailContent, DetailOverlay, Confirm } from "detail.slint";
 import { InstancePage } from "instance.slint";
 import { FriendsPage } from "friends.slint";
 import { SearchPage } from "search.slint";
@@ -15,7 +15,7 @@ import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
-export { StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
+export { Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -46,6 +46,7 @@ export component MainWindow inherits Window {
     in property <string> uptime;
     // +1 bigger, -1 smaller, 0 back to 100%.
     callback zoom-step(int);
+    callback details-dock-changed(int);
 
     // Instance tab
     in property <string> world-name: "Not in a world";
@@ -54,17 +55,6 @@ export component MainWindow inherits Window {
     in property <[PlayerRow]> players;
     in property <[EventRow]> events;
 
-    // The details popup: 0 closed, 1 a person, 2 a world, 3 an avatar.
-    in property <int> detail-kind;
-    in property <ProfileView> profile;
-    in property <WorldView> world;
-    in property <AvatarView> avatar;
-    callback detail-close();
-    callback profile-set-favorite(int);
-    callback world-set-favorite(int);
-    callback world-open-author();
-    callback avatar-use();
-    callback avatar-set-favorite(int);
     // Any picture list: a row clicked, its button pressed, a section folded.
     callback list-clicked(string, int);
     callback list-action(string, int);
@@ -81,10 +71,6 @@ export component MainWindow inherits Window {
     in-out property <bool> friends-show-elsewhere: true;
     callback friends-list-options-changed();
     callback friends-toggle-section(string);
-    callback profile-open-link(int);
-    callback profile-join();
-    callback profile-invite(int);
-    callback profile-request-invite(int);
     in property <[string]> invite-message-options: ["No message"];
     in property <[string]> request-message-options: ["No message"];
     in property <[MessageRow]> invite-messages;
@@ -94,15 +80,11 @@ export component MainWindow inherits Window {
     callback open-exports();
     callback import-favorites(int, string);
     pure callback count-fav-ids(int, string) -> int;
-    callback profile-add-friend();
-    callback profile-save-note(string);
 
     // Search tab
     in property <[RichRow]> people;
     in property <[RichRow]> worlds;
     callback search(string, bool);
-    callback join-instance(int);
-    callback create-instance(int, int);
 
     // Favorites and Avatars tabs
     in property <[RichRow]> fav-friends;
@@ -118,17 +100,8 @@ export component MainWindow inherits Window {
 
     // Groups tab
     in property <[RichRow]> my-groups;
-    callback group-open-link(int);
-    in property <GroupView> group;
     callback refresh-groups();
     callback group-clicked(int);
-    callback group-represent(bool);
-    callback group-more-members();
-    callback group-ban(string);
-    callback group-unban(int);
-    callback group-import-bans(string);
-    pure callback count-user-ids(string) -> int;
-    callback group-close();
 
     // Screenshots tab
     in property <[ResultRow]> shots;
@@ -257,6 +230,16 @@ export component MainWindow inherits Window {
                             root.menu-collapsed-changed(c);
                         }
                     }
+                    if Details.kind != 0 && Details.dock == 1: Rectangle {
+                        width: min(600px, root.width * 0.42);
+                        // Keep the details' own sizes from limiting the window.
+                        min-height: 0;
+                        max-height: 100000px;
+                        DetailContent {
+                            width: parent.width;
+                            height: parent.height;
+                        }
+                    }
                     VerticalLayout {
                         horizontal-stretch: 1;
                         if root.page == "feed" || root.page == "social-log" || root.page == "notifications": Rectangle {
@@ -363,42 +346,11 @@ export component MainWindow inherits Window {
                                 GroupsPage {
                                     signed-in: root.account-state == 2;
                                     groups: root.my-groups;
-                                    group: root.group;
                                     refresh => {
                                         root.refresh-groups();
                                     }
                                     group-clicked(i) => {
                                         root.group-clicked(i);
-                                    }
-                                    represent(on) => {
-                                        root.group-represent(on);
-                                    }
-                                    more-members => {
-                                        root.group-more-members();
-                                    }
-                                    ban(id) => {
-                                        root.group-ban(id);
-                                    }
-                                    unban(i) => {
-                                        root.group-unban(i);
-                                    }
-                                    import-bans(t) => {
-                                        root.group-import-bans(t);
-                                    }
-                                    count-ids(t) => {
-                                        root.count-user-ids(t)
-                                    }
-                                    close => {
-                                        root.group-close();
-                                    }
-                                    list-clicked(l, i) => {
-                                        root.list-clicked(l, i);
-                                    }
-                                    list-action(l, i) => {
-                                        root.list-action(l, i);
-                                    }
-                                    open-link(i) => {
-                                        root.group-open-link(i);
                                     }
                                 }
                             }
@@ -518,6 +470,10 @@ export component MainWindow inherits Window {
                         root.theme-changed(i);
                     }
                     zoom-text: root.zoom-text;
+                    details-dock <=> Details.dock;
+                    details-dock-changed(i) => {
+                        root.details-dock-changed(i);
+                    }
                     zoom-step(d) => {
                         root.zoom-step(d);
                     }
@@ -589,6 +545,16 @@ export component MainWindow inherits Window {
                         }
 
                     }
+                    if Details.kind != 0 && Details.dock == 2: Rectangle {
+                        width: min(600px, root.width * 0.42);
+                        // Keep the details' own sizes from limiting the window.
+                        min-height: 0;
+                        max-height: 100000px;
+                        DetailContent {
+                            width: parent.width;
+                            height: parent.height;
+                        }
+                    }
                     panel := RightPanel {
                         friends: root.friends;
                         friends-tab-title: root.friends-tab-title;
@@ -646,56 +612,67 @@ export component MainWindow inherits Window {
         keys.focus();
     }
 
-    if root.detail-kind != 0: DetailPopup {
+    if Details.kind != 0 && Details.dock == 0: DetailOverlay {
         width: root.width;
         height: root.height;
-        kind: root.detail-kind;
-        profile: root.profile;
-        world: root.world;
-        avatar: root.avatar;
-        invite-messages: root.invite-message-options;
-        request-messages: root.request-message-options;
         close => {
-            root.detail-close();
+            Details.close();
         }
-        join => {
-            root.profile-join();
+    }
+    if Details.confirm-title != "": Confirm {
+        width: root.width;
+        height: root.height;
+        title: Details.confirm-title;
+        message: Details.confirm-message;
+        confirm-text: Details.confirm-button;
+        confirmed => {
+            Details.confirmed();
         }
-        invite(m) => {
-            root.profile-invite(m);
+        cancelled => {
+            Details.confirm-title = "";
         }
-        request-invite(m) => {
-            root.profile-request-invite(m);
+    }
+    if Details.menu-open: Rectangle {
+        width: root.width;
+        height: root.height;
+        TouchArea {
+            clicked => {
+                Details.menu-open = false;
+            }
         }
-        add-friend => {
-            root.profile-add-friend();
-        }
-        save-note(n) => {
-            root.profile-save-note(n);
-        }
-        open-link(i) => {
-            root.profile-open-link(i);
-        }
-        profile-favorite(i) => {
-            root.profile-set-favorite(i);
-        }
-        join-instance(i) => {
-            root.join-instance(i);
-        }
-        create-instance(a, r) => {
-            root.create-instance(a, r);
-        }
-        world-favorite(i) => {
-            root.world-set-favorite(i);
-        }
-        open-author => {
-            root.world-open-author();
-        }
-        use-avatar => {
-            root.avatar-use();
-        }
-        avatar-favorite(i) => {
-            root.avatar-set-favorite(i);
+        Rectangle {
+            x: (root.width - self.width) / 2;
+            y: 120px;
+            width: 260px;
+            height: menu.preferred-height;
+            background: Theme.raised;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #000a;
+            menu := VerticalLayout {
+                padding: 6px;
+                for item[i] in Details.menu-items: Rectangle {
+                    height: 32px;
+                    border-radius: 5px;
+                    background: mt.has-hover ? Theme.card-hover : transparent;
+                    Text {
+                        x: 12px;
+                        text: item;
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    mt := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Details.menu-open = false;
+                            Details.menu-picked(i);
+                        }
+                    }
+                }
+            }
         }
     }
 }

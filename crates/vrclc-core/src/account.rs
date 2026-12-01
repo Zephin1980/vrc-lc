@@ -46,6 +46,16 @@ pub enum Command {
     LoadUser { user_id: String },
     LoadWorld { world_id: String },
     LoadAvatar { avatar_id: String },
+    /// One tab of a person's details (UI-DET-PERSON-02).
+    LoadUserTab { user_id: String, tab: UserTab },
+    /// Name, picture and capacity of a world, for a person's current instance.
+    LoadWorldBrief { world_id: String },
+    /// How many people are in an instance.
+    LoadInstanceInfo { location: String },
+    /// Removes a friend (asked for after a confirmation).
+    Unfriend { user_id: String },
+    /// Your VRChat note on someone (UI-DATA-05).
+    SetUserNote { user_id: String, note: String },
     /// Puts a friend, world or avatar in the favorite group named `group` (moving it if
     /// it's in another), or takes it out of favorites with `None`.
     SetFavoriteGroup { kind: FavoriteKind, thing_id: String, group: Option<String> },
@@ -101,6 +111,16 @@ pub enum Update {
     UserProfile(Box<LimitedUser>),
     WorldInfo(Box<World>),
     AvatarInfo(Box<Avatar>),
+    /// The raw API data behind a details view (its ID: `usr_…`, `wrld_…`, `grp_…`, `avtr_…`).
+    Json { id: String, json: serde_json::Value },
+    /// The group someone shows on their profile (`None`: none).
+    Represented { user_id: String, group: Option<crate::api::RepresentedGroup> },
+    /// One tab of a person's details; `Err` with what VRChat said when it's not available.
+    UserTab { user_id: String, tab: UserTab, items: Result<Vec<TabItem>, String> },
+    WorldBrief { world_id: String, name: String, thumbnail: String, capacity: u32 },
+    InstanceInfo(Box<crate::api::InstanceInfo>),
+    /// Download size per platform ("PC", "Android", "iOS") in bytes.
+    WorldSizes { world_id: String, sizes: Vec<(String, u64)> },
     Favorites(Box<FavoritesView>),
     MyAvatars(Vec<Avatar>),
     MyGroups(Vec<MyGroup>),
@@ -119,6 +139,28 @@ pub enum Update {
     Picture(crate::images::PictureResult),
     /// Something went wrong but the account is still usable.
     Problem(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserTab {
+    Groups,
+    Worlds,
+    FavoriteWorlds,
+    Avatars,
+    MutualFriends,
+}
+
+/// One tile in a details tab: a group, world, avatar or person.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TabItem {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+    pub picture_url: String,
+    /// Sub-section (own groups vs others; a favorite group's name).
+    pub section: String,
+    /// For people: their status word.
+    pub status: String,
 }
 
 /// How VRC-LC's connections to VRChat are doing (UI-BAR-01).
@@ -145,6 +187,11 @@ pub struct GroupDetail {
     pub members: Vec<GroupMember>,
     /// `None` when you don't have the right to see bans.
     pub bans: Option<Vec<GroupMember>>,
+    pub json: serde_json::Value,
+    pub announcement: Option<crate::api::GroupAnnouncement>,
+    pub roles: Vec<crate::api::GroupRole>,
+    /// Pictures from the group's first gallery.
+    pub photos: Vec<String>,
 }
 
 /// All favorites, for the Favorites and Avatars tabs.
@@ -154,6 +201,8 @@ pub struct FavoritesView {
     pub friends: Vec<Favorite>,
     pub worlds: Vec<FavoritedThing>,
     pub avatars: Vec<FavoritedThing>,
+    /// How many favorites each group holds, by kind.
+    pub limits: crate::api::FavoriteLimitsPerGroup,
 }
 
 pub struct AccountConfig {
@@ -193,6 +242,8 @@ struct State {
     health: Health,
     /// The health last sent to the frontend.
     health_sent: Health,
+    /// Download sizes already looked up, by (file, version).
+    file_sizes: HashMap<(String, u32), u64>,
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
@@ -223,6 +274,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         pictures_requested: HashSet::new(),
         health: Health::default(),
         health_sent: Health::default(),
+        file_sizes: HashMap::new(),
     };
 
     restore(&mut st, &send).await;
@@ -474,7 +526,15 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             let members = st.api.group_members(&group_id, 0).await.unwrap_or_default();
             // Seeing bans needs moderation rights; without them this simply fails.
             let bans = all_bans(&st.api, &group_id).await;
-            send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans })));
+            let json = st.api.group_json(&group_id).await.unwrap_or(serde_json::Value::Null);
+            let announcement = st.api.group_announcement(&group_id).await.ok().flatten();
+            let roles = st.api.group_roles(&group_id).await.unwrap_or_default();
+            let gallery = json.pointer("/galleries/0/id").and_then(|v| v.as_str()).map(str::to_string);
+            let photos = match gallery {
+                Some(g) => st.api.group_gallery_images(&group_id, &g).await.unwrap_or_default(),
+                None => Vec::new(),
+            };
+            send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans, json, announcement, roles, photos })));
         }
         Command::LoadMoreMembers { group_id, offset } => match st.api.group_members(&group_id, offset).await {
             Ok(members) => send(Update::GroupMembers { group_id, offset, members }),
@@ -588,16 +648,65 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Ok(()) => send(Update::Done("Avatar changed.".into())),
             Err(e) => report(st, e, "Couldn't change your avatar", send).await,
         },
-        Command::LoadWorld { world_id } => match st.api.world(&world_id).await {
-            Ok(w) => {
+        Command::LoadWorld { world_id } => match st.api.world_with_json(&world_id).await {
+            Ok((w, json)) => {
                 st.world_names.insert(w.id.clone(), w.name.clone());
+                let packages = w.unity_packages.clone();
                 send(Update::WorldInfo(Box::new(w)));
+                send(Update::Json { id: world_id.clone(), json });
+                // Download size of the newest build for each platform (UI-DATA-06).
+                let mut sizes = Vec::new();
+                for (key, word) in [("standalonewindows", "PC"), ("android", "Android"), ("ios", "iOS")] {
+                    let newest = packages.iter().filter(|p| p.platform == key).filter_map(|p| crate::api::file_ref(&p.asset_url)).max_by_key(|(_, v)| *v);
+                    let Some((file, version)) = newest else { continue };
+                    let size = match st.file_sizes.get(&(file.clone(), version)) {
+                        Some(s) => Some(*s),
+                        None => st.api.file_size(&file, version).await.ok().flatten(),
+                    };
+                    if let Some(size) = size {
+                        st.file_sizes.insert((file, version), size);
+                        sizes.push((word.to_string(), size));
+                    }
+                }
+                if !sizes.is_empty() {
+                    send(Update::WorldSizes { world_id, sizes });
+                }
             }
             Err(e) => report(st, e, "Couldn't load that world", send).await,
         },
-        Command::LoadAvatar { avatar_id } => match st.api.avatar(&avatar_id).await {
-            Ok(a) => send(Update::AvatarInfo(Box::new(a))),
+        Command::LoadAvatar { avatar_id } => match st.api.avatar_with_json(&avatar_id).await {
+            Ok((a, json)) => {
+                send(Update::AvatarInfo(Box::new(a)));
+                send(Update::Json { id: avatar_id, json });
+            }
             Err(e) => report(st, e, "Couldn't load that avatar's details", send).await,
+        },
+        Command::LoadUserTab { user_id, tab } => {
+            let items = load_user_tab(st, &user_id, tab).await.map_err(|e| e.to_string());
+            send(Update::UserTab { user_id, tab, items });
+        }
+        Command::LoadWorldBrief { world_id } => {
+            if let Ok(w) = st.api.world(&world_id).await {
+                st.world_names.insert(w.id.clone(), w.name.clone());
+                send(Update::WorldBrief { world_id, name: w.name, thumbnail: w.thumbnail_image_url, capacity: w.capacity });
+            }
+        }
+        Command::LoadInstanceInfo { location } => {
+            if let Ok(mut info) = st.api.instance(&location).await {
+                info.location = location;
+                send(Update::InstanceInfo(Box::new(info)));
+            }
+        }
+        Command::Unfriend { user_id } => match st.api.unfriend(&user_id).await {
+            Ok(()) => {
+                send(Update::Done("Removed from your friends.".into()));
+                refresh_friends(st, send).await;
+            }
+            Err(e) => report(st, e, "Couldn't remove that friend", send).await,
+        },
+        Command::SetUserNote { user_id, note } => match st.api.set_user_note(&user_id, note.trim()).await {
+            Ok(()) => send(Update::Done("VRChat note saved.".into())),
+            Err(e) => report(st, e, "Couldn't save the note on VRChat", send).await,
         },
         Command::SetFavoriteGroup { kind, thing_id, group } => {
             let existing = match st.api.favorites(kind).await {
@@ -637,8 +746,13 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 }
             }
         }
-        Command::LoadUser { user_id } => match st.api.user(&user_id).await {
-            Ok(user) => send(Update::UserProfile(Box::new(user))),
+        Command::LoadUser { user_id } => match st.api.user_with_json(&user_id).await {
+            Ok((user, json)) => {
+                send(Update::UserProfile(Box::new(user)));
+                send(Update::Json { id: user_id.clone(), json });
+                let group = st.api.represented_group(&user_id).await.ok().flatten();
+                send(Update::Represented { user_id, group });
+            }
             Err(e) => report(st, e, "Couldn't load that profile", send).await,
         },
     }
@@ -657,6 +771,60 @@ async fn all_bans(api: &ApiClient, group_id: &str) -> Option<Vec<GroupMember>> {
     }
 }
 
+async fn load_user_tab(st: &mut State, user_id: &str, tab: UserTab) -> Result<Vec<TabItem>, ApiError> {
+    Ok(match tab {
+        UserTab::Groups => st
+            .api
+            .user_groups(user_id)
+            .await?
+            .into_iter()
+            .map(|g| TabItem {
+                section: if g.owner_id == user_id { "own".into() } else { String::new() },
+                detail: format!("{} members", g.member_count),
+                id: g.group_id,
+                name: g.name,
+                picture_url: g.icon_url,
+                status: String::new(),
+            })
+            .collect(),
+        UserTab::Worlds => st
+            .api
+            .user_worlds(user_id)
+            .await?
+            .into_iter()
+            .map(|w| TabItem { detail: format!("{} people now", w.occupants), id: w.id, name: w.name, picture_url: w.thumbnail_image_url, ..Default::default() })
+            .collect(),
+        UserTab::FavoriteWorlds => st
+            .api
+            .user_favorite_worlds(user_id)
+            .await?
+            .into_iter()
+            .map(|w| TabItem {
+                detail: format!("{} people now", w.occupants),
+                section: w.favorite_group,
+                id: w.id,
+                name: w.name,
+                picture_url: w.thumbnail_image_url,
+                status: String::new(),
+            })
+            .collect(),
+        UserTab::Avatars => st
+            .api
+            .user_avatars(user_id)
+            .await?
+            .into_iter()
+            .map(|a| TabItem { detail: a.release_status, id: a.id, name: a.name, picture_url: a.thumbnail_image_url, ..Default::default() })
+            .collect(),
+        UserTab::MutualFriends => st
+            .api
+            .mutual_friends(user_id)
+            .await?
+            .into_iter()
+            .map(|m| TabItem { detail: m.status_description, id: m.id, name: m.display_name, picture_url: m.icon_url, status: m.status, section: String::new() })
+            .collect(),
+    })
+}
+
 async fn load_favorites(st: &mut State, send: &impl Fn(Update)) {
     let groups = st.api.favorite_groups().await;
     let friends = st.api.favorites(FavoriteKind::Friend).await;
@@ -664,7 +832,8 @@ async fn load_favorites(st: &mut State, send: &impl Fn(Update)) {
     let avatars = st.api.favorite_avatars().await;
     match (groups, friends, worlds, avatars) {
         (Ok(groups), Ok(friends), Ok(worlds), Ok(avatars)) => {
-            send(Update::Favorites(Box::new(FavoritesView { groups, friends, worlds, avatars })));
+            let limits = st.api.favorite_limits().await.map(|l| l.max_favorites_per_group).unwrap_or_default();
+            send(Update::Favorites(Box::new(FavoritesView { groups, friends, worlds, avatars, limits })));
         }
         (Err(e), ..) | (_, Err(e), ..) | (_, _, Err(e), _) | (.., Err(e)) => report(st, e, "Couldn't load favorites", send).await,
     }

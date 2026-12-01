@@ -543,10 +543,15 @@ impl History {
     /// from the online/offline changes VRC-LC saw. Sessions without a seen end count
     /// for at most two hours.
     pub fn activity(&self, user_id: &str) -> Result<[[u32; 24]; 7]> {
+        self.activity_since(user_id, NaiveDateTime::MIN)
+    }
+
+    /// Like [`History::activity`], counting only time after `since`.
+    pub fn activity_since(&self, user_id: &str, since: NaiveDateTime) -> Result<[[u32; 24]; 7]> {
         use chrono::{Datelike, Duration, Timelike};
         let mut grid = [[0u32; 24]; 7];
-        let mut stmt = self.conn.prepare("SELECT time, kind FROM friend_feed WHERE user_id = ?1 ORDER BY time, id")?;
-        let rows = stmt.query_map([user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut stmt = self.conn.prepare("SELECT time, kind FROM friend_feed WHERE user_id = ?1 AND time >= ?2 ORDER BY time, id")?;
+        let rows = stmt.query_map(params![user_id, fmt_time(since)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut add = |from: NaiveDateTime, to: NaiveDateTime| {
             let mut t = from;
             while t < to {
@@ -578,6 +583,117 @@ impl History {
             add(start, start + cap);
         }
         Ok(grid)
+    }
+
+    /// Your own play sessions after `since` as (start, end), from the instances you visited.
+    /// An instance without a recorded end counts until now if it's the newest, else 2 hours.
+    fn my_sessions(&self, since: NaiveDateTime) -> Result<Vec<(NaiveDateTime, NaiveDateTime)>> {
+        let mut stmt = self.conn.prepare("SELECT joined_at, left_at FROM instances WHERE joined_at >= ?1 ORDER BY joined_at")?;
+        let rows: Vec<(String, Option<String>)> =
+            stmt.query_map([fmt_time(since)], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+        let now = chrono::Local::now().naive_local();
+        let n = rows.len();
+        Ok(rows
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, (a, b))| {
+                let start = parse_time(&a)?;
+                let end = match b.as_deref().and_then(parse_time) {
+                    Some(e) => e,
+                    None if i + 1 == n => now,
+                    None => start + chrono::Duration::hours(2),
+                };
+                Some((start, end.max(start)))
+            })
+            .collect())
+    }
+
+    /// When you play: minutes per weekday (Monday first) and hour, after `since`.
+    pub fn my_activity(&self, since: NaiveDateTime) -> Result<[[u32; 24]; 7]> {
+        use chrono::{Datelike, Duration, Timelike};
+        let mut grid = [[0u32; 24]; 7];
+        for (from, to) in self.my_sessions(since)? {
+            let mut t = from;
+            while t < to {
+                grid[t.weekday().num_days_from_monday() as usize][t.hour() as usize] += 1;
+                t += Duration::minutes(1);
+            }
+        }
+        Ok(grid)
+    }
+
+    /// Hours played per day for the last `days` days, oldest first.
+    pub fn daily_playtime(&self, days: i64) -> Result<Vec<(chrono::NaiveDate, f32)>> {
+        let today = chrono::Local::now().date_naive();
+        let first = today - chrono::Duration::days(days - 1);
+        let mut hours = vec![0f32; days.max(0) as usize];
+        for (from, to) in self.my_sessions(first.and_hms_opt(0, 0, 0).unwrap_or(NaiveDateTime::MIN))? {
+            let mut t = from;
+            while t < to {
+                let day_end = (t.date() + chrono::Duration::days(1)).and_hms_opt(0, 0, 0).unwrap_or(to);
+                let end = day_end.min(to);
+                let i = (t.date() - first).num_days();
+                if (0..days).contains(&i) {
+                    hours[i as usize] += (end - t).num_minutes() as f32 / 60.0;
+                }
+                t = end;
+            }
+        }
+        Ok(hours.into_iter().enumerate().map(|(i, h)| (first + chrono::Duration::days(i as i64), h)).collect())
+    }
+
+    /// Worlds you visited most after `since`: (world ID, name, visits, minutes), most first.
+    pub fn most_visited_worlds(&self, since: NaiveDateTime, limit: usize) -> Result<Vec<(String, String, u32, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT world_id, MAX(COALESCE(world_name, '')), COUNT(*) FROM instances WHERE joined_at >= ?1
+             GROUP BY world_id ORDER BY COUNT(*) DESC LIMIT ?2",
+        )?;
+        let rows: Vec<(String, String, u32)> =
+            stmt.query_map(params![fmt_time(since), limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_>>()?;
+        rows.into_iter().map(|(id, name, n)| Ok((id.clone(), name, n, self.world_stats(&id)?.2))).collect()
+    }
+
+    /// For a world: how many times you've been, when last, and minutes spent there.
+    pub fn world_stats(&self, world_id: &str) -> Result<(u32, Option<NaiveDateTime>, i64)> {
+        let mut stmt = self.conn.prepare("SELECT joined_at, left_at FROM instances WHERE world_id = ?1")?;
+        let rows: Vec<(String, Option<String>)> = stmt.query_map([world_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+        let mut last = None;
+        let mut minutes = 0;
+        for (a, b) in &rows {
+            let Some(start) = parse_time(a) else { continue };
+            last = last.max(Some(start));
+            if let Some(end) = b.as_deref().and_then(parse_time) {
+                minutes += (end - start).num_minutes().max(0);
+            }
+        }
+        Ok((rows.len() as u32, last, minutes))
+    }
+
+    /// For a group: how many of its instances you've joined, and when last.
+    pub fn group_stats(&self, group_id: &str) -> Result<(u32, Option<NaiveDateTime>)> {
+        let pattern = format!("%({group_id})%");
+        let (n, last): (i64, Option<String>) =
+            self.conn.query_row("SELECT COUNT(*), MAX(joined_at) FROM instances WHERE location LIKE ?1", [pattern], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok((n as u32, last.as_deref().and_then(parse_time)))
+    }
+
+    /// When VRC-LC first saw this person on your friends list.
+    pub fn friended_at(&self, user_id: &str) -> Result<Option<NaiveDateTime>> {
+        let t: Option<String> = self.conn.query_row("SELECT first_seen FROM friends WHERE user_id = ?1", [user_id], |r| r.get(0)).optional()?;
+        Ok(t.as_deref().and_then(parse_time))
+    }
+
+    /// The last online/offline change seen for a friend: (time, went online).
+    pub fn last_presence_change(&self, user_id: &str) -> Result<Option<(NaiveDateTime, bool)>> {
+        let row: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT time, kind FROM friend_feed WHERE user_id = ?1 AND kind IN ('online', 'offline') ORDER BY time DESC, id DESC LIMIT 1",
+                [user_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(row.and_then(|(t, k)| Some((parse_time(&t)?, k == "online"))))
     }
 
     /// When you were last in the same instance as this user, and how often.
@@ -814,6 +930,25 @@ mod tests {
         assert!(h.is_ended("log1").unwrap());
         let visit = &h.recent_instances(1).unwrap()[0];
         assert_eq!(visit.left_at.map(fmt_time).as_deref(), Some("2026-11-03 09:35:00"));
+    }
+
+    #[test]
+    fn world_and_group_stats() {
+        let mut h = History::open_in_memory().unwrap();
+        let mut lines = SESSION.to_vec();
+        lines.push("2026.11.03 10:00:00 Debug      -  [Behaviour] Entering Room: Club");
+        lines.push("2026.11.03 10:00:00 Debug      -  [Behaviour] Joining wrld_b:9~group(grp_x)~groupAccessType(public)~region(us)");
+        h.record("log1", 100, &events(&lines)).unwrap();
+        h.end_log("log1").unwrap();
+        let (visits, last, minutes) = h.world_stats("wrld_a").unwrap();
+        assert_eq!(visits, 1);
+        assert_eq!(last.unwrap().format("%H:%M").to_string(), "09:29");
+        assert!(minutes >= 30, "left when the next instance started");
+        assert_eq!(h.group_stats("grp_x").unwrap().0, 1);
+        let top = h.most_visited_worlds(NaiveDateTime::MIN, 5).unwrap();
+        assert_eq!(top.len(), 2);
+        let grid = h.my_activity(NaiveDateTime::MIN).unwrap();
+        assert!(grid[1][9] > 0, "Tuesday 09:00");
     }
 
     #[test]

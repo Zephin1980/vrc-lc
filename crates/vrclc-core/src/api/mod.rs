@@ -5,14 +5,16 @@
 //! polite: it identifies itself with its own User-Agent, spaces requests out, backs off
 //! when told to, and only does what a person clicking around the website would do.
 
+mod details;
 mod favorites;
 mod groups;
 mod models;
 mod social;
 
+pub use details::{FavoriteLimits, FavoriteLimitsPerGroup, GroupAnnouncement, GroupRole, MutualFriend, RepresentedGroup, UserGroup, file_ref};
 pub use favorites::{Avatar, FavoriteGroup, FavoriteKind, Favorite, FavoritedThing};
 pub use groups::{Group, GroupMember, GroupPost, MyGroup, user_ids_in};
-pub use models::{CurrentUser, LimitedUser, TwoFactorMethod, UnityPackage, World, author_tags, platform_list};
+pub use models::{Badge, CurrentUser, LimitedUser, TwoFactorMethod, UnityPackage, World, author_tags, platform_list};
 pub use social::{InstanceInfo, LabsFilter, LimitedWorld, MessageKind, NewInstanceAccess, REGIONS, SavedMessage, Status};
 
 use std::sync::Arc;

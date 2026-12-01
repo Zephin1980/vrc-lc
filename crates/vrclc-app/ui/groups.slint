@@ -1,283 +1,38 @@
-import { Button, GroupBox, LineEdit, ListView, ScrollView, TabWidget, TextEdit, VerticalBox } from "std-widgets.slint";
-import { Avatar, GroupView, Hint, ResultRow, RichList, RichRow } from "common.slint";
-import { ActionList } from "favorites.slint";
+// The Groups page: your groups; each opens in the details view (UI-DET-GROUP-01).
 
-component GroupPanel inherits VerticalBox {
-    in property <GroupView> group;
-    callback represent(bool);
-    callback more-members();
-    callback ban(string);
-    callback unban(int);
-    callback import-bans(string);
-    pure callback count-ids(string) -> int;
-    callback close();
-    callback list-clicked(string, int);
-    callback list-action(string, int);
-    callback open-link(int);
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Toolbar } from "kit.slint";
+import { Hint, RichList, RichRow } from "common.slint";
 
-    spacing: 8px;
-    if root.group.has-banner: Rectangle {
-        height: min(self.width / 3, 140px);
-        border-radius: 6px;
-        background: #0003;
-        clip: true;
-        Image {
-            source: root.group.banner;
-            width: parent.width;
-            height: parent.height;
-            image-fit: cover;
-        }
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        if root.group.has-icon: VerticalLayout {
-            alignment: center;
-            Avatar {
-                icon: root.group.icon;
-                has-icon: true;
-                initial: "";
-                dot: false;
-                size: 44px;
-            }
-        }
-        Text {
-            text: root.group.name;
-            font-size: 18px;
-            font-weight: 600;
-            overflow: elide;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
-        Button {
-            text: root.group.representing ? "Stop showing on my profile" : "Show on my profile";
-            clicked => {
-                root.represent(!root.group.representing);
-            }
-        }
-        Button {
-            text: "Close";
-            clicked => {
-                root.close();
-            }
-        }
-    }
-    Text {
-        text: root.group.code + " · " + root.group.stats;
-        wrap: word-wrap;
-    }
-    if root.group.facts != "": Hint {
-        text: root.group.facts;
-    }
-    TabWidget {
-        vertical-stretch: 1;
-        Tab {
-            title: "About";
-            ScrollView {
-                viewport-height: about.height;
-                about := VerticalLayout {
-                    x: 0;
-                    y: 0;
-                    width: parent.visible-width;
-                    height: self.preferred-height;
-                    padding: 6px;
-                    spacing: 8px;
-                    Text {
-                        text: root.group.description == "" ? "No description." : root.group.description;
-                        wrap: word-wrap;
-                    }
-                    for link[i] in root.group.links: HorizontalLayout {
-                        spacing: 6px;
-                        Text {
-                            text: link;
-                            color: #3b82f6;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                            vertical-alignment: center;
-                        }
-                        Button {
-                            text: "Open";
-                            clicked => {
-                                root.open-link(i);
-                            }
-                        }
-                    }
-                    if root.group.rules != "": Text {
-                        text: "Rules";
-                        font-weight: 600;
-                    }
-                    if root.group.rules != "": Text {
-                        text: root.group.rules;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-        }
-        Tab {
-            title: "Posts (" + root.group.posts.length + ")";
-            ActionList {
-                rows: root.group.posts;
-            }
-        }
-        Tab {
-            title: "Members";
-            VerticalLayout {
-                RichList {
-                    rows: root.group.members;
-                    vertical-stretch: 1;
-                    clicked(i) => {
-                        root.list-clicked("group-members", i);
-                    }
-                }
-                if root.group.more-members: HorizontalLayout {
-                    alignment: start;
-                    Button {
-                        text: "Load more";
-                        clicked => {
-                            root.more-members();
-                        }
-                    }
-                }
-            }
-        }
-        Tab {
-            title: "Moderation";
-            VerticalLayout {
-                padding: 4px;
-                if !root.group.can-moderate: Hint {
-                    text: "You don't have the right to see or change this group's bans.";
-                }
-                if root.group.can-moderate: VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        ban-id := LineEdit {
-                            placeholder-text: "User ID to ban (usr_…)";
-                        }
-                        Button {
-                            text: "Ban";
-                            enabled: ban-id.text != "";
-                            clicked => {
-                                root.ban(ban-id.text);
-                                ban-id.text = "";
-                            }
-                        }
-                    }
-                    Text {
-                        text: "Bans (" + root.group.bans.length + ")";
-                        font-weight: 600;
-                    }
-                    RichList {
-                        rows: root.group.bans;
-                        clicked(i) => {
-                            root.list-clicked("group-bans", i);
-                        }
-                        action(i) => {
-                            root.unban(i);
-                        }
-                        vertical-stretch: 1;
-                    }
-                    Text {
-                        text: "Import bans";
-                        font-weight: 600;
-                    }
-                    Hint {
-                        text: "Paste a ban list: any text containing user IDs (usr_…), such as a CSV export. Users already banned are skipped.";
-                    }
-                    import-text := TextEdit {
-                        height: 70px;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        Button {
-                            text: "Ban everyone listed (" + root.count-ids(import-text.text) + ")";
-                            enabled: root.count-ids(import-text.text) > 0;
-                            clicked => {
-                                root.import-bans(import-text.text);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-export component GroupsPage inherits HorizontalLayout {
+export component GroupsPage inherits VerticalLayout {
     in property <bool> signed-in;
     in property <[RichRow]> groups;
-    in property <GroupView> group;
     callback refresh();
     callback group-clicked(int);
-    callback list-clicked(string, int);
-    callback list-action(string, int);
-    callback open-link(int);
-    callback represent(bool);
-    callback more-members();
-    callback ban(string);
-    callback unban(int);
-    callback import-bans(string);
-    pure callback count-ids(string) -> int;
-    callback close();
-
     spacing: 8px;
-    VerticalBox {
-        horizontal-stretch: 2;
-        HorizontalLayout {
-            spacing: 8px;
-            Hint {
-                text: root.signed-in ? "Groups you belong to" : "Sign in on the Account tab to see your groups.";
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: "Refresh";
-                enabled: root.signed-in;
-                clicked => {
-                    root.refresh();
-                }
-            }
+    Toolbar {
+        Text {
+            text: root.signed-in ? "Groups you belong to (" + root.groups.length + ")" : "Sign in to see your groups.";
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
         }
-        RichList {
-            vertical-stretch: 1;
-            rows: root.groups;
-            clicked(i) => {
-                root.group-clicked(i);
+        IconButton {
+            icon: Icons.refresh;
+            enabled: root.signed-in;
+            clicked => {
+                root.refresh();
             }
         }
     }
-    if root.group.open: GroupPanel {
-        horizontal-stretch: 3;
-        group: root.group;
-        represent(on) => {
-            root.represent(on);
-        }
-        more-members => {
-            root.more-members();
-        }
-        ban(id) => {
-            root.ban(id);
-        }
-        unban(i) => {
-            root.unban(i);
-        }
-        import-bans(t) => {
-            root.import-bans(t);
-        }
-        count-ids(t) => {
-            root.count-ids(t)
-        }
-        close => {
-            root.close();
-        }
-        list-clicked(l, i) => {
-            root.list-clicked(l, i);
-        }
-        list-action(l, i) => {
-            root.list-action(l, i);
-        }
-        open-link(i) => {
-            root.open-link(i);
+    RichList {
+        vertical-stretch: 1;
+        rows: root.groups;
+        clicked(i) => {
+            root.group-clicked(i);
         }
     }
 }

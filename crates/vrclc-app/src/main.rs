@@ -13,6 +13,7 @@ use vrclc_core::{Event, History, InstanceVisit, Recorder, Settings, Theme, find_
 slint::include_modules!();
 
 mod account_ui;
+mod details_ui;
 mod lists;
 mod screenshot;
 mod tray;
