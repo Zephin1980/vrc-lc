@@ -21,40 +21,48 @@ Still to come: image uploads, translations, dashboards and more.
 
 ## Building
 
-You need **Rust 1.92 or newer**, a C/C++ compiler, CMake and Clang (for the bundled OpenVR
-library), pkg-config and the fontconfig headers. The other libraries the window needs
-(Wayland, X11, xkbcommon, OpenGL) are loaded at run time, so no headers are needed for them.
+VRC-LC builds on any x86_64 Linux distro. You need:
 
-If your distro's Rust is older than 1.92 (Debian 13 ships 1.85), install it with
-[rustup](https://rustup.rs) instead:
+| What | Why | Usually packaged as |
+|---|---|---|
+| Rust 1.92 or newer (`cargo`, `rustc`) | the app itself | `rust` / `cargo`, or [rustup](https://rustup.rs) |
+| C and C++ compiler, `make` | the bundled OpenVR and SQLite libraries | `gcc` + `g++`, `base-devel`, `build-essential` |
+| CMake | building OpenVR | `cmake` |
+| Clang and libclang | generating OpenVR's Rust bindings | `clang` (plus `libclang-dev` / `clang-devel` on some distros) |
+| pkg-config | finding fontconfig | `pkgconf` / `pkg-config` |
+| fontconfig headers | text rendering | `fontconfig`, `libfontconfig-dev`, `fontconfig-devel` |
+| git | getting the source | `git` |
+
+Nothing else is needed at build time. The window loads Wayland, X11, xkbcommon and OpenGL
+when it starts, and every desktop has those.
+
+**Rust:** use your distro's package if it is 1.92 or newer (`rustc --version`). Otherwise,
+or if you're not sure, install it with rustup, which works on every distro and doesn't touch
+system packages:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-**Arch Linux** (and Manjaro, EndeavourOS, CachyOS):
+**The rest, on the major distros:**
 
 ```sh
+# Arch, Manjaro, EndeavourOS, CachyOS (Rust from the repos is current)
 sudo pacman -S --needed base-devel git rust cmake clang pkgconf fontconfig
-```
 
-**Debian / Ubuntu** (and Mint, Pop!_OS), plus Rust from rustup:
-
-```sh
+# Debian, Ubuntu, Mint, Pop!_OS (repo Rust is usually too old: use rustup)
 sudo apt install build-essential git curl pkg-config cmake clang libclang-dev libfontconfig-dev
-```
 
-**Fedora**:
-
-```sh
+# Fedora, Nobara, Bazzite (in a toolbox)
 sudo dnf install gcc gcc-c++ make git rust cargo cmake clang clang-devel pkgconf-pkg-config fontconfig-devel
-```
 
-**openSUSE Tumbleweed**:
-
-```sh
+# openSUSE Tumbleweed
 sudo zypper install gcc gcc-c++ make git rust cargo cmake clang clang-devel pkg-config fontconfig-devel
 ```
+
+On other distros, install the equivalents from the table above. On immutable systems
+(SteamOS, Bazzite, Silverblue), build inside a Distrobox or Toolbox container, or use the
+AppImage or Flatpak from the Releases page.
 
 Then build and run:
 
