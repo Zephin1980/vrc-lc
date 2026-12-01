@@ -310,15 +310,24 @@ the requirement IDs, an install, and a user check in the real app.
 | 4 Your profile | 631bb46 | built |
 | 5 Themes | see git log | built (accent, background, corners) |
 
+Round 2 (2026-12-01, from the user's testing): bios via the new profile endpoint;
+others' Avatars/Favorite Worlds tabs; window maximizes; Settings/Account split with
+folding saved messages; video links (with "open without asking"); newer notifications
+(group invites, announcements, events, changes); represented group from profile or
+group; clicks ahead of long jobs + short request bursts; screenshot folder sync;
+left-menu dots; resizable/movable columns saved per table (with sort and rows per page).
+
 Known gaps against this spec (next round):
-- UI-COMP-02: sort and rows-per-page are remembered while VRC-LC runs, not between runs.
 - UI-PAGE-FEED-01: rows don't expand; UI-PAGE-GAMELOG-01: no list/table view switch.
 - UI-PAGE-NOTIFY-01: no Photo column (group icons aren't in the notification data).
 - UI-PAGE-FAV-02: local groups aren't in the ★ picker yet (use Favorites > Edit Mode > Move to).
 - UI-OWN-01: icon, profile picture and banner need image uploads; not built.
 - Bulk work (mutual friends, missing entries, bulk unfriend) runs one request at a time and
   holds up other VRChat requests until it finishes.
-- Unverified against the real API (community docs only): mutual friends, VRChat notes,
+- Unverified against the real API (community docs only): the profile page endpoint
+  (GET/PUT /profile/{id}; the format of `languages` is guessed from what VRChat sends),
+  newer notifications (GET /notifications, respond, delete, notification-v2 events),
+  group representation, mutual friends, VRChat notes,
   favorite limits, group search, player moderations, favorite group rename/visibility,
   profile updates (bio and bio links aren't in the community request schema), others'
   avatars list, world download sizes.
