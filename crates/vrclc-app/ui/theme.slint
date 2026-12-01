@@ -1,5 +1,5 @@
 // VRC-LC's colours and sizes in one place (UI-SHELL-02). Dark is the default; light follows
-// the same names. Full theme customization (later) will set these from settings.
+// the same names. Settings > Appearance customizes the accent, background and corners.
 
 import { Palette } from "std-widgets.slint";
 
@@ -7,21 +7,28 @@ export global Theme {
     // Follows the Light / Dark / System setting through the standard palette.
     out property <bool> dark: Palette.color-scheme != ColorScheme.light;
 
-    out property <color> bg: dark ? #0b0b0d : #f5f5f7;
-    out property <color> panel: dark ? #101013 : #fbfbfc;
-    out property <color> card: dark ? #16161a : #ffffff;
-    out property <color> card-hover: dark ? #1e1e23 : #f0f0f4;
-    out property <color> raised: dark ? #23232a : #e9e9ef;
-    out property <color> border: dark ? #26262d : #e2e2e9;
-    out property <color> input: dark ? #121215 : #ffffff;
+    // Customization (Settings > Appearance). A fully transparent accent means "default".
+    in-out property <color> accent-choice: transparent;
+    // Dark backgrounds: 0 black, 1 dark grey, 2 midnight blue.
+    in-out property <int> background-style;
+    // 0 rounded, 1 square.
+    in-out property <int> corner-style;
+
+    out property <color> bg: !dark ? #f5f5f7 : background-style == 1 ? #18181b : background-style == 2 ? #0b1020 : #0b0b0d;
+    out property <color> panel: !dark ? #fbfbfc : background-style == 1 ? #1e1e22 : background-style == 2 ? #0f1528 : #101013;
+    out property <color> card: !dark ? #ffffff : background-style == 1 ? #242429 : background-style == 2 ? #141b33 : #16161a;
+    out property <color> card-hover: !dark ? #f0f0f4 : background-style == 1 ? #2c2c32 : background-style == 2 ? #1b2340 : #1e1e23;
+    out property <color> raised: !dark ? #e9e9ef : background-style == 1 ? #323239 : background-style == 2 ? #212a4a : #23232a;
+    out property <color> border: !dark ? #e2e2e9 : background-style == 1 ? #34343b : background-style == 2 ? #26304f : #26262d;
+    out property <color> input: !dark ? #ffffff : background-style == 1 ? #1b1b1f : background-style == 2 ? #0e1426 : #121215;
     out property <color> text: dark ? #ececf1 : #17171b;
     out property <color> text-dim: dark ? #a0a0ab : #5c5c68;
     out property <color> text-faint: dark ? #6e6e79 : #8d8d99;
-    out property <color> accent: dark ? #8b7cf6 : #6d5ae6;
+    out property <color> accent: accent-choice.alpha > 0 ? accent-choice : (dark ? #8b7cf6 : #6d5ae6);
     // Names and links.
-    out property <color> accent-text: dark ? #b2a6ff : #5a46d4;
+    out property <color> accent-text: accent-choice.alpha > 0 ? (dark ? accent-choice.brighter(35%) : accent-choice.darker(15%)) : (dark ? #b2a6ff : #5a46d4);
     // Selected items and active toggles.
-    out property <color> accent-bg: dark ? #272140 : #ebe7ff;
+    out property <color> accent-bg: accent-choice.alpha > 0 ? accent-choice.with-alpha(dark ? 0.2 : 0.14) : (dark ? #272140 : #ebe7ff);
     out property <color> danger: #ef4444;
     out property <color> overlay: dark ? #000000b3 : #00000066;
 
@@ -38,8 +45,8 @@ export global Theme {
     out property <color> bad: #ef4444;
     out property <color> off: #5b5b66;
 
-    out property <length> radius: 8px;
-    out property <length> radius-small: 5px;
+    out property <length> radius: corner-style == 1 ? 2px : 8px;
+    out property <length> radius-small: corner-style == 1 ? 2px : 5px;
     out property <length> gap: 8px;
 
     public pure function status-color(status: string) -> color {

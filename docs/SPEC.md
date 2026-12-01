@@ -1,6 +1,6 @@
 # VRC-LC interface specification (v2: VRCX-style look and feel)
 
-Status: **draft for review**. Last updated 2026-11-30.
+Status: **phases 1–5 built; candidate ready for testing**. Last updated 2026-11-30.
 
 This is the source of truth for the next round of interface work. Every change should name the
 requirement IDs it implements (for example `Implements UI-SHELL-03`), and a requirement is done
@@ -300,10 +300,33 @@ profile picture and banner where the API allows.
 Each phase ends with offscreen screenshots of every new view, all tests passing, a commit naming
 the requirement IDs, an install, and a user check in the real app.
 
+## 9a. Build status
+
+| Phase | Commit | State |
+|---|---|---|
+| 1 Shell | d7f1fe5 | built |
+| 2 Details | 0dc7ce3 | built |
+| 3 Pages | 5bd3fd7, 04b7011 | built |
+| 4 Your profile | 631bb46 | built |
+| 5 Themes | see git log | built (accent, background, corners) |
+
+Known gaps against this spec (next round):
+- UI-COMP-02: sort and rows-per-page are remembered while VRC-LC runs, not between runs.
+- UI-PAGE-FEED-01: rows don't expand; UI-PAGE-GAMELOG-01: no list/table view switch.
+- UI-PAGE-NOTIFY-01: no Photo column (group icons aren't in the notification data).
+- UI-PAGE-FAV-02: local groups aren't in the ★ picker yet (use Favorites > Edit Mode > Move to).
+- UI-OWN-01: icon, profile picture and banner need image uploads; not built.
+- Bulk work (mutual friends, missing entries, bulk unfriend) runs one request at a time and
+  holds up other VRChat requests until it finishes.
+- Unverified against the real API (community docs only): mutual friends, VRChat notes,
+  favorite limits, group search, player moderations, favorite group rename/visibility,
+  profile updates (bio and bio links aren't in the community request schema), others'
+  avatars list, world download sizes.
+
 ## 10. Open questions
 
-- **Q1.** Friends Locations cards and details views use the person's own profile art as the
-  background: include? (More picture downloads.)
+- **Q1.** Friends Locations cards use the person's own profile art (banner) as the background;
+  built that way by default to match the reference. Keep, or make it a setting?
 
 ## 11. Decisions log
 

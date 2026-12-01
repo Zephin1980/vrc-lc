@@ -70,6 +70,38 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
     ui.set_menu_social_open(w.social_open);
     ui.set_panel_tab(w.panel_tab);
     ui.global::<crate::Details>().set_dock(w.details_dock);
+    apply_look(ui, &settings.lock().unwrap().look);
+    ui.on_accent_changed({
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        move |hex| {
+            let Some(ui) = weak.upgrade() else { return };
+            let hex = hex.trim().to_string();
+            if !hex.is_empty() && vrclc_core::settings::parse_hex_color(&hex).is_none() {
+                ui.set_accent_hex(settings.lock().unwrap().look.accent.clone().into());
+                return;
+            }
+            let look = {
+                let mut s = settings.lock().unwrap();
+                s.look.accent = if hex.is_empty() { String::new() } else { format!("#{}", hex.trim_start_matches('#').to_lowercase()) };
+                save(&s);
+                s.look.clone()
+            };
+            apply_look(&ui, &look);
+        }
+    });
+    ui.on_look_changed({
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let t = ui.global::<crate::UiTheme>();
+            let mut s = settings.lock().unwrap();
+            s.look.background = t.get_background_style();
+            s.look.corners = t.get_corner_style();
+            save(&s);
+        }
+    });
     ui.on_details_dock_changed({
         let settings = settings.clone();
         move |d| {
@@ -126,6 +158,18 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
             }
         }
     });
+}
+
+/// Applies the accent colour, background and corners (theme customization).
+pub fn apply_look(ui: &MainWindow, look: &vrclc_core::settings::LookSettings) {
+    let t = ui.global::<crate::UiTheme>();
+    let color = vrclc_core::settings::parse_hex_color(&look.accent)
+        .map(|(r, g, b)| slint::Color::from_rgb_u8(r, g, b))
+        .unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0));
+    t.set_accent_choice(color);
+    t.set_background_style(look.background);
+    t.set_corner_style(look.corners);
+    ui.set_accent_hex(look.accent.clone().into());
 }
 
 /// Scales the whole interface by changing the window's scale factor.

@@ -1,7 +1,7 @@
 import { Button, CheckBox, ComboBox, LineEdit, VerticalBox } from "std-widgets.slint";
 import { ResultRow } from "common.slint";
 import { ActionList } from "favorites.slint";
-import { Select, KButton } from "kit.slint";
+import { Select, KButton, TextField } from "kit.slint";
 import { Theme } from "theme.slint";
 
 export component SettingsPage inherits VerticalBox {
@@ -45,6 +45,12 @@ export component SettingsPage inherits VerticalBox {
     callback zoom-step(int);
     in-out property <int> details-dock;
     callback details-dock-changed(int);
+    in property <string> accent-hex;
+    in-out property <int> background-style;
+    in-out property <int> corner-style;
+    // "" for the default accent
+    callback accent-changed(string);
+    callback look-changed();
 
     alignment: start;
     spacing: 6px;
@@ -105,6 +111,68 @@ export component SettingsPage inherits VerticalBox {
             current-index <=> root.details-dock;
             selected(i) => {
                 root.details-dock-changed(i);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: "Accent";
+            vertical-alignment: center;
+        }
+        for h[i] in ["#8b7cf6", "#3b82f6", "#14b8a6", "#22c55e", "#f59e0b", "#ec4899", "#ef4444"]: Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: [#8b7cf6, #3b82f6, #14b8a6, #22c55e, #f59e0b, #ec4899, #ef4444][i];
+            border-width: 2px;
+            border-color: root.accent-hex == h ? Theme.text : transparent;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.accent-changed(h);
+                }
+            }
+        }
+        hex := TextField {
+            width: 110px;
+            text: root.accent-hex;
+            placeholder: "#rrggbb";
+            accepted(t) => {
+                root.accent-changed(t);
+            }
+        }
+        KButton {
+            text: "Default";
+            clicked => {
+                root.accent-changed("");
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: "Background";
+            vertical-alignment: center;
+        }
+        Select {
+            model: ["Black", "Dark grey", "Midnight"];
+            current-index <=> root.background-style;
+            selected => {
+                root.look-changed();
+            }
+        }
+        Text {
+            text: "Corners";
+            vertical-alignment: center;
+        }
+        Select {
+            model: ["Rounded", "Square"];
+            current-index <=> root.corner-style;
+            selected => {
+                root.look-changed();
             }
         }
     }

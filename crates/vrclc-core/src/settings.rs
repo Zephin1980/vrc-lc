@@ -66,6 +66,29 @@ pub struct Settings {
     pub automation: crate::automation::AutomationSettings,
     pub friends_list: crate::friends_list::FriendsListSettings,
     pub window: WindowSettings,
+    pub look: LookSettings,
+}
+
+/// Theme customization (spec phase 5): accent colour, background, corners.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LookSettings {
+    /// `#rrggbb`, or empty for the default purple.
+    pub accent: String,
+    /// Dark backgrounds: 0 black, 1 dark grey, 2 midnight.
+    pub background: i32,
+    /// 0 rounded, 1 square.
+    pub corners: i32,
+}
+
+/// Reads `#rrggbb` (or `rrggbb`) into red, green, blue.
+pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
+    let h = s.trim().trim_start_matches('#');
+    if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some(((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
 /// The window's own state, remembered between runs (UI-SHELL-03, UI-SHELL-04).
@@ -148,6 +171,13 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_colors() {
+        assert_eq!(parse_hex_color("#8b7cf6"), Some((0x8b, 0x7c, 0xf6)));
+        assert_eq!(parse_hex_color("22c55e"), Some((0x22, 0xc5, 0x5e)));
+        assert_eq!(parse_hex_color("#xyz"), None);
+    }
 
     #[test]
     fn zoom_steps() {

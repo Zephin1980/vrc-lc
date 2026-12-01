@@ -243,6 +243,16 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     ui.set_page(page.into());
+    if let Some(i) = args.iter().position(|a| a == "--settings-tab") {
+        ui.set_settings_tab(args.get(i + 1).and_then(|t| t.parse().ok()).unwrap_or(1));
+    }
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let look = vrclc_core::settings::LookSettings {
+        accent: arg("--accent").unwrap_or_default(),
+        background: arg("--background").and_then(|b| b.parse().ok()).unwrap_or(0),
+        corners: arg("--corners").and_then(|b| b.parse().ok()).unwrap_or(0),
+    };
+    crate::shell_ui::apply_look(&ui, &look);
     ui.set_menu_collapsed(collapsed);
     if zoom != 1.0 {
         ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: zoom });

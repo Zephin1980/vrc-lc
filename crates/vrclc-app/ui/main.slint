@@ -17,7 +17,7 @@ import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
-export { TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
+export { Theme as UiTheme, TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -49,6 +49,9 @@ export component MainWindow inherits Window {
     // +1 bigger, -1 smaller, 0 back to 100%.
     callback zoom-step(int);
     callback details-dock-changed(int);
+    in property <string> accent-hex;
+    callback accent-changed(string);
+    callback look-changed();
 
     // Instance tab
     in property <string> world-name: "Not in a world";
@@ -487,6 +490,15 @@ export component MainWindow inherits Window {
                     }
                     zoom-text: root.zoom-text;
                     details-dock <=> Details.dock;
+                    accent-hex: root.accent-hex;
+                    background-style <=> Theme.background-style;
+                    corner-style <=> Theme.corner-style;
+                    accent-changed(h) => {
+                        root.accent-changed(h);
+                    }
+                    look-changed => {
+                        root.look-changed();
+                    }
                     details-dock-changed(i) => {
                         root.details-dock-changed(i);
                     }
