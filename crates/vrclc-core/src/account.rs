@@ -275,10 +275,31 @@ struct State {
     health_sent: Health,
     /// Download sizes already looked up, by (file, version).
     file_sizes: HashMap<(String, u32), u64>,
+    /// Commands from the app. Long jobs look here between steps so clicks aren't held up.
+    inbox: mpsc::Receiver<Command>,
+    /// Long jobs that arrived while another was running; they run next, in order.
+    deferred: std::collections::VecDeque<Command>,
+}
+
+/// Jobs that make many requests; others go ahead of them.
+fn is_long_job(cmd: &Command) -> bool {
+    matches!(cmd, Command::LoadUserBriefs { .. } | Command::LoadMutualCounts { .. } | Command::BulkUnfriend { .. })
+}
+
+/// Called between the steps of a long job: handles anything you've clicked since, so a
+/// profile you open isn't stuck behind 300 mutual-friend lookups. Other long jobs wait.
+async fn let_clicks_through(st: &mut State, send: &impl Fn(Update)) {
+    while let Ok(cmd) = st.inbox.try_recv() {
+        if is_long_job(&cmd) {
+            st.deferred.push_back(cmd);
+        } else {
+            Box::pin(handle_command(st, cmd, send)).await;
+        }
+    }
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
-pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::Receiver<Command>, send: impl Fn(Update)) {
+pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Receiver<Command>, send: impl Fn(Update)) {
     let api = match ApiClient::new(config.api) {
         Ok(api) => api,
         Err(e) => return send(Update::Problem(e.to_string())),
@@ -306,11 +327,17 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         health: Health::default(),
         health_sent: Health::default(),
         file_sizes: HashMap::new(),
+        inbox: commands,
+        deferred: std::collections::VecDeque::new(),
     };
 
     restore(&mut st, &send).await;
 
     loop {
+        if let Some(cmd) = st.deferred.pop_front() {
+            handle_command(&mut st, cmd, &send).await;
+            continue;
+        }
         // Wait for a command, or a pipeline event while connected.
         let event = async {
             match &mut st.pipeline {
@@ -319,7 +346,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
             }
         };
         tokio::select! {
-            cmd = commands.recv() => match cmd {
+            cmd = st.inbox.recv() => match cmd {
                 Some(cmd) => handle_command(&mut st, cmd, &send).await,
                 None => break,
             },
@@ -768,6 +795,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                     failed += 1;
                 }
                 send(Update::Progress { what: "Unfriending".into(), done: i + 1, total });
+                let_clicks_through(st, send).await;
             }
             send(Update::Done(if failed == 0 { format!("Removed {total} friends.") } else { format!("Removed {} friends; {failed} couldn't be removed.", total - failed) }));
             refresh_friends(st, send).await;
@@ -837,6 +865,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 if total > 3 {
                     send(Update::Progress { what: "Loading profiles".into(), done: i + 1, total });
                 }
+                let_clicks_through(st, send).await;
             }
         }
         Command::LoadMutualCounts { user_ids } => {
@@ -846,6 +875,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                     send(Update::MutualCount { user_id: id.clone(), count: m.len() });
                 }
                 send(Update::Progress { what: "Loading mutual friends".into(), done: i + 1, total });
+                let_clicks_through(st, send).await;
             }
         }
         Command::SetUserNote { user_id, note } => match st.api.set_user_note(&user_id, note.trim()).await {
@@ -892,15 +922,17 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         }
         Command::LoadUser { user_id } => match st.api.user_with_json(&user_id).await {
             Ok((mut user, json)) => {
+                // Show what's here now; the bio and links follow from the profile page.
+                send(Update::UserProfile(Box::new(user.clone())));
                 let as_self = st.me.as_ref().is_some_and(|m| m.id == user_id);
                 match st.api.public_profile(&user_id, as_self).await {
                     Ok(profile) => {
                         merge_profile(&mut user, &profile);
                         send(Update::PublicProfile { user_id: user_id.clone(), profile: Box::new(profile) });
+                        send(Update::UserProfile(Box::new(user)));
                     }
                     Err(e) => crate::applog::warn(&format!("profile page for {user_id}: {e}")),
                 }
-                send(Update::UserProfile(Box::new(user)));
                 send(Update::Json { id: user_id.clone(), json });
                 let group = st.api.represented_group(&user_id).await.ok().flatten();
                 send(Update::Represented { user_id, group });

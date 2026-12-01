@@ -1089,7 +1089,14 @@ fn apply_update(ui: &MainWindow, update: Update) {
             with_state(|st| {
                 if let Some(p) = st.profile.as_mut().filter(|p| p.user.id == user.id) {
                     p.is_friend |= user.is_friend;
-                    p.user = *user;
+                    let mut user = *user;
+                    // The user record no longer has the bio; keep the one already shown until
+                    // the profile page brings it.
+                    if user.bio.is_empty() && user.bio_links.is_empty() {
+                        user.bio = std::mem::take(&mut p.user.bio);
+                        user.bio_links = std::mem::take(&mut p.user.bio_links);
+                    }
+                    p.user = user;
                 }
             });
             crate::details_ui::refresh(ui);

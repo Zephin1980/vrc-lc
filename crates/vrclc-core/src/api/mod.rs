@@ -257,10 +257,18 @@ impl ApiClient {
     async fn send(&self, build: impl Fn() -> RequestBuilder) -> ApiResult<reqwest::Response> {
         let mut attempt = 0;
         loop {
+            let queued = Instant::now();
             self.wait_turn().await;
+            let sent = Instant::now();
             let request = build().build().map_err(ApiError::Network)?;
             let what = format!("{} /{}", request.method(), request.url().path().trim_start_matches(self.base.path()));
-            let resp = match self.http.execute(request).await {
+            let result = self.http.execute(request).await;
+            // Note slow requests, split into time spent waiting our turn and VRChat's answer.
+            let (waited, answered) = (sent - queued, sent.elapsed());
+            if waited + answered > Duration::from_secs(2) {
+                crate::applog::info(&format!("slow: {what} waited {:.1}s for its turn, VRChat answered in {:.1}s", waited.as_secs_f32(), answered.as_secs_f32()));
+            }
+            let resp = match result {
                 Ok(r) => r,
                 Err(e) => {
                     crate::applog::warn(&format!("{what}: no response: {e}"));
@@ -297,13 +305,18 @@ impl ApiClient {
         }
     }
 
+    /// Keeps requests to one per `min_interval` on average, but lets a few go together
+    /// after a quiet spell (opening a profile makes several at once).
     async fn wait_turn(&self) {
+        const BURST: u32 = 3;
         let mut next = self.next_request_at.lock().await;
         let now = Instant::now();
-        if *next > now {
-            tokio::time::sleep_until(*next).await;
+        let floor = now.checked_sub(self.config.min_interval * (BURST - 1)).unwrap_or(now);
+        let start = (*next).max(floor);
+        if start > now {
+            tokio::time::sleep_until(start).await;
         }
-        *next = Instant::now().max(*next) + self.config.min_interval;
+        *next = start + self.config.min_interval;
     }
 }
 
