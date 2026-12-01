@@ -45,6 +45,8 @@ pub enum Event {
     AvatarChanged { player: String, avatar: String },
     /// VRChat saved a screenshot. The path is the game's Windows path (`C:\…`).
     Screenshot { windows_path: String },
+    /// A video player in the world started a video (UI-BAR-02, UI-DATA-02).
+    VideoPlay { url: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,9 @@ pub fn parse_line(line: &str) -> Option<TimedEvent> {
     let raw = split_line(line)?;
     if let Some(path) = raw.message.strip_prefix("[VRC Camera] Took screenshot to: ") {
         return Some(TimedEvent { time: raw.time, event: Event::Screenshot { windows_path: path.trim().to_string() } });
+    }
+    if let Some(url) = video_url(raw.message) {
+        return Some(TimedEvent { time: raw.time, event: Event::VideoPlay { url } });
     }
     let message = raw.message.strip_prefix("[Behaviour] ")?;
     Some(TimedEvent { time: raw.time, event: parse_behaviour(message)? })
@@ -90,6 +95,22 @@ fn parse_behaviour(message: &str) -> Option<Event> {
         return Some(Event::AvatarChanged { player: player.to_string(), avatar: avatar.to_string() });
     }
     None
+}
+
+/// The URL in a video player's log line, unless it's one of VRChat's own menu videos.
+///
+/// Two players log what they open: AVPro (`[AVProVideo] Opening <url>`) and VRChat's
+/// Unity player (`[Video Playback] Attempting to resolve URL '<url>'`).
+fn video_url(message: &str) -> Option<String> {
+    let url = if let Some(rest) = message.strip_prefix("[AVProVideo] Opening ") {
+        rest.split_whitespace().next()?
+    } else if let Some(rest) = message.strip_prefix("[Video Playback] Attempting to resolve URL '") {
+        rest.split('\'').next()?
+    } else {
+        return None;
+    };
+    let ok = (url.starts_with("http://") || url.starts_with("https://")) && !url.contains("files.vrchat.cloud");
+    ok.then(|| url.to_string())
 }
 
 /// Splits `Display Name (usr_…)`. Names can contain spaces and brackets, so split at the last ` (`.
@@ -176,6 +197,19 @@ mod tests {
         assert_eq!(
             event("2026.11.03 09:29:38 Debug      -  [Behaviour] Switching Some Body to avatar Retro Look"),
             Event::AvatarChanged { player: "Some Body".into(), avatar: "Retro Look".into() }
+        );
+        assert_eq!(
+            event("2026.11.30 18:50:02 Debug      -  [AVProVideo] Opening https://www.example.com/live/dj (offset 0) with API MediaFoundation"),
+            Event::VideoPlay { url: "https://www.example.com/live/dj".into() }
+        );
+        assert_eq!(
+            event("2026.11.30 18:51:02 Debug      -  [Video Playback] Attempting to resolve URL 'https://youtu.be/abc'"),
+            Event::VideoPlay { url: "https://youtu.be/abc".into() }
+        );
+        assert!(parse_line("2026.11.30 16:49:31 Debug      -  [AVProVideo] Opening https://files.vrchat.cloud/hls/file_x/1/Gifting-6.m3u8").is_none(), "menu video");
+        assert_eq!(
+            Event::AvatarChanged { player: "x".into(), avatar: "y".into() },
+            Event::AvatarChanged { player: "x".into(), avatar: "y".into() }
         );
     }
 }

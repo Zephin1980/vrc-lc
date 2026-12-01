@@ -304,6 +304,17 @@ impl History {
     }
 
     /// The game-log feed, newest first.
+    /// The last video started in an instance, if any.
+    pub fn last_video(&self, instance_id: i64) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT detail FROM feed WHERE kind = 'video' AND instance_id = ?1 ORDER BY time DESC, id DESC LIMIT 1",
+                [instance_id],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     pub fn recent_feed(&self, limit: usize) -> Result<Vec<FeedEvent>> {
         let mut stmt = self.conn.prepare(
             "SELECT f.time, f.kind, f.user_id, f.name, f.detail, i.location
@@ -324,6 +335,7 @@ impl History {
                 "player_left" => Some(Event::PlayerLeft { name: name.unwrap_or_default(), user_id: user_id.unwrap_or_default() }),
                 "avatar" => Some(Event::AvatarChanged { player: name.unwrap_or_default(), avatar: detail.unwrap_or_default() }),
                 "screenshot" => detail.map(|windows_path| Event::Screenshot { windows_path }),
+                "video" => detail.map(|url| Event::VideoPlay { url }),
                 _ => None,
             };
             Ok(event.zip(parse_time(&time)).map(|(event, time)| FeedEvent { time, event }))
@@ -709,6 +721,9 @@ fn apply(tx: &Transaction<'_>, log_file: &str, ev: &TimedEvent) -> Result<()> {
                 params![windows_path, time, open],
             )?;
             feed(tx, &time, "screenshot", open, None, None, Some(windows_path))?;
+        }
+        Event::VideoPlay { url } => {
+            feed(tx, &time, "video", open, None, None, Some(url))?;
         }
     }
     Ok(())

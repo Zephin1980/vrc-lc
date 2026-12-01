@@ -20,6 +20,7 @@ mod prefs_ui;
 mod automation_ui;
 mod screenshots_ui;
 mod overlay_ui;
+mod shell_ui;
 
 /// How many game-log rows to show.
 const MAX_EVENTS: usize = 500;
@@ -33,6 +34,8 @@ struct App {
     overlay_seen: RefCell<Option<(NaiveDateTime, String)>>,
     recorder: Option<Recorder>,
     running: bool,
+    /// When VRChat was seen starting (for the status bar).
+    running_since: Option<std::time::Instant>,
     first_poll: bool,
     error: Option<String>,
     /// Set when the history file couldn't be opened and history lives in memory only.
@@ -54,7 +57,7 @@ impl App {
             }
         };
         let recorder = find_vrchat().into_iter().next().map(|install| Recorder::new(history, install));
-        Self { my_location, last_presence, overlay_seen: RefCell::new(None), recorder, running: false, first_poll: true, error: None, history_warning }
+        Self { my_location, last_presence, overlay_seen: RefCell::new(None), recorder, running: false, running_since: None, first_poll: true, error: None, history_warning }
     }
 
     /// Imports anything new. Returns true if the window needs redrawing.
@@ -63,6 +66,7 @@ impl App {
         let running = vrchat_running();
         if running != self.running {
             self.running = running;
+            self.running_since = running.then(std::time::Instant::now);
             changed = true;
         }
         let Some(rec) = &mut self.recorder else { return changed };
@@ -167,6 +171,22 @@ impl App {
         ui.set_status(self.status().into());
     }
 
+    /// What the status bar shows about the game and its log.
+    fn game_state(&self) -> shell_ui::GameState {
+        let Some(rec) = &self.recorder else { return shell_ui::GameState { running_since: self.running_since, ..Default::default() } };
+        let video = if self.running {
+            self.shown_instance(rec).and_then(|inst| rec.history.last_video(inst.id).ok().flatten())
+        } else {
+            None
+        };
+        shell_ui::GameState {
+            running_since: self.running_since,
+            log_file: rec.current_log().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()),
+            last_event: rec.history.recent_feed(1).ok().and_then(|f| f.first().map(|e| e.time)),
+            video,
+        }
+    }
+
     fn status(&self) -> String {
         if let Some(err) = &self.error {
             return format!("Problem: {err}");
@@ -205,6 +225,7 @@ fn describe(event: &Event) -> String {
         Event::PlayerLeft { name, .. } => format!("{name} left"),
         Event::AvatarChanged { player, avatar } => format!("{player} switched to avatar {avatar}"),
         Event::Screenshot { .. } => "Took a screenshot".to_string(),
+        Event::VideoPlay { url } => format!("Video: {url}"),
     }
 }
 
@@ -433,6 +454,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let tray_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let my_location = Rc::new(RefCell::new(None));
+    shell_ui::start(&ui, settings.clone());
     account_ui::start(&ui, settings.clone(), tray_running.clone(), my_location.clone());
 
     // With the tray, closing the window hides it and VRC-LC keeps recording; Quit is in
@@ -469,6 +491,8 @@ fn main() -> Result<(), slint::PlatformError> {
             app.show(&ui);
             screenshots_ui::refresh(&ui);
         }
+        shell_ui::set_game(app.game_state());
+        shell_ui::tick(&ui);
     });
 
     // Start or stop the VR overlay to match SteamVR.

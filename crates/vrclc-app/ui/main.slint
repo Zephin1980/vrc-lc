@@ -1,4 +1,7 @@
 import { ComboBox, Palette, ScrollView, TabWidget, VerticalBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { EmptyState, Segmented } from "kit.slint";
+import { LeftMenu, RightPanel, StatusBar, StatusLight } from "shell.slint";
 import { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView } from "common.slint";
 import { DetailPopup } from "detail.slint";
 import { InstancePage } from "instance.slint";
@@ -12,14 +15,37 @@ import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
-export { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
+export { StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
-    preferred-width: 900px;
-    preferred-height: 600px;
-    min-width: 560px;
-    min-height: 380px;
+    preferred-width: 1360px;
+    preferred-height: 840px;
+    min-width: 1024px;
+    min-height: 640px;
+
+    // The frame (UI-SHELL, UI-PANEL, UI-BAR)
+    in-out property <string> page: "feed";
+    in-out property <int> settings-tab;
+    in-out property <bool> menu-collapsed;
+    in-out property <bool> menu-favorites-open: true;
+    in-out property <bool> menu-social-open: true;
+    callback page-changed(string);
+    callback menu-collapsed-changed(bool);
+    in property <int> unread;
+    in property <string> friends-tab-title: "Friends";
+    in property <string> groups-tab-title: "Groups";
+    in-out property <int> panel-tab;
+    in-out property <string> quick-query;
+    callback quick-search(string);
+    in property <[StatusLight]> status-lights;
+    in property <string> now-playing;
+    in property <string> local-time;
+    in property <string> utc-time;
+    in property <string> zoom-text: "Zoom 100%";
+    in property <string> uptime;
+    // +1 bigger, -1 smaller, 0 back to 100%.
+    callback zoom-step(int);
 
     // Instance tab
     in property <string> world-name: "Not in a world";
@@ -193,341 +219,431 @@ export component MainWindow inherits Window {
             : ColorScheme.unknown;
     }
 
-    VerticalBox {
-        TabWidget {
-            vertical-stretch: 1;
-            current-index <=> root.current-tab;
-            Tab {
-                title: "Instance";
-                InstancePage {
-                    world-name: root.world-name;
-                    instance-details: root.instance-details;
-                    players-title: root.players-title;
-                    players: root.players;
-                    events: root.events;
-                }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "=" || event.text == "+") {
+                root.zoom-step(1);
+                return accept;
             }
-            Tab {
-                title: "Friends";
-                FriendsPage {
-                    summary: root.friends-summary;
-                    signed-in: root.account-state == 2;
-                    friends: root.friends;
-                    refresh => {
-                        root.refresh-friends();
-                    }
-                    friend-clicked(i) => {
-                        root.friend-clicked(i);
-                    }
-                    group-favorites <=> root.friends-group-favorites;
-                    group-by-status <=> root.friends-group-by-status;
-                    show-offline <=> root.friends-show-offline;
-                    show-elsewhere <=> root.friends-show-elsewhere;
-                    list-options-changed => {
-                        root.friends-list-options-changed();
-                    }
-                    toggle-section(k) => {
-                        root.friends-toggle-section(k);
-                    }
-                }
+            if event.modifiers.control && event.text == "-" {
+                root.zoom-step(-1);
+                return accept;
             }
-            Tab {
-                title: "Search";
-                SearchPage {
-                    signed-in: root.account-state == 2;
-                    people: root.people;
-                    worlds: root.worlds;
-                    search(q, labs) => {
-                        root.search(q, labs);
-                    }
-                    list-clicked(l, i) => {
-                        root.list-clicked(l, i);
-                    }
-                }
+            if event.modifiers.control && event.text == "0" {
+                root.zoom-step(0);
+                return accept;
             }
-            Tab {
-                title: "Favorites";
-                FavoritesPage {
-                    signed-in: root.account-state == 2;
-                    friends: root.fav-friends;
-                    worlds: root.fav-worlds;
-                    friends-title: root.fav-friends-title;
-                    worlds-title: root.fav-worlds-title;
-                    refresh => {
-                        root.refresh-favorites();
-                    }
-                    list-clicked(l, i) => {
-                        root.list-clicked(l, i);
-                    }
-                    list-action(l, i) => {
-                        root.list-action(l, i);
-                    }
-                    list-toggle(l, k) => {
-                        root.list-toggle(l, k);
-                    }
-                }
+            if event.modifiers.control && (event.text == "k" || event.text == "K") {
+                panel.focus-search();
+                return accept;
             }
-            Tab {
-                title: "Groups";
-                GroupsPage {
-                    signed-in: root.account-state == 2;
-                    groups: root.my-groups;
-                    group: root.group;
-                    refresh => {
-                        root.refresh-groups();
+            return reject;
+        }
+        Rectangle {
+            background: Theme.bg;
+            VerticalLayout {
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    LeftMenu {
+                        page <=> root.page;
+                        collapsed <=> root.menu-collapsed;
+                        favorites-open <=> root.menu-favorites-open;
+                        social-open <=> root.menu-social-open;
+                        unread: root.unread;
+                        page-changed(p) => {
+                            root.page-changed(p);
+                        }
+                        collapsed-changed(c) => {
+                            root.menu-collapsed-changed(c);
+                        }
                     }
-                    group-clicked(i) => {
-                        root.group-clicked(i);
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        if root.page == "feed" || root.page == "social-log" || root.page == "notifications": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                FeedPage {
+                                    feed: root.feed;
+                                    friend-log: root.friend-log;
+                                    notices: root.notices;
+                                    accept-notice(i) => {
+                                        root.accept-notice(i);
+                                    }
+                                    dismiss-notice(i) => {
+                                        root.dismiss-notice(i);
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "gamelog" || root.page == "players": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                InstancePage {
+                                    world-name: root.world-name;
+                                    instance-details: root.instance-details;
+                                    players-title: root.players-title;
+                                    players: root.players;
+                                    events: root.events;
+                                }
+                            }
+                        }
+                        if root.page == "search": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                SearchPage {
+                                    signed-in: root.account-state == 2;
+                                    people: root.people;
+                                    worlds: root.worlds;
+                                    search(q, labs) => {
+                                        root.search(q, labs);
+                                    }
+                                    list-clicked(l, i) => {
+                                        root.list-clicked(l, i);
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "fav-friends" || root.page == "fav-worlds": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                FavoritesPage {
+                                    signed-in: root.account-state == 2;
+                                    friends: root.fav-friends;
+                                    worlds: root.fav-worlds;
+                                    friends-title: root.fav-friends-title;
+                                    worlds-title: root.fav-worlds-title;
+                                    refresh => {
+                                        root.refresh-favorites();
+                                    }
+                                    list-clicked(l, i) => {
+                                        root.list-clicked(l, i);
+                                    }
+                                    list-action(l, i) => {
+                                        root.list-action(l, i);
+                                    }
+                                    list-toggle(l, k) => {
+                                        root.list-toggle(l, k);
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "fav-avatars" || root.page == "my-avatars": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                AvatarsPage {
+                                    signed-in: root.account-state == 2;
+                                    mine: root.my-avatars;
+                                    favorites: root.fav-avatars;
+                                    mine-title: root.my-avatars-title;
+                                    favorites-title: root.fav-avatars-title;
+                                    refresh => {
+                                        root.refresh-avatars();
+                                    }
+                                    list-clicked(l, i) => {
+                                        root.list-clicked(l, i);
+                                    }
+                                    list-action(l, i) => {
+                                        root.list-action(l, i);
+                                    }
+                                    list-toggle(l, k) => {
+                                        root.list-toggle(l, k);
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "groups": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                GroupsPage {
+                                    signed-in: root.account-state == 2;
+                                    groups: root.my-groups;
+                                    group: root.group;
+                                    refresh => {
+                                        root.refresh-groups();
+                                    }
+                                    group-clicked(i) => {
+                                        root.group-clicked(i);
+                                    }
+                                    represent(on) => {
+                                        root.group-represent(on);
+                                    }
+                                    more-members => {
+                                        root.group-more-members();
+                                    }
+                                    ban(id) => {
+                                        root.group-ban(id);
+                                    }
+                                    unban(i) => {
+                                        root.group-unban(i);
+                                    }
+                                    import-bans(t) => {
+                                        root.group-import-bans(t);
+                                    }
+                                    count-ids(t) => {
+                                        root.count-user-ids(t)
+                                    }
+                                    close => {
+                                        root.group-close();
+                                    }
+                                    list-clicked(l, i) => {
+                                        root.list-clicked(l, i);
+                                    }
+                                    list-action(l, i) => {
+                                        root.list-action(l, i);
+                                    }
+                                    open-link(i) => {
+                                        root.group-open-link(i);
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "screenshots": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                ScreenshotsPage {
+                                    shots: root.shots;
+                                    preview: root.shot-preview;
+                                    preview-title: root.shot-title;
+                                    preview-detail: root.shot-detail;
+                                    has-preview: root.shot-has-preview;
+                                    search(q) => {
+                                        root.shots-search(q);
+                                    }
+                                    shot-clicked(i) => {
+                                        root.shot-clicked(i);
+                                    }
+                                    open-shot => {
+                                        root.open-shot();
+                                    }
+                                    open-folder => {
+                                        root.open-shot-folder();
+                                    }
+                                    remove-shot => {
+                                        root.remove-shot();
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "settings": Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                HorizontalLayout {
+                                    alignment: start;
+                                    padding-bottom: 8px;
+                                    Segmented {
+                                        options: ["Account", "Settings"];
+                                        selected: [root.settings-tab == 0, root.settings-tab == 1];
+                                        clicked(i) => {
+                                            root.settings-tab = i;
+                                        }
+                                    }
+                                }
+                                if root.settings-tab == 0: ScrollView {
+                                viewport-height: account-page.height;
+                                account-page := AccountPage {
+                                    x: 0;
+                                    y: 0;
+                                    width: parent.visible-width;
+                                    // Its full length, so the scroll area has something to scroll.
+                                    height: self.preferred-height;
+                                    invite-messages: root.invite-messages;
+                                    request-messages: root.request-messages;
+                                    save-message(k, slot, t) => {
+                                        root.save-message(k, slot, t);
+                                    }
+                                    export-data => {
+                                        root.export-data();
+                                    }
+                                    open-exports => {
+                                        root.open-exports();
+                                    }
+                                    import-favorites(k, t) => {
+                                        root.import-favorites(k, t);
+                                    }
+                                    count-ids(k, t) => {
+                                        root.count-fav-ids(k, t)
+                                    }
+                                    state: root.account-state;
+                                    message: root.account-message;
+                                    busy-text: root.account-busy-text;
+                                    signed-in-name: root.signed-in-name;
+                                    storage: root.sign-in-storage;
+                                    two-factor-options: root.two-factor-options;
+                                    status-index <=> root.status-index;
+                                    status-text <=> root.status-text;
+                                    presets: root.presets;
+                                    sign-in(u, p) => {
+                                        root.sign-in(u, p);
+                                    }
+                                    verify(m, c) => {
+                                        root.verify(m, c);
+                                    }
+                                    sign-out => {
+                                        root.sign-out();
+                                    }
+                                    set-status(i, t) => {
+                                        root.set-status(i, t);
+                                    }
+                                    save-preset(i, t) => {
+                                        root.save-preset(i, t);
+                                    }
+                                    apply-preset(i) => {
+                                        root.apply-preset(i);
+                                    }
+                                    remove-preset(i) => {
+                                        root.remove-preset(i);
+                                    }
+                                }
+                                }
+                                // Settings grow over time; scroll when the window is short.
+                                if root.settings-tab == 1: ScrollView {
+                                viewport-height: settings-page.height;
+                                settings-page := SettingsPage {
+                                    x: 0;
+                                    y: 0;
+                                    width: parent.visible-width;
+                                    // Its full length, so the scroll area has something to scroll.
+                                    height: self.preferred-height;
+                                    theme-index <=> root.theme-index;
+                    theme-changed(i) => {
+                        root.apply-theme();
+                        root.theme-changed(i);
                     }
-                    represent(on) => {
-                        root.group-represent(on);
+                    zoom-text: root.zoom-text;
+                    zoom-step(d) => {
+                        root.zoom-step(d);
                     }
-                    more-members => {
-                        root.group-more-members();
-                    }
-                    ban(id) => {
-                        root.group-ban(id);
-                    }
-                    unban(i) => {
-                        root.group-unban(i);
-                    }
-                    import-bans(t) => {
-                        root.group-import-bans(t);
-                    }
-                    count-ids(t) => {
-                        root.count-user-ids(t)
-                    }
-                    close => {
-                        root.group-close();
-                    }
-                    list-clicked(l, i) => {
-                        root.list-clicked(l, i);
-                    }
-                    list-action(l, i) => {
-                        root.list-action(l, i);
-                    }
-                    open-link(i) => {
-                        root.group-open-link(i);
-                    }
-                }
-            }
-            Tab {
-                title: "Avatars";
-                AvatarsPage {
-                    signed-in: root.account-state == 2;
-                    mine: root.my-avatars;
-                    favorites: root.fav-avatars;
-                    mine-title: root.my-avatars-title;
-                    favorites-title: root.fav-avatars-title;
-                    refresh => {
-                        root.refresh-avatars();
-                    }
-                    list-clicked(l, i) => {
-                        root.list-clicked(l, i);
-                    }
-                    list-action(l, i) => {
-                        root.list-action(l, i);
-                    }
-                    list-toggle(l, k) => {
-                        root.list-toggle(l, k);
-                    }
-                }
-            }
-            Tab {
-                title: "Screenshots";
-                ScreenshotsPage {
-                    shots: root.shots;
-                    preview: root.shot-preview;
-                    preview-title: root.shot-title;
-                    preview-detail: root.shot-detail;
-                    has-preview: root.shot-has-preview;
-                    search(q) => {
-                        root.shots-search(q);
-                    }
-                    shot-clicked(i) => {
-                        root.shot-clicked(i);
-                    }
-                    open-shot => {
-                        root.open-shot();
-                    }
-                    open-folder => {
-                        root.open-shot-folder();
-                    }
-                    remove-shot => {
-                        root.remove-shot();
-                    }
-                }
-            }
-            Tab {
-                title: "Feed";
-                FeedPage {
-                    feed: root.feed;
-                    friend-log: root.friend-log;
-                    notices: root.notices;
-                    accept-notice(i) => {
-                        root.accept-notice(i);
-                    }
-                    dismiss-notice(i) => {
-                        root.dismiss-notice(i);
-                    }
-                }
-            }
-            Tab {
-                title: "Settings";
-                // Settings grow over time; scroll when the window is short.
-                ScrollView {
-                viewport-height: settings-page.height;
-                settings-page := SettingsPage {
-                    x: 0;
-                    y: 0;
-                    width: parent.visible-width;
-                    // Its full length, so the scroll area has something to scroll.
-                    height: self.preferred-height;
                     launch-apps: root.launch-apps;
-                    vrchat-backups: root.vrchat-backups;
-                    vrchat-closed: root.vrchat-closed;
-                    backup-vrchat-settings => {
-                        root.backup-vrchat-settings();
-                    }
-                    restore-vrchat-settings(i) => {
-                        root.restore-vrchat-settings(i);
-                    }
-                    restart-after-crash <=> root.restart-after-crash;
-                    rejoin-after-crash <=> root.rejoin-after-crash;
-                    automation-changed(r, j) => {
-                        root.automation-changed(r, j);
-                    }
-                    add-launch-app(c, s) => {
-                        root.add-launch-app(c, s);
-                    }
-                    remove-launch-app(i) => {
-                        root.remove-launch-app(i);
-                    }
-                    annotate-screenshots <=> root.annotate-screenshots;
-                    annotate-changed(on) => {
-                        root.annotate-changed(on);
-                    }
-                    overlay-enabled <=> root.overlay-enabled;
-                    overlay-right-hand <=> root.overlay-right-hand;
-                    overlay-panel <=> root.overlay-panel;
-                    overlay-toasts <=> root.overlay-toasts;
-                    overlay-status: root.overlay-status;
-                    overlay-changed => {
-                        root.overlay-changed();
-                    }
-                    overlay-test-toast => {
-                        root.overlay-test-toast();
-                    }
-                    discord-enabled <=> root.discord-enabled;
-                    discord-app-id <=> root.discord-app-id;
-                    discord-show-private <=> root.discord-show-private;
-                    discord-join-button <=> root.discord-join-button;
-                    discord-changed => {
-                        root.discord-changed();
-                    }
-                    run-in-tray <=> root.run-in-tray;
-                    run-in-tray-changed(on) => {
-                        root.run-in-tray-changed(on);
-                    }
-                    notify-enabled <=> root.notify-enabled;
-                    notify-invites <=> root.notify-invites;
-                    notify-invite-requests <=> root.notify-invite-requests;
-                    notify-friend-requests <=> root.notify-friend-requests;
-                    notify-friend-online <=> root.notify-friend-online;
-                    notify-friend-offline <=> root.notify-friend-offline;
-                    notify-friendship <=> root.notify-friendship;
-                    changed => {
-                        root.notifications-changed();
-                    }
-                }
-                }
-            }
-            Tab {
-                title: "Account";
-                ScrollView {
-                viewport-height: account-page.height;
-                account-page := AccountPage {
-                    x: 0;
-                    y: 0;
-                    width: parent.visible-width;
-                    // Its full length, so the scroll area has something to scroll.
-                    height: self.preferred-height;
-                    invite-messages: root.invite-messages;
-                    request-messages: root.request-messages;
-                    save-message(k, slot, t) => {
-                        root.save-message(k, slot, t);
-                    }
-                    export-data => {
-                        root.export-data();
-                    }
-                    open-exports => {
-                        root.open-exports();
-                    }
-                    import-favorites(k, t) => {
-                        root.import-favorites(k, t);
-                    }
-                    count-ids(k, t) => {
-                        root.count-fav-ids(k, t)
-                    }
-                    state: root.account-state;
-                    message: root.account-message;
-                    busy-text: root.account-busy-text;
-                    signed-in-name: root.signed-in-name;
-                    storage: root.sign-in-storage;
-                    two-factor-options: root.two-factor-options;
-                    status-index <=> root.status-index;
-                    status-text <=> root.status-text;
-                    presets: root.presets;
-                    sign-in(u, p) => {
-                        root.sign-in(u, p);
-                    }
-                    verify(m, c) => {
-                        root.verify(m, c);
-                    }
-                    sign-out => {
-                        root.sign-out();
-                    }
-                    set-status(i, t) => {
-                        root.set-status(i, t);
-                    }
-                    save-preset(i, t) => {
-                        root.save-preset(i, t);
-                    }
-                    apply-preset(i) => {
-                        root.apply-preset(i);
-                    }
-                    remove-preset(i) => {
-                        root.remove-preset(i);
-                    }
-                }
-                }
-            }
-        }
+                                    vrchat-backups: root.vrchat-backups;
+                                    vrchat-closed: root.vrchat-closed;
+                                    backup-vrchat-settings => {
+                                        root.backup-vrchat-settings();
+                                    }
+                                    restore-vrchat-settings(i) => {
+                                        root.restore-vrchat-settings(i);
+                                    }
+                                    restart-after-crash <=> root.restart-after-crash;
+                                    rejoin-after-crash <=> root.rejoin-after-crash;
+                                    automation-changed(r, j) => {
+                                        root.automation-changed(r, j);
+                                    }
+                                    add-launch-app(c, s) => {
+                                        root.add-launch-app(c, s);
+                                    }
+                                    remove-launch-app(i) => {
+                                        root.remove-launch-app(i);
+                                    }
+                                    annotate-screenshots <=> root.annotate-screenshots;
+                                    annotate-changed(on) => {
+                                        root.annotate-changed(on);
+                                    }
+                                    overlay-enabled <=> root.overlay-enabled;
+                                    overlay-right-hand <=> root.overlay-right-hand;
+                                    overlay-panel <=> root.overlay-panel;
+                                    overlay-toasts <=> root.overlay-toasts;
+                                    overlay-status: root.overlay-status;
+                                    overlay-changed => {
+                                        root.overlay-changed();
+                                    }
+                                    overlay-test-toast => {
+                                        root.overlay-test-toast();
+                                    }
+                                    discord-enabled <=> root.discord-enabled;
+                                    discord-app-id <=> root.discord-app-id;
+                                    discord-show-private <=> root.discord-show-private;
+                                    discord-join-button <=> root.discord-join-button;
+                                    discord-changed => {
+                                        root.discord-changed();
+                                    }
+                                    run-in-tray <=> root.run-in-tray;
+                                    run-in-tray-changed(on) => {
+                                        root.run-in-tray-changed(on);
+                                    }
+                                    notify-enabled <=> root.notify-enabled;
+                                    notify-invites <=> root.notify-invites;
+                                    notify-invite-requests <=> root.notify-invite-requests;
+                                    notify-friend-requests <=> root.notify-friend-requests;
+                                    notify-friend-online <=> root.notify-friend-online;
+                                    notify-friend-offline <=> root.notify-friend-offline;
+                                    notify-friendship <=> root.notify-friendship;
+                                    changed => {
+                                        root.notifications-changed();
+                                    }
+                                }
+                                }
+                            }
+                        }
+                        if root.page == "locations" || root.page == "social-list" || root.page == "social-mod": Rectangle {
+                            vertical-stretch: 1;
+                            EmptyState {
+                                text: "This page is being rebuilt.";
+                            }
+                        }
 
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: root.toast != "" ? root.toast : root.status;
-                opacity: root.toast != "" ? 1 : 0.7;
-                font-size: 12px;
-                overflow: elide;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            Text {
-                text: "Theme";
-                font-size: 12px;
-                vertical-alignment: center;
-            }
-            ComboBox {
-                model: ["System", "Light", "Dark"];
-                current-index <=> root.theme-index;
-                selected => {
-                    root.apply-theme();
-                    root.theme-changed(root.theme-index);
+                    }
+                    panel := RightPanel {
+                        friends: root.friends;
+                        friends-tab-title: root.friends-tab-title;
+                        groups: root.my-groups;
+                        groups-tab-title: root.groups-tab-title;
+                        unread: root.unread;
+                        tab <=> root.panel-tab;
+                        query <=> root.quick-query;
+                        group-favorites <=> root.friends-group-favorites;
+                        group-by-status <=> root.friends-group-by-status;
+                        show-offline <=> root.friends-show-offline;
+                        show-elsewhere <=> root.friends-show-elsewhere;
+                        quick-search(q) => {
+                            root.quick-search(q);
+                        }
+                        refresh => {
+                            root.refresh-friends();
+                        }
+                        open-notifications => {
+                            root.page = "notifications";
+                            root.page-changed("notifications");
+                        }
+                        open-settings => {
+                            root.page = "settings";
+                            root.page-changed("settings");
+                        }
+                        friend-clicked(i) => {
+                            root.friend-clicked(i);
+                        }
+                        toggle-section(k) => {
+                            root.friends-toggle-section(k);
+                        }
+                        group-clicked(i) => {
+                            root.page = "groups";
+                            root.page-changed("groups");
+                            root.group-clicked(i);
+                        }
+                        options-changed => {
+                            root.friends-list-options-changed();
+                        }
+                    }
+                }
+                StatusBar {
+                    lights: root.status-lights;
+                    video: root.now-playing;
+                    local-time: root.local-time;
+                    utc-time: root.utc-time;
+                    zoom: root.zoom-text;
+                    uptime: root.uptime;
                 }
             }
         }
+    }
+    init => {
+        keys.focus();
     }
 
     if root.detail-kind != 0: DetailPopup {

@@ -116,6 +116,8 @@ pub struct ApiClient {
     base: Url,
     config: ApiConfig,
     next_request_at: Mutex<Instant>,
+    /// Whether VRChat's servers answered the last request, and what went wrong if not.
+    reachable: std::sync::Mutex<Option<(bool, String)>>,
 }
 
 impl ApiClient {
@@ -131,12 +133,23 @@ impl ApiClient {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(ApiError::Network)?;
-        Ok(Self { http, jar, base, config, next_request_at: Mutex::new(Instant::now()) })
+        Ok(Self { http, jar, base, config, next_request_at: Mutex::new(Instant::now()), reachable: std::sync::Mutex::new(None) })
     }
 
     /// A picture downloader that shares this client's sign-in.
     pub fn picture_fetcher(&self, cache_dir: Option<std::path::PathBuf>) -> crate::images::PictureFetcher {
         crate::images::PictureFetcher { http: self.http.clone(), api_host: self.base.host_str().unwrap_or_default().to_string(), cache_dir }
+    }
+
+    /// `Some(true)` when VRChat answered the last request (even with an error such as 404),
+    /// `Some(false)` with the reason when it couldn't be reached or failed on its side,
+    /// `None` before the first request.
+    pub fn reachability(&self) -> Option<(bool, String)> {
+        self.reachable.lock().unwrap().clone()
+    }
+
+    fn set_reachable(&self, ok: bool, detail: String) {
+        *self.reachable.lock().unwrap() = Some((ok, detail));
     }
 
     /// Restores a saved login.
@@ -249,10 +262,16 @@ impl ApiClient {
                 Ok(r) => r,
                 Err(e) => {
                     crate::applog::warn(&format!("{what}: no response: {e}"));
+                    self.set_reachable(false, format!("no response: {e}"));
                     return Err(ApiError::Network(e));
                 }
             };
             let status = resp.status();
+            if status.is_server_error() {
+                self.set_reachable(false, format!("VRChat answered {}", status.as_u16()));
+            } else {
+                self.set_reachable(true, String::new());
+            }
             if status == StatusCode::TOO_MANY_REQUESTS {
                 crate::applog::warn(&format!("{what}: 429, slowing down"));
                 if attempt >= self.config.max_retries {

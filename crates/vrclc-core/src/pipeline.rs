@@ -39,6 +39,8 @@ pub struct Notification {
 pub enum PipelineEvent {
     /// Connected (or reconnected); a good moment to refresh the friends list.
     Connected,
+    /// The connection dropped; it's retried after a pause.
+    Disconnected { reason: String },
     FriendOnline { user_id: String, user: Option<LimitedUser>, location: String },
     /// Online on the website or app, not in the game.
     FriendActive { user_id: String, user: Option<LimitedUser> },
@@ -143,17 +145,18 @@ impl Default for PipelineConfig {
 pub async fn run(config: PipelineConfig, auth_token: String, events: mpsc::Sender<PipelineEvent>) -> PipelineStop {
     let mut backoff = config.min_backoff;
     loop {
-        match connect_and_read(&config, &auth_token, &events).await {
+        let reason = match connect_and_read(&config, &auth_token, &events).await {
             Ok(Session::ReceiverGone) => return PipelineStop::Closed,
             Ok(Session::Ended { got_messages }) => {
                 if got_messages {
                     backoff = config.min_backoff;
                 }
+                "the connection closed".to_string()
             }
             Err(WsError::Http(resp)) if resp.status() == 401 || resp.status() == 403 => return PipelineStop::Unauthorized,
-            Err(_) => {}
-        }
-        if events.is_closed() {
+            Err(e) => e.to_string(),
+        };
+        if events.send(PipelineEvent::Disconnected { reason }).await.is_err() {
             return PipelineStop::Closed;
         }
         tokio::time::sleep(backoff).await;
@@ -269,6 +272,7 @@ mod tests {
 
         assert_eq!(rx.recv().await, Some(PipelineEvent::Connected));
         assert_eq!(rx.recv().await, Some(PipelineEvent::FriendOffline { user_id: "usr_0".into() }));
+        assert!(matches!(rx.recv().await, Some(PipelineEvent::Disconnected { .. })), "says when the server hung up");
         assert_eq!(rx.recv().await, Some(PipelineEvent::Connected), "reconnected after the server hung up");
         assert_eq!(rx.recv().await, Some(PipelineEvent::FriendOffline { user_id: "usr_1".into() }));
         drop(rx);

@@ -31,6 +31,9 @@ use vrclc_core::{History, Location, Settings};
 use crate::lists::{self, ICON_PX, Item, Lists, PICTURE_PX, THUMB_PX, Target, picture_key};
 use crate::{AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, RichRow, WorldView};
 
+/// How many friends one favorite group holds (VRChat's limit; shown as "used/total").
+const FRIEND_GROUP_LIMIT: usize = 150;
+
 /// How many feed and log rows to keep on screen.
 const MAX_FEED: usize = 500;
 /// How long a short message after an action stays in the status bar.
@@ -205,6 +208,18 @@ fn connect_callbacks(ui: &MainWindow) {
     ui.on_sign_out(|| send(Command::SignOut));
     ui.on_refresh_friends(|| send(Command::RefreshFriends));
     ui.on_search(|q, include_labs| send(Command::Search { query: q.to_string(), include_labs }));
+    let weak = ui.as_weak();
+    ui.on_quick_search(move |q| {
+        let q = q.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        if let Some(ui) = weak.upgrade() {
+            ui.set_page("search".into());
+            ui.invoke_page_changed("search".into());
+        }
+        send(Command::Search { query: q, include_labs: false });
+    });
 
     let weak = ui.as_weak();
     ui.on_set_status(move |index, text| {
@@ -258,7 +273,14 @@ fn connect_callbacks(ui: &MainWindow) {
     let weak = ui.as_weak();
     ui.on_friend_clicked(move |i| {
         let Some(ui) = weak.upgrade() else { return };
-        let person = with_state(|st| st.friends.get(i.max(0) as usize).map(|v| (v.friend.user.id.clone(), v.friend.user.display_name.clone()))).flatten();
+        let person = with_state(|st| {
+            if i < 0 {
+                st.me.as_ref().map(|m| (m.id.clone(), m.display_name.clone()))
+            } else {
+                st.friends.get(i as usize).map(|v| (v.friend.user.id.clone(), v.friend.user.display_name.clone()))
+            }
+        })
+        .flatten();
         if let Some((id, name)) = person {
             open_person(&ui, &id, &name);
         }
@@ -1254,6 +1276,7 @@ fn apply(ui: &MainWindow, update: Update) {
             ui.set_sign_in_storage(storage.into());
             show_me(ui, &user);
             with_state(|st| st.me = Some(user));
+            show_friends(ui);
             send(Command::LoadNotifications);
             send(Command::LoadFavorites);
             send(Command::LoadMyAvatars);
@@ -1263,6 +1286,7 @@ fn apply(ui: &MainWindow, update: Update) {
         Update::Me(user) => {
             show_me(ui, &user);
             with_state(|st| st.me = Some(user));
+            show_friends(ui);
         }
         Update::Done(text) => toast(ui, &text),
         Update::Friends(list) => {
@@ -1281,6 +1305,7 @@ fn apply(ui: &MainWindow, update: Update) {
             show_profile(ui);
         }
         Update::Picture(result) => show_picture(ui, result),
+        Update::Health(h) => crate::shell_ui::set_health(h),
         Update::FriendChange { time, change } => push_feed(ui, time, describe_change(&change)),
         Update::Notification(n) => {
             let world = n.details.get("worldName").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1299,6 +1324,7 @@ fn apply(ui: &MainWindow, update: Update) {
                 .iter()
                 .map(|n| NoticeRow { time: notice_time(&n.created_at).into(), text: describe_notification(n).into(), can_accept: n.kind == "friendRequest" })
                 .collect();
+            ui.set_unread(rows.len() as i32);
             ui.set_notices(ModelRc::new(VecModel::from(rows)));
             with_state(|st| st.notices = list);
         }
@@ -1407,6 +1433,7 @@ fn apply(ui: &MainWindow, update: Update) {
                     }
                 })
                 .collect();
+            ui.set_groups_tab_title(format!("Groups ({})", list.len()).into());
             with_state(|st| st.my_groups = list);
             ui.set_my_groups(set_list("my-groups", items));
             show_group(ui);
@@ -1794,14 +1821,52 @@ fn show_friends(ui: &MainWindow) {
         let mut rows = Vec::new();
         let mut icon_rows: HashMap<String, Vec<usize>> = HashMap::new();
         let mut wanted = Vec::new();
+        // You, at the top (UI-PANEL-03).
+        if let Some(me) = &st.me {
+            let collapsed = settings.collapsed.iter().any(|k| k == "me");
+            rows.push(FriendRow { header: true, key: "me".into(), collapsed, name: "ME".into(), ..Default::default() });
+            if !collapsed {
+                let url = me.icon_url().to_string();
+                let icon = st.pictures.get(&picture_key(&url, ICON_PX)).cloned();
+                if !url.is_empty() {
+                    icon_rows.entry(url.clone()).or_default().push(rows.len());
+                    if icon.is_none() {
+                        wanted.push(PictureRequest { url, size: ICON_PX });
+                    }
+                }
+                let place = match st.my_location.borrow().as_deref() {
+                    Some(loc) => place_text(loc, None),
+                    None => "Not in VRChat".to_string(),
+                };
+                rows.push(FriendRow {
+                    index: -1,
+                    name: me.display_name.clone().into(),
+                    initial: lists::initial(&me.display_name),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    status: me.status.clone().into(),
+                    place: place.into(),
+                    note: me.status_description.clone().into(),
+                    in_game: st.my_location.borrow().is_some(),
+                    ..Default::default()
+                });
+            }
+        }
         for sec in sections {
             let collapsed = settings.collapsed.contains(&sec.key);
+            // Counts in parentheses after the name (UI-PANEL-03); favorite groups show used/total.
+            let count = if sec.key.starts_with("fav:") {
+                let used = favorites.iter().find(|g| format!("fav:{}", g.name) == sec.key).map(|g| g.members.len()).unwrap_or(0);
+                format!("{used}/{FRIEND_GROUP_LIMIT}")
+            } else {
+                sec.members.len().to_string()
+            };
             rows.push(FriendRow {
                 header: true,
                 key: sec.key.into(),
                 collapsed,
                 count: sec.members.len() as i32,
-                name: sec.title.into(),
+                name: format!("{} ({count})", sec.title.to_uppercase()).into(),
                 ..Default::default()
             });
             if collapsed {
@@ -1850,6 +1915,11 @@ fn show_friends(ui: &MainWindow) {
         return;
     };
     ui.set_friends_summary(summary.into());
+    if let Some((online, total)) = with_state(|st| {
+        (st.friends.iter().filter(|v| matches!(v.friend.presence, Presence::InGame { .. })).count(), st.friends.len())
+    }) {
+        ui.set_friends_tab_title(format!("Friends ({online}/{total})").into());
+    }
     if !wanted.is_empty() {
         send(Command::LoadPictures { requests: wanted, urgent: false });
     }

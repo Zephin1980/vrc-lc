@@ -65,6 +65,40 @@ pub struct Settings {
     pub screenshots: ScreenshotSettings,
     pub automation: crate::automation::AutomationSettings,
     pub friends_list: crate::friends_list::FriendsListSettings,
+    pub window: WindowSettings,
+}
+
+/// The window's own state, remembered between runs (UI-SHELL-03, UI-SHELL-04).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowSettings {
+    /// The page last shown ("feed", "search"…).
+    pub page: String,
+    pub menu_collapsed: bool,
+    pub favorites_open: bool,
+    pub social_open: bool,
+    /// Interface zoom, 1.0 = 100%.
+    pub zoom: f32,
+    /// Right panel tab: 0 friends, 1 groups.
+    pub panel_tab: i32,
+}
+
+impl Default for WindowSettings {
+    fn default() -> Self {
+        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, zoom: 1.0, panel_tab: 0 }
+    }
+}
+
+/// Zoom steps offered by Ctrl+plus / Ctrl+minus.
+pub const ZOOM_STEPS: [f32; 9] = [0.75, 0.85, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+
+/// The next zoom step up (`dir` 1) or down (-1) from `zoom`; 0 resets to 100%.
+pub fn zoom_step(zoom: f32, dir: i32) -> f32 {
+    match dir {
+        0 => 1.0,
+        d if d > 0 => ZOOM_STEPS.iter().copied().find(|&z| z > zoom + 0.001).unwrap_or(2.0),
+        _ => ZOOM_STEPS.iter().rev().copied().find(|&z| z < zoom - 0.001).unwrap_or(0.75),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +146,16 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_steps() {
+        assert_eq!(zoom_step(1.0, 1), 1.1);
+        assert_eq!(zoom_step(1.0, -1), 0.9);
+        assert_eq!(zoom_step(2.0, 1), 2.0);
+        assert_eq!(zoom_step(0.75, -1), 0.75);
+        assert_eq!(zoom_step(1.3, -1), 1.25);
+        assert_eq!(zoom_step(1.5, 0), 1.0);
+    }
 
     #[test]
     fn round_trip_and_defaults() {

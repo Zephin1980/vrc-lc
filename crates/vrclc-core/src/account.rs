@@ -113,10 +113,28 @@ pub enum Update {
     GroupBans { group_id: String, bans: Option<Vec<GroupMember>> },
     /// A new instance was started; join it at `location`.
     InstanceCreated { location: String },
+    /// Connection health for the status bar; sent when it changes.
+    Health(Health),
     /// A picture asked for with `LoadPictures`.
     Picture(crate::images::PictureResult),
     /// Something went wrong but the account is still usable.
     Problem(String),
+}
+
+/// How VRC-LC's connections to VRChat are doing (UI-BAR-01).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Health {
+    /// Whether VRChat's API answered the last request (`None`: nothing asked yet).
+    pub servers: Option<bool>,
+    pub servers_detail: String,
+    /// The live connection (pipeline) is up.
+    pub live: bool,
+    /// When it last connected or dropped.
+    pub live_since: Option<NaiveDateTime>,
+    /// Why it last dropped.
+    pub live_detail: String,
+    /// Events received so far, for an events-per-minute rate.
+    pub live_events: u64,
 }
 
 /// One group's page.
@@ -172,6 +190,9 @@ struct State {
     pictures: mpsc::UnboundedSender<(crate::images::PictureRequest, bool)>,
     /// Pictures asked for already, so each is fetched once.
     pictures_requested: HashSet<crate::images::PictureRequest>,
+    health: Health,
+    /// The health last sent to the frontend.
+    health_sent: Health,
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
@@ -200,6 +221,8 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         world_details: HashMap::new(),
         pictures,
         pictures_requested: HashSet::new(),
+        health: Health::default(),
+        health_sent: Health::default(),
     };
 
     restore(&mut st, &send).await;
@@ -223,6 +246,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
                 None => pipeline_stopped(&mut st, &send).await,
             },
         }
+        report_health(&mut st, &send);
     }
     stop_pipeline(&mut st);
 }
@@ -745,7 +769,38 @@ fn stop_pipeline(st: &mut State) {
     }
 }
 
+/// Sends the connection health if it changed.
+fn report_health(st: &mut State, send: &impl Fn(Update)) {
+    if let Some((ok, detail)) = st.api.reachability() {
+        st.health.servers = Some(ok);
+        st.health.servers_detail = detail;
+    }
+    if st.pipeline.is_none() && st.health.live {
+        st.health.live = false;
+        st.health.live_since = Some(Local::now().naive_local());
+        st.health.live_detail = "signed out".into();
+    }
+    if st.health != st.health_sent {
+        st.health_sent = st.health.clone();
+        send(Update::Health(st.health.clone()));
+    }
+}
+
 async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Update)) {
+    st.health.live_events += 1;
+    match &ev {
+        PipelineEvent::Connected => {
+            st.health.live = true;
+            st.health.live_since = Some(Local::now().naive_local());
+            st.health.live_detail.clear();
+        }
+        PipelineEvent::Disconnected { reason } => {
+            st.health.live = false;
+            st.health.live_since = Some(Local::now().naive_local());
+            st.health.live_detail = reason.clone();
+        }
+        _ => {}
+    }
     match &ev {
         // After a reconnect we may have missed events; reload the list. The first
         // connection follows a fresh load, so skip that one.

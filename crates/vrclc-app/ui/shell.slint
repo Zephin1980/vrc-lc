@@ -1,0 +1,693 @@
+// The window's frame: left menu (UI-SHELL-03), right panel (UI-PANEL), status bar (UI-BAR).
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Icon, IconButton, Switch, TextField, Tooltip } from "kit.slint";
+import { Avatar, FriendRow, RichRow, RichList } from "common.slint";
+
+// ------------------------------------------------------------------ left menu
+
+component MenuEntry inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> collapsed;
+    in property <bool> child;
+    in property <bool> has-children;
+    in property <bool> open;
+    in property <string> shortcut;
+    callback clicked();
+    height: 34px;
+    border-radius: Theme.radius-small;
+    background: root.selected ? Theme.accent-bg : touch.has-hover ? Theme.card-hover : transparent;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: root.collapsed ? 0 : (root.child ? 26px : 10px);
+        padding-right: 8px;
+        spacing: 10px;
+        alignment: root.collapsed ? center : start;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                icon: root.icon;
+                size: root.child ? 15px : 17px;
+                tint: root.selected ? Theme.accent-text : Theme.text-dim;
+            }
+        }
+        if !root.collapsed: Text {
+            text: root.label;
+            color: root.selected ? Theme.text : Theme.text-dim;
+            font-size: 13.5px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if !root.collapsed && root.shortcut != "": Text {
+            text: root.shortcut;
+            color: Theme.text-faint;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+        if !root.collapsed && root.has-children: VerticalLayout {
+            alignment: center;
+            Icon {
+                icon: root.open ? Icons.chevron-down : Icons.chevron-right;
+                size: 13px;
+            }
+        }
+    }
+    tip := Tooltip {
+        x: parent.width + 6px;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        shown: root.collapsed && touch.has-hover;
+    }
+}
+
+export component LeftMenu inherits Rectangle {
+    in-out property <string> page;
+    in-out property <bool> collapsed;
+    in-out property <bool> favorites-open: true;
+    in-out property <bool> social-open: true;
+    in property <int> unread;
+    callback page-changed(string);
+    callback collapsed-changed(bool);
+    width: root.collapsed ? 52px : 212px;
+    background: Theme.panel;
+    function go(p: string) {
+        root.page = p;
+        root.page-changed(p);
+    }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+    VerticalLayout {
+        padding: 8px;
+        spacing: 2px;
+        // The VRC-LC mark (our own, not VRChat's or VRCX's).
+        HorizontalLayout {
+            height: 40px;
+            padding-left: root.collapsed ? 0 : 8px;
+            spacing: 8px;
+            alignment: root.collapsed ? center : start;
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                y: 7px;
+                border-radius: 7px;
+                background: Theme.accent;
+                Text {
+                    text: "LC";
+                    color: #fff;
+                    font-size: 11px;
+                    font-weight: 800;
+                }
+            }
+            if !root.collapsed: Text {
+                text: "VRC-LC";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            viewport-height: entries.preferred-height;
+            entries := VerticalLayout {
+                width: parent.width;
+                spacing: 2px;
+                MenuEntry {
+                    icon: Icons.feed;
+                    label: "Feed";
+                    collapsed: root.collapsed;
+                    selected: root.page == "feed";
+                    clicked => {
+                        root.go("feed");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.locations;
+                    label: "Friends Locations";
+                    collapsed: root.collapsed;
+                    selected: root.page == "locations";
+                    clicked => {
+                        root.go("locations");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.gamelog;
+                    label: "Game Log";
+                    collapsed: root.collapsed;
+                    selected: root.page == "gamelog";
+                    clicked => {
+                        root.go("gamelog");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.players;
+                    label: "Player List";
+                    collapsed: root.collapsed;
+                    selected: root.page == "players";
+                    clicked => {
+                        root.go("players");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.search;
+                    label: "Search";
+                    collapsed: root.collapsed;
+                    selected: root.page == "search";
+                    clicked => {
+                        root.go("search");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.star;
+                    label: "Favorites";
+                    collapsed: root.collapsed;
+                    has-children: true;
+                    open: root.favorites-open;
+                    selected: root.collapsed && (root.page == "fav-friends" || root.page == "fav-worlds" || root.page == "fav-avatars");
+                    clicked => {
+                        if root.collapsed {
+                            root.go("fav-friends");
+                        } else {
+                            root.favorites-open = !root.favorites-open;
+                        }
+                    }
+                }
+                if root.favorites-open && !root.collapsed: VerticalLayout {
+                    spacing: 2px;
+                    MenuEntry {
+                        icon: Icons.user;
+                        label: "Favorite Friends";
+                        child: true;
+                        selected: root.page == "fav-friends";
+                        clicked => {
+                            root.go("fav-friends");
+                        }
+                    }
+                    MenuEntry {
+                        icon: Icons.globe;
+                        label: "Favorite Worlds";
+                        child: true;
+                        selected: root.page == "fav-worlds";
+                        clicked => {
+                            root.go("fav-worlds");
+                        }
+                    }
+                    MenuEntry {
+                        icon: Icons.avatar;
+                        label: "Favorite Avatars";
+                        child: true;
+                        selected: root.page == "fav-avatars";
+                        clicked => {
+                            root.go("fav-avatars");
+                        }
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.social;
+                    label: "Social";
+                    collapsed: root.collapsed;
+                    has-children: true;
+                    open: root.social-open;
+                    selected: root.collapsed && (root.page == "social-log" || root.page == "social-list" || root.page == "social-mod");
+                    clicked => {
+                        if root.collapsed {
+                            root.go("social-log");
+                        } else {
+                            root.social-open = !root.social-open;
+                        }
+                    }
+                }
+                if root.social-open && !root.collapsed: VerticalLayout {
+                    spacing: 2px;
+                    MenuEntry {
+                        icon: Icons.friendlog;
+                        label: "Friend Log";
+                        child: true;
+                        selected: root.page == "social-log";
+                        clicked => {
+                            root.go("social-log");
+                        }
+                    }
+                    MenuEntry {
+                        icon: Icons.friendlist;
+                        label: "Friend List";
+                        child: true;
+                        selected: root.page == "social-list";
+                        clicked => {
+                            root.go("social-list");
+                        }
+                    }
+                    MenuEntry {
+                        icon: Icons.moderation;
+                        label: "Moderation";
+                        child: true;
+                        selected: root.page == "social-mod";
+                        clicked => {
+                            root.go("social-mod");
+                        }
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.bell;
+                    label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications";
+                    collapsed: root.collapsed;
+                    selected: root.page == "notifications";
+                    clicked => {
+                        root.go("notifications");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.avatar;
+                    label: "My Avatars";
+                    collapsed: root.collapsed;
+                    selected: root.page == "my-avatars";
+                    clicked => {
+                        root.go("my-avatars");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.groups;
+                    label: "Groups";
+                    collapsed: root.collapsed;
+                    selected: root.page == "groups";
+                    clicked => {
+                        root.go("groups");
+                    }
+                }
+                MenuEntry {
+                    icon: Icons.image;
+                    label: "Screenshots";
+                    collapsed: root.collapsed;
+                    selected: root.page == "screenshots";
+                    clicked => {
+                        root.go("screenshots");
+                    }
+                }
+            }
+        }
+        MenuEntry {
+            icon: Icons.gear;
+            label: "Settings";
+            collapsed: root.collapsed;
+            selected: root.page == "settings";
+            clicked => {
+                root.go("settings");
+            }
+        }
+        MenuEntry {
+            icon: Icons.sidebar;
+            label: root.collapsed ? "Expand menu" : "Collapse menu";
+            collapsed: root.collapsed;
+            clicked => {
+                root.collapsed = !root.collapsed;
+                root.collapsed-changed(root.collapsed);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ right panel
+
+// One row of the friends list: a section header or a friend (see FriendRow).
+component FriendLine inherits Rectangle {
+    in property <FriendRow> f;
+    callback clicked();
+    callback toggle(string);
+    height: root.f.header ? 28px : 48px;
+    background: !root.f.header && t.has-hover ? Theme.card-hover : transparent;
+    border-radius: Theme.radius-small;
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if root.f.header {
+                root.toggle(root.f.key);
+            } else {
+                root.clicked();
+            }
+        }
+    }
+    if root.f.header: HorizontalLayout {
+        padding-left: 4px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                icon: root.f.collapsed ? Icons.chevron-right : Icons.chevron-down;
+                size: 12px;
+            }
+        }
+        Text {
+            text: root.f.name;
+            color: Theme.text-dim;
+            font-size: 11.5px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    if !root.f.header: HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Avatar {
+                size: 34px;
+                icon: root.f.icon;
+                has-icon: root.f.has-icon;
+                initial: root.f.initial;
+                status: root.f.status;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.f.name;
+                color: Theme.accent-text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.f.note == "" ? root.f.place : root.f.place + " · " + root.f.note;
+                color: Theme.text-dim;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component RightPanel inherits Rectangle {
+    in property <[FriendRow]> friends;
+    in property <string> friends-tab-title: "Friends";
+    in property <[RichRow]> groups;
+    in property <string> groups-tab-title: "Groups";
+    in property <int> unread;
+    in-out property <int> tab;
+    in-out property <string> query;
+    in-out property <bool> group-favorites;
+    in-out property <bool> group-by-status;
+    in-out property <bool> show-offline;
+    in-out property <bool> show-elsewhere;
+    callback quick-search(string);
+    callback refresh();
+    callback open-notifications();
+    callback open-settings();
+    callback friend-clicked(int);
+    callback toggle-section(string);
+    callback group-clicked(int);
+    callback options-changed();
+    public function focus-search() {
+        search.focus-input();
+    }
+    property <bool> options-open;
+    width: 320px;
+    background: Theme.panel;
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.border;
+    }
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 11px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 4px;
+            search := TextField {
+                placeholder: "Quick search…  Ctrl+K";
+                search-icon: true;
+                text <=> root.query;
+                horizontal-stretch: 1;
+                accepted(t) => {
+                    root.quick-search(t);
+                }
+            }
+            IconButton {
+                icon: Icons.refresh;
+                clicked => {
+                    root.refresh();
+                }
+            }
+            Rectangle {
+                width: 30px;
+                IconButton {
+                    icon: Icons.bell;
+                    clicked => {
+                        root.open-notifications();
+                    }
+                }
+                if root.unread > 0: Rectangle {
+                    x: 18px;
+                    y: 2px;
+                    width: max(14px, n.preferred-width + 6px);
+                    height: 14px;
+                    border-radius: 7px;
+                    background: Theme.danger;
+                    n := Text {
+                        text: root.unread;
+                        color: #fff;
+                        font-size: 9px;
+                        font-weight: 700;
+                    }
+                }
+            }
+            IconButton {
+                icon: Icons.gear;
+                clicked => {
+                    root.open-settings();
+                }
+            }
+        }
+        // Tabs
+        HorizontalLayout {
+            height: 34px;
+            for t[i] in [root.friends-tab-title, root.groups-tab-title]: Rectangle {
+                horizontal-stretch: 1;
+                Text {
+                    text: t;
+                    color: root.tab == i ? Theme.text : Theme.text-faint;
+                    font-size: 13px;
+                    font-weight: root.tab == i ? 600 : 400;
+                }
+                Rectangle {
+                    y: parent.height - 2px;
+                    height: 2px;
+                    background: root.tab == i ? Theme.accent : Theme.border;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.tab = i;
+                    }
+                }
+            }
+            if root.tab == 0: IconButton {
+                icon: Icons.filter;
+                active: root.options-open;
+                clicked => {
+                    root.options-open = !root.options-open;
+                }
+            }
+        }
+        if root.tab == 0 && root.options-open: Rectangle {
+            background: Theme.card;
+            border-radius: Theme.radius-small;
+            border-width: 1px;
+            border-color: Theme.border;
+            height: opts.preferred-height;
+            opts := VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                Switch {
+                    text: "Favorite groups";
+                    checked <=> root.group-favorites;
+                    toggled => {
+                        root.options-changed();
+                    }
+                }
+                Switch {
+                    text: "Group by status";
+                    checked <=> root.group-by-status;
+                    toggled => {
+                        root.options-changed();
+                    }
+                }
+                Switch {
+                    text: "Show Active (website or app)";
+                    checked <=> root.show-elsewhere;
+                    toggled => {
+                        root.options-changed();
+                    }
+                }
+                Switch {
+                    text: "Show offline";
+                    checked <=> root.show-offline;
+                    toggled => {
+                        root.options-changed();
+                    }
+                }
+            }
+        }
+        if root.tab == 0: ListView {
+            vertical-stretch: 1;
+            for f in root.friends: FriendLine {
+                f: f;
+                clicked => {
+                    root.friend-clicked(f.index);
+                }
+                toggle(k) => {
+                    root.toggle-section(k);
+                }
+            }
+        }
+        if root.tab == 1: RichList {
+            vertical-stretch: 1;
+            rows: root.groups;
+            clicked(i) => {
+                root.group-clicked(i);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ status bar
+
+export struct StatusLight {
+    label: string,
+    // 0 off, 1 good, 2 warning, 3 problem
+    state: int,
+    tooltip: string,
+    // Activity graph (0..1 per bar), shown for the live connection.
+    graph: [float],
+    // Extra text after the graph ("3 avg/min").
+    extra: string,
+}
+
+component Light inherits Rectangle {
+    in property <StatusLight> light;
+    width: row.preferred-width + 12px;
+    background: touch.has-hover ? Theme.card-hover : transparent;
+    touch := TouchArea { }
+    row := HorizontalLayout {
+        x: 6px;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.light-color(root.light.state);
+            }
+        }
+        Text {
+            text: root.light.label;
+            color: Theme.text-dim;
+            font-size: 11px;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+        if root.light.graph.length > 0: HorizontalLayout {
+            spacing: 1px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            for v in root.light.graph: Rectangle {
+                width: 2px;
+                VerticalLayout {
+                    alignment: end;
+                    Rectangle {
+                        height: max(1px, parent.height * v);
+                        background: Theme.text-dim;
+                    }
+                }
+            }
+        }
+        if root.light.extra != "": Text {
+            text: root.light.extra;
+            color: Theme.text-faint;
+            font-size: 11px;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+    }
+    Tooltip {
+        x: 0;
+        y: -self.height - 6px;
+        text: root.light.tooltip;
+        shown: touch.has-hover;
+    }
+}
+
+export component StatusBar inherits Rectangle {
+    in property <[StatusLight]> lights;
+    in property <string> video;
+    in property <string> local-time;
+    in property <string> utc-time;
+    in property <string> zoom;
+    in property <string> uptime;
+    height: 24px;
+    background: Theme.panel;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        spacing: 2px;
+        for l in root.lights: Light {
+            light: l;
+        }
+        if root.video != "": HorizontalLayout {
+            spacing: 4px;
+            padding-left: 8px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    icon: Icons.video;
+                    size: 11px;
+                }
+            }
+            Text {
+                text: root.video;
+                color: Theme.text-dim;
+                font-size: 11px;
+                font-family: "monospace";
+                vertical-alignment: center;
+                overflow: elide;
+                max-width: 320px;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        for t in [root.local-time, root.utc-time, root.zoom, root.uptime]: Text {
+            text: t;
+            color: Theme.text-faint;
+            font-size: 11px;
+            font-family: "monospace";
+            vertical-alignment: center;
+            width: self.preferred-width + 14px;
+            horizontal-alignment: right;
+        }
+    }
+}

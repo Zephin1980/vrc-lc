@@ -106,6 +106,35 @@ enum Message {
     Stop,
 }
 
+/// Whether Rich Presence is reaching Discord, for the status bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+    /// Nothing sent yet (or no application ID).
+    Idle,
+    Connected,
+    /// Discord isn't running (or refused the connection).
+    NotRunning,
+}
+
+static CONNECTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn connection() -> Connection {
+    match CONNECTION.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Connection::Connected,
+        2 => Connection::NotRunning,
+        _ => Connection::Idle,
+    }
+}
+
+fn set_connection(c: Connection) {
+    let v = match c {
+        Connection::Idle => 0,
+        Connection::Connected => 1,
+        Connection::NotRunning => 2,
+    };
+    CONNECTION.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Talks to Discord on its own thread, since the IPC calls block. Reconnects on the next
 /// update after Discord restarts; repeats of the same presence aren't resent.
 pub struct DiscordPresence {
@@ -156,8 +185,10 @@ fn run(rx: mpsc::Receiver<Message>) {
             let mut c = DiscordIpcClient::new(&application_id);
             if c.connect().is_err() {
                 // Discord isn't running; try again with the next update.
+                set_connection(Connection::NotRunning);
                 continue;
             }
+            set_connection(Connection::Connected);
             client = Some((application_id.clone(), c));
         }
         let (_, c) = client.as_mut().expect("connected above");
@@ -167,6 +198,7 @@ fn run(rx: mpsc::Receiver<Message>) {
         };
         if result.is_err() {
             // The socket went away (Discord restarted); reconnect next time.
+            set_connection(Connection::NotRunning);
             client = None;
             last = None;
             std::thread::sleep(Duration::from_millis(200));

@@ -34,11 +34,25 @@ pub struct CurrentUser {
     pub status_description: String,
     pub bio: String,
     pub current_avatar_thumbnail_image_url: String,
+    pub user_icon: String,
+    pub profile_pic_override: String,
+    pub profile_pic_override_thumbnail: String,
     /// User IDs of every friend.
     pub friends: Vec<String>,
     pub online_friends: Vec<String>,
     pub active_friends: Vec<String>,
     pub offline_friends: Vec<String>,
+}
+
+impl CurrentUser {
+    /// Your own small picture: icon, profile picture, or avatar.
+    pub fn icon_url(&self) -> &str {
+        [&self.user_icon, &self.profile_pic_override_thumbnail, &self.profile_pic_override, &self.current_avatar_thumbnail_image_url]
+            .into_iter()
+            .find(|u| !u.is_empty())
+            .map(String::as_str)
+            .unwrap_or("")
+    }
 }
 
 /// Another user, as friend lists and profiles return them.

@@ -1,0 +1,66 @@
+// VRC-LC's colours and sizes in one place (UI-SHELL-02). Dark is the default; light follows
+// the same names. Full theme customization (later) will set these from settings.
+
+import { Palette } from "std-widgets.slint";
+
+export global Theme {
+    // Follows the Light / Dark / System setting through the standard palette.
+    out property <bool> dark: Palette.color-scheme != ColorScheme.light;
+
+    out property <color> bg: dark ? #0b0b0d : #f5f5f7;
+    out property <color> panel: dark ? #101013 : #fbfbfc;
+    out property <color> card: dark ? #16161a : #ffffff;
+    out property <color> card-hover: dark ? #1e1e23 : #f0f0f4;
+    out property <color> raised: dark ? #23232a : #e9e9ef;
+    out property <color> border: dark ? #26262d : #e2e2e9;
+    out property <color> input: dark ? #121215 : #ffffff;
+    out property <color> text: dark ? #ececf1 : #17171b;
+    out property <color> text-dim: dark ? #a0a0ab : #5c5c68;
+    out property <color> text-faint: dark ? #6e6e79 : #8d8d99;
+    out property <color> accent: dark ? #8b7cf6 : #6d5ae6;
+    // Names and links.
+    out property <color> accent-text: dark ? #b2a6ff : #5a46d4;
+    // Selected items and active toggles.
+    out property <color> accent-bg: dark ? #272140 : #ebe7ff;
+    out property <color> danger: #ef4444;
+    out property <color> overlay: dark ? #000000b3 : #00000066;
+
+    // VRChat statuses.
+    out property <color> join-me: #3b82f6;
+    out property <color> online: #22c55e;
+    out property <color> ask-me: #f59e0b;
+    out property <color> busy: #ef4444;
+    out property <color> offline: #71717a;
+
+    // Status-bar lights.
+    out property <color> ok: #22c55e;
+    out property <color> warn: #f59e0b;
+    out property <color> bad: #ef4444;
+    out property <color> off: #5b5b66;
+
+    out property <length> radius: 8px;
+    out property <length> radius-small: 5px;
+    out property <length> gap: 8px;
+
+    public pure function status-color(status: string) -> color {
+        return status == "join me" ? join-me
+            : status == "active" ? online
+            : status == "ask me" ? ask-me
+            : status == "busy" ? busy
+            : offline;
+    }
+
+    // Trust ranks, by the words VRC-LC shows ("Trusted User"…).
+    public pure function rank-color(rank: string) -> color {
+        return rank == "Trusted User" ? #a78bfa
+            : rank == "Known User" ? #f97316
+            : rank == "User" ? #22c55e
+            : rank == "New User" ? #3b82f6
+            : #a1a1aa;
+    }
+
+    // Light states: 0 off, 1 good, 2 warning, 3 problem.
+    public pure function light-color(state: int) -> color {
+        return state == 1 ? ok : state == 2 ? warn : state == 3 ? bad : off;
+    }
+}

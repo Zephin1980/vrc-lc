@@ -1,0 +1,247 @@
+//! The window's frame: page and menu state, zoom (UI-SHELL-03/04) and the status bar
+//! (UI-BAR). Lights are rebuilt once a second from what the rest of the app knows.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{Local, NaiveDateTime, Utc};
+use slint::{ComponentHandle, ModelRc, VecModel};
+use vrclc_core::Settings;
+use vrclc_core::account::Health;
+use vrclc_core::settings::zoom_step;
+
+use crate::{MainWindow, StatusLight};
+
+/// What the status bar needs from the game side (filled in by main.rs each second).
+#[derive(Default, Clone)]
+pub struct GameState {
+    pub running_since: Option<Instant>,
+    /// The log being read and when its newest event happened.
+    pub log_file: Option<String>,
+    pub last_event: Option<NaiveDateTime>,
+    pub video: Option<String>,
+}
+
+struct Shell {
+    settings: Arc<Mutex<Settings>>,
+    /// The scale factor the desktop gave the window; zoom multiplies it. Read once the
+    /// window is on screen.
+    base_scale: Option<f32>,
+    started: Instant,
+    health: Health,
+    /// (when, live events so far), one sample a second, for the activity graph.
+    samples: VecDeque<(Instant, u64)>,
+    game: GameState,
+}
+
+thread_local! {
+    static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Shell) -> R) -> Option<R> {
+    SHELL.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+fn save(settings: &Settings) {
+    if let Some(path) = Settings::default_path() {
+        if let Err(e) = settings.save(&path) {
+            vrclc_core::applog::warn(&format!("couldn't save settings: {e}"));
+        }
+    }
+}
+
+pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
+    let w = settings.lock().unwrap().window.clone();
+    SHELL.with(|s| {
+        *s.borrow_mut() = Some(Shell {
+            settings: settings.clone(),
+            base_scale: None,
+            started: Instant::now(),
+            health: Health::default(),
+            samples: VecDeque::new(),
+            game: GameState::default(),
+        })
+    });
+    ui.set_page(w.page.clone().into());
+    ui.set_menu_collapsed(w.menu_collapsed);
+    ui.set_menu_favorites_open(w.favorites_open);
+    ui.set_menu_social_open(w.social_open);
+    ui.set_panel_tab(w.panel_tab);
+    // The desktop's scale is known once the window is shown.
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(300), move || {
+        if let Some(ui) = weak.upgrade() {
+            apply_zoom(&ui, w.zoom);
+        }
+    });
+
+    ui.on_page_changed({
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        move |page| {
+            let mut s = settings.lock().unwrap();
+            s.window.page = page.to_string();
+            if let Some(ui) = weak.upgrade() {
+                s.window.favorites_open = ui.get_menu_favorites_open();
+                s.window.social_open = ui.get_menu_social_open();
+                s.window.panel_tab = ui.get_panel_tab();
+            }
+            save(&s);
+        }
+    });
+    ui.on_menu_collapsed_changed({
+        let settings = settings.clone();
+        move |c| {
+            let mut s = settings.lock().unwrap();
+            s.window.menu_collapsed = c;
+            save(&s);
+        }
+    });
+    ui.on_zoom_step({
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        move |dir| {
+            let zoom = {
+                let mut s = settings.lock().unwrap();
+                s.window.zoom = zoom_step(s.window.zoom, dir);
+                save(&s);
+                s.window.zoom
+            };
+            if let Some(ui) = weak.upgrade() {
+                apply_zoom(&ui, zoom);
+            }
+        }
+    });
+}
+
+/// Scales the whole interface by changing the window's scale factor.
+pub fn apply_zoom(ui: &MainWindow, zoom: f32) {
+    let base = with(|s| *s.base_scale.get_or_insert_with(|| ui.window().scale_factor())).unwrap_or(1.0);
+    ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: base * zoom });
+    ui.set_zoom_text(format!("Zoom {:.0}%", zoom * 100.0).into());
+}
+
+pub fn set_health(h: Health) {
+    with(|s| s.health = h);
+}
+
+pub fn set_game(g: GameState) {
+    with(|s| s.game = g);
+}
+
+fn light(label: impl Into<String>, state: i32, tooltip: impl Into<String>) -> StatusLight {
+    StatusLight { label: label.into().into(), state, tooltip: tooltip.into().into(), graph: ModelRc::default(), extra: Default::default() }
+}
+
+/// "3m", "2h 05m".
+fn short_duration(d: Duration) -> String {
+    let m = d.as_secs() / 60;
+    if m < 60 { format!("{m}m") } else { format!("{}h {:02}m", m / 60, m % 60) }
+}
+
+/// Refreshes the status bar. Called once a second.
+pub fn tick(ui: &MainWindow) {
+    let Some(lights) = with(|s| {
+        let now = Instant::now();
+        s.samples.push_back((now, s.health.live_events));
+        while s.samples.front().is_some_and(|(t, _)| now.duration_since(*t) > Duration::from_secs(600)) {
+            s.samples.pop_front();
+        }
+        let settings = s.settings.lock().unwrap().clone();
+        let mut lights = Vec::new();
+
+        lights.push(if vrclc_core::process::steamvr_running() {
+            light("SteamVR", 1, "SteamVR is running")
+        } else {
+            light("SteamVR", 0, "SteamVR isn't running")
+        });
+
+        lights.push(match s.game.running_since {
+            Some(t) => {
+                let d = short_duration(now.duration_since(t));
+                light(format!("Game {d}"), 1, format!("VRChat has been running for {d}"))
+            }
+            None => light("Game", 0, "VRChat isn't running"),
+        });
+
+        let h = &s.health;
+        lights.push(match h.servers {
+            Some(true) => light("Servers", 1, "VRChat's servers are answering"),
+            Some(false) => light("Servers", 3, format!("VRChat's servers aren't answering: {}", h.servers_detail)),
+            None => light("Servers", 0, "Not signed in yet"),
+        });
+
+        // Live connection with a 20-bar graph of the last 10 minutes (30 s each).
+        let first = s.samples.front().map(|x| x.1).unwrap_or(h.live_events);
+        let minutes = s.samples.front().map(|(t, _)| now.duration_since(*t).as_secs_f32() / 60.0).unwrap_or(0.0).max(1.0);
+        let per_min = (h.live_events - first) as f32 / minutes;
+        let mut buckets = [0u64; 20];
+        let mut prev: Option<u64> = None;
+        for (t, n) in &s.samples {
+            if let Some(p) = prev {
+                let age = now.duration_since(*t).as_secs() as usize / 30;
+                if age < 20 {
+                    buckets[19 - age] += n.saturating_sub(p);
+                }
+            }
+            prev = Some(*n);
+        }
+        let peak = buckets.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let since = h.live_since.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
+        let mut live = if h.live {
+            light("Live", 1, format!("Live updates connected since {since} · {per_min:.1} events a minute"))
+        } else if h.live_since.is_some() {
+            light("Live", 3, format!("Live updates dropped at {since}: {} · retrying", h.live_detail))
+        } else {
+            light("Live", 0, "Live updates start after you sign in")
+        };
+        live.graph = ModelRc::new(VecModel::from(buckets.iter().map(|&b| b as f32 / peak).collect::<Vec<f32>>()));
+        live.extra = format!("{per_min:.0} avg/min").into();
+        lights.push(live);
+
+        let overlay = crate::overlay_ui::status();
+        lights.push(match overlay.as_str() {
+            "Showing in SteamVR" => light("Overlay", 1, "The VR overlay is showing in SteamVR"),
+            o if o.starts_with("Waiting for SteamVR to be ready") => light("Overlay", 2, o.to_string()),
+            "Off" => light("Overlay", 0, "The VR overlay is turned off (Settings)"),
+            o if o.starts_with("Waiting for SteamVR") || o.is_empty() => light("Overlay", 0, "Starts when SteamVR runs"),
+            o => light("Overlay", 3, o.to_string()),
+        });
+
+        let d = &settings.discord;
+        lights.push(if !d.enabled {
+            light("Discord", 0, "Rich Presence is off (Settings)")
+        } else if d.application_id.trim().is_empty() {
+            light("Discord", 2, "Rich Presence needs your Discord application ID (Settings)")
+        } else {
+            match vrclc_core::discord::connection() {
+                vrclc_core::discord::Connection::Connected => light("Discord", 1, "Showing your world on Discord"),
+                vrclc_core::discord::Connection::NotRunning => light("Discord", 2, "Discord isn't running"),
+                vrclc_core::discord::Connection::Idle => light("Discord", 0, "Nothing to show yet"),
+            }
+        });
+
+        let g = &s.game;
+        lights.push(match &g.log_file {
+            Some(f) => {
+                let last = g.last_event.map(|t| format!(" · last event {}", t.format("%b %-d %H:%M"))).unwrap_or_default();
+                light("Log", if s.game.running_since.is_some() { 1 } else { 0 }, format!("Reading {f}{last}"))
+            }
+            None => light("Log", 2, "No VRChat log found yet"),
+        });
+
+        let up = now.duration_since(s.started).as_secs();
+        ui.set_uptime(format!("Uptime {:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60).into());
+        ui.set_now_playing(g.video.clone().unwrap_or_default().into());
+        lights
+    }) else {
+        return;
+    };
+    ui.set_status_lights(ModelRc::new(VecModel::from(lights)));
+    let local = Local::now();
+    let offset = local.offset().local_minus_utc() / 3600;
+    ui.set_local_time(format!("{} UTC{offset:+}", local.format("%H:%M")).into());
+    ui.set_utc_time(format!("{} UTC", Utc::now().format("%H:%M")).into());
+}
