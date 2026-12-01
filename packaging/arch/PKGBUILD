@@ -1,0 +1,48 @@
+# VRC-LC for Arch Linux. Build with packaging/arch/build-pkg.sh, or by hand: put
+# vrc-lc-$pkgver.tar.gz (from `git archive`) next to this file and run `makepkg -si`.
+pkgname=vrc-lc
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="VR Chat Linux Companion: friends, instance history and a SteamVR overlay for VRChat"
+arch=('x86_64')
+url="https://github.com/Zephin1980/vrc-lc"
+license=('LicenseRef-unlicensed')
+# The window toolkit loads Wayland/X11, xkbcommon and OpenGL at run time.
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'expat' 'zlib' 'bzip2' 'libpng' 'brotli'
+         'libxkbcommon' 'wayland' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libglvnd'
+         'hicolor-icon-theme')
+optdepends=('steam: VRChat itself, through Proton'
+            'gnome-keyring: remember sign-ins (or KWallet on KDE)')
+makedepends=('cargo' 'cmake' 'clang')
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release --workspace
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo test --frozen --release -p vrclc-core
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    # The app looks for vrc-lc-overlay next to itself.
+    install -Dm755 target/release/vrc-lc "$pkgdir/usr/bin/vrc-lc"
+    install -Dm755 target/release/vrc-lc-overlay "$pkgdir/usr/bin/vrc-lc-overlay"
+    install -Dm644 packaging/vrc-lc.desktop "$pkgdir/usr/share/applications/vrc-lc.desktop"
+    install -Dm644 packaging/vrc-lc.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/vrc-lc.svg"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

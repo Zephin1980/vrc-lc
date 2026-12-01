@@ -130,18 +130,11 @@ export component LeftMenu inherits Rectangle {
             padding-left: root.collapsed ? 0 : 8px;
             spacing: 8px;
             alignment: root.collapsed ? center : start;
-            Rectangle {
-                width: 26px;
-                height: 26px;
-                y: 7px;
-                border-radius: 7px;
-                background: Theme.accent;
-                Text {
-                    text: "LC";
-                    color: #fff;
-                    font-size: 11px;
-                    font-weight: 800;
-                }
+            Image {
+                width: 28px;
+                height: 28px;
+                y: 6px;
+                source: @image-url("../../../packaging/vrc-lc.svg");
             }
             if !root.collapsed: Text {
                 text: "VRC-LC";
