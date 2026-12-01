@@ -2,7 +2,7 @@ import { ComboBox, Palette, ScrollView, TabWidget, VerticalBox } from "std-widge
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { EmptyState, Segmented, TableColumn, TableCell, TableRow } from "kit.slint";
-import { LeftMenu, RightPanel, StatusBar, StatusLight } from "shell.slint";
+import { LeftMenu, NewPages, RightPanel, StatusBar, StatusLight } from "shell.slint";
 import { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView } from "common.slint";
 import { Details, DetailContent, DetailOverlay, Confirm } from "detail.slint";
 import { Pages, FeedPage2, LocationsPage, GameLogPage, PlayersPage, SearchPage2, FavoritesPage2, FriendLogPage, FriendListPage, ModerationPage, NotificationsPage, MyAvatarsPage, TableView, LocationCard, GameLine, GroupCard, PictureCard } from "pages.slint";
@@ -17,7 +17,7 @@ import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
-export { Theme as UiTheme, TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
+export { Theme as UiTheme, NewPages, TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -34,6 +34,7 @@ export component MainWindow inherits Window {
     in-out property <bool> menu-favorites-open: true;
     in-out property <bool> menu-social-open: true;
     in-out property <bool> menu-settings-open;
+    in property <NewPages> new-pages;
     callback page-changed(string);
     callback menu-collapsed-changed(bool);
     in property <int> unread;
@@ -236,6 +237,7 @@ export component MainWindow inherits Window {
                         social-open <=> root.menu-social-open;
                         settings-open <=> root.menu-settings-open;
                         unread: root.unread;
+                        new-pages: root.new-pages;
                         page-changed(p) => {
                             root.page-changed(p);
                         }

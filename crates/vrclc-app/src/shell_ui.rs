@@ -124,6 +124,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
         let weak = ui.as_weak();
         move |page| {
             if let Some(ui) = weak.upgrade() {
+                clear_new(&ui, &page);
                 crate::pages_ui::opened(&ui, &page);
             }
             let mut s = settings.lock().unwrap();
@@ -159,6 +160,37 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
                 apply_zoom(&ui, zoom);
             }
         }
+    });
+}
+
+thread_local! {
+    static NEW_PAGES: std::cell::RefCell<std::collections::HashSet<&'static str>> = Default::default();
+}
+
+/// Puts a dot on a page's menu entry: something new arrived while you were elsewhere.
+pub fn mark_new(ui: &MainWindow, page: &'static str) {
+    if ui.get_page() == page {
+        return;
+    }
+    if NEW_PAGES.with(|n| n.borrow_mut().insert(page)) {
+        show_new(ui);
+    }
+}
+
+fn clear_new(ui: &MainWindow, page: &str) {
+    if NEW_PAGES.with(|n| n.borrow_mut().remove(page)) {
+        show_new(ui);
+    }
+}
+
+fn show_new(ui: &MainWindow) {
+    let has = |p: &str| NEW_PAGES.with(|n| n.borrow().contains(p));
+    ui.set_new_pages(crate::NewPages {
+        feed: has("feed"),
+        gamelog: has("gamelog"),
+        social_log: has("social-log"),
+        notifications: has("notifications"),
+        screenshots: has("screenshots"),
     });
 }
 

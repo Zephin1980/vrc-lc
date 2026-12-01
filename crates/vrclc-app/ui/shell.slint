@@ -8,6 +8,15 @@ import { Avatar, FriendRow, RichRow, RichList } from "common.slint";
 
 // ------------------------------------------------------------------ left menu
 
+// Which pages have something new (left-menu dots).
+export struct NewPages {
+    feed: bool,
+    gamelog: bool,
+    social-log: bool,
+    notifications: bool,
+    screenshots: bool,
+}
+
 component MenuEntry inherits Rectangle {
     in property <image> icon;
     in property <string> label;
@@ -17,6 +26,8 @@ component MenuEntry inherits Rectangle {
     in property <bool> has-children;
     in property <bool> open;
     in property <string> shortcut;
+    // Something new on this page since you last looked (item 11).
+    in property <bool> dot;
     callback clicked();
     height: 34px;
     border-radius: Theme.radius-small;
@@ -63,6 +74,15 @@ component MenuEntry inherits Rectangle {
             }
         }
     }
+    if root.dot: Rectangle {
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.accent;
+        // Beside the icon when the menu is folded, at the end of the row otherwise.
+        x: root.collapsed ? parent.width / 2 + 6px : parent.width - (root.has-children ? 34px : 16px);
+        y: root.collapsed ? 7px : (parent.height - self.height) / 2;
+    }
     tip := Tooltip {
         x: parent.width + 6px;
         y: (parent.height - self.height) / 2;
@@ -78,6 +98,16 @@ export component LeftMenu inherits Rectangle {
     in-out property <bool> social-open: true;
     in-out property <bool> settings-open;
     in property <int> unread;
+    // Pages with something new since you last looked (item 11).
+    in property <NewPages> new-pages;
+    pure function has-new(p: string) -> bool {
+        return p == ",feed," ? root.new-pages.feed
+            : p == ",gamelog," ? root.new-pages.gamelog
+            : p == ",social-log," ? root.new-pages.social-log
+            : p == ",notifications," ? root.new-pages.notifications
+            : p == ",screenshots," ? root.new-pages.screenshots
+            : false;
+    }
     callback page-changed(string);
     callback collapsed-changed(bool);
     width: root.collapsed ? 52px : 212px;
@@ -136,6 +166,7 @@ export component LeftMenu inherits Rectangle {
                     label: "Feed";
                     collapsed: root.collapsed;
                     selected: root.page == "feed";
+                    dot: root.has-new(",feed,");
                     clicked => {
                         root.go("feed");
                     }
@@ -145,6 +176,7 @@ export component LeftMenu inherits Rectangle {
                     label: "Friends Locations";
                     collapsed: root.collapsed;
                     selected: root.page == "locations";
+                    dot: root.has-new(",locations,");
                     clicked => {
                         root.go("locations");
                     }
@@ -154,6 +186,7 @@ export component LeftMenu inherits Rectangle {
                     label: "Game Log";
                     collapsed: root.collapsed;
                     selected: root.page == "gamelog";
+                    dot: root.has-new(",gamelog,");
                     clicked => {
                         root.go("gamelog");
                     }
@@ -163,6 +196,7 @@ export component LeftMenu inherits Rectangle {
                     label: "Player List";
                     collapsed: root.collapsed;
                     selected: root.page == "players";
+                    dot: root.has-new(",players,");
                     clicked => {
                         root.go("players");
                     }
@@ -172,6 +206,7 @@ export component LeftMenu inherits Rectangle {
                     label: "Search";
                     collapsed: root.collapsed;
                     selected: root.page == "search";
+                    dot: root.has-new(",search,");
                     clicked => {
                         root.go("search");
                     }
@@ -198,6 +233,7 @@ export component LeftMenu inherits Rectangle {
                         label: "Favorite Friends";
                         child: true;
                         selected: root.page == "fav-friends";
+                        dot: root.has-new(",fav-friends,");
                         clicked => {
                             root.go("fav-friends");
                         }
@@ -207,6 +243,7 @@ export component LeftMenu inherits Rectangle {
                         label: "Favorite Worlds";
                         child: true;
                         selected: root.page == "fav-worlds";
+                        dot: root.has-new(",fav-worlds,");
                         clicked => {
                             root.go("fav-worlds");
                         }
@@ -216,6 +253,7 @@ export component LeftMenu inherits Rectangle {
                         label: "Favorite Avatars";
                         child: true;
                         selected: root.page == "fav-avatars";
+                        dot: root.has-new(",fav-avatars,");
                         clicked => {
                             root.go("fav-avatars");
                         }
@@ -227,6 +265,7 @@ export component LeftMenu inherits Rectangle {
                     collapsed: root.collapsed;
                     has-children: true;
                     open: root.social-open;
+                    dot: root.new-pages.social-log && (root.collapsed || !root.social-open);
                     selected: root.collapsed && (root.page == "social-log" || root.page == "social-list" || root.page == "social-mod");
                     clicked => {
                         if root.collapsed {
@@ -243,6 +282,7 @@ export component LeftMenu inherits Rectangle {
                         label: "Friend Log";
                         child: true;
                         selected: root.page == "social-log";
+                        dot: root.has-new(",social-log,");
                         clicked => {
                             root.go("social-log");
                         }
@@ -252,6 +292,7 @@ export component LeftMenu inherits Rectangle {
                         label: "Friend List";
                         child: true;
                         selected: root.page == "social-list";
+                        dot: root.has-new(",social-list,");
                         clicked => {
                             root.go("social-list");
                         }
@@ -261,6 +302,7 @@ export component LeftMenu inherits Rectangle {
                         label: "Moderation";
                         child: true;
                         selected: root.page == "social-mod";
+                        dot: root.has-new(",social-mod,");
                         clicked => {
                             root.go("social-mod");
                         }
@@ -271,6 +313,7 @@ export component LeftMenu inherits Rectangle {
                     label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications";
                     collapsed: root.collapsed;
                     selected: root.page == "notifications";
+                    dot: root.has-new(",notifications,");
                     clicked => {
                         root.go("notifications");
                     }
@@ -280,6 +323,7 @@ export component LeftMenu inherits Rectangle {
                     label: "My Avatars";
                     collapsed: root.collapsed;
                     selected: root.page == "my-avatars";
+                    dot: root.has-new(",my-avatars,");
                     clicked => {
                         root.go("my-avatars");
                     }
@@ -289,6 +333,7 @@ export component LeftMenu inherits Rectangle {
                     label: "Groups";
                     collapsed: root.collapsed;
                     selected: root.page == "groups";
+                    dot: root.has-new(",groups,");
                     clicked => {
                         root.go("groups");
                     }
@@ -298,6 +343,7 @@ export component LeftMenu inherits Rectangle {
                     label: "Screenshots";
                     collapsed: root.collapsed;
                     selected: root.page == "screenshots";
+                    dot: root.has-new(",screenshots,");
                     clicked => {
                         root.go("screenshots");
                     }
@@ -326,6 +372,7 @@ export component LeftMenu inherits Rectangle {
                 label: "Settings";
                 child: true;
                 selected: root.page == "settings";
+                dot: root.has-new(",settings,");
                 clicked => {
                     root.go("settings");
                 }
@@ -335,6 +382,7 @@ export component LeftMenu inherits Rectangle {
                 label: "Account";
                 child: true;
                 selected: root.page == "account";
+                dot: root.has-new(",account,");
                 clicked => {
                     root.go("account");
                 }

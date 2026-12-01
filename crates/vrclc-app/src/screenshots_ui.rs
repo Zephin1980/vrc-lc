@@ -63,9 +63,13 @@ pub fn sync(ui: &MainWindow) {
             }
         }
         SYNCING.store(false, Ordering::SeqCst);
+        let found = report.map(|r| r.added).unwrap_or(0);
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 refresh(&ui);
+                if found > 0 {
+                    crate::shell_ui::mark_new(&ui, "screenshots");
+                }
             }
         });
     });

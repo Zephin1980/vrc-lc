@@ -794,6 +794,13 @@ fn apply(ui: &MainWindow, update: Update) {
     }
     if let Update::Notification(n) = &update {
         crate::pages_ui::store_notifications(std::slice::from_ref(n));
+        crate::shell_ui::mark_new(ui, "notifications");
+    }
+    // Menu dots for pages with something new (item 11).
+    match &update {
+        Update::FriendChange { .. } => crate::shell_ui::mark_new(ui, "feed"),
+        Update::FriendLog(list) if !list.is_empty() => crate::shell_ui::mark_new(ui, "social-log"),
+        _ => {}
     }
     apply_update(ui, update);
     if touches_pages {

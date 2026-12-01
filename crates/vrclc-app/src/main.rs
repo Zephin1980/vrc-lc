@@ -42,6 +42,8 @@ struct App {
     error: Option<String>,
     /// Set when the history file couldn't be opened and history lives in memory only.
     history_warning: Option<String>,
+    /// Game-log lines read in the last poll (for the Game Log menu dot).
+    new_lines: usize,
 }
 
 impl App {
@@ -59,7 +61,7 @@ impl App {
             }
         };
         let recorder = find_vrchat().into_iter().next().map(|install| Recorder::new(history, install));
-        Self { my_location, last_presence, overlay_seen: RefCell::new(None), recorder, running: false, running_since: None, first_poll: true, error: None, history_warning }
+        Self { my_location, last_presence, overlay_seen: RefCell::new(None), recorder, running: false, running_since: None, first_poll: true, error: None, history_warning, new_lines: 0 }
     }
 
     /// Imports anything new. Returns true if the window needs redrawing.
@@ -71,9 +73,11 @@ impl App {
             self.running_since = running.then(std::time::Instant::now);
             changed = true;
         }
+        self.new_lines = 0;
         let Some(rec) = &mut self.recorder else { return changed };
         match rec.sync() {
             Ok(n) => {
+                self.new_lines = n;
                 changed |= n > 0 || self.error.is_some();
                 self.error = None;
             }
@@ -533,9 +537,14 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(rec) = &mut app.recorder {
             rec.annotate_screenshots = annotate;
         }
+        let first = app.first_poll;
         if app.poll() {
             app.show(&ui);
             screenshots_ui::refresh(&ui);
+            // New game-log lines (not the import at startup) put a dot on Game Log.
+            if !first && app.new_lines > 0 {
+                shell_ui::mark_new(&ui, "gamelog");
+            }
         }
         shell_ui::set_game(app.game_state());
         shell_ui::tick(&ui);

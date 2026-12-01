@@ -244,6 +244,9 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     ui.set_page(page.clone().into());
     ui.set_scroll_to_end(args.iter().any(|a| a == "--end"));
+    if args.iter().any(|a| a == "--dots") {
+        ui.set_new_pages(crate::NewPages { feed: true, gamelog: true, social_log: true, notifications: true, screenshots: true });
+    }
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let look = vrclc_core::settings::LookSettings {
         accent: arg("--accent").unwrap_or_default(),
