@@ -19,7 +19,9 @@ only when its acceptance criteria hold. Changes to scope happen here first, then
 - **VRChat API:** endpoints follow the community API documentation. Anything not covered there is
   checked before it's built, and tested on the user's real account only after asking. All changes
   to the account (unfriend, profile edits, favorites) need an explicit user action.
-- **Out of scope for now:** Charts, Tools, Direct Access, dashboards, third-party avatar search.
+- **Out of scope for now:** Charts, Tools, Direct Access, custom dashboards (including the
+  "New Dashboard" button and the dashboards item from the original feature plan), third-party
+  avatar search.
 
 ### Conventions
 - IDs: `UI-<AREA>-<NN>`. Areas: SHELL (layout and style), PANEL (right panel), BAR (status bar),
@@ -313,3 +315,4 @@ the requirement IDs, an install, and a user check in the real app.
 - 2026-11-30 Status bar: no Proxy light; hover tooltips only; add overlay, Discord and game-log
   lights; show the playing video URL; zoom setting with shortcuts.
 - 2026-11-30 Details: popup by default, setting to dock to a side.
+- 2026-11-30 Custom dashboards: deferred (was on the original feature plan's remaining list).
