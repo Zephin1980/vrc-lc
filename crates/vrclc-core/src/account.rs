@@ -54,6 +54,18 @@ pub enum Command {
     LoadInstanceInfo { location: String },
     /// Removes a friend (asked for after a confirmation).
     Unfriend { user_id: String },
+    /// Removes several friends, one at a time (after the two-step confirmation).
+    BulkUnfriend { user_ids: Vec<String> },
+    SearchGroups { query: String },
+    LoadModerations,
+    /// Undoes a block, mute… (`kind` as VRChat names it).
+    Unmoderate { user_id: String, kind: String },
+    /// Renames a favorite group and/or changes its visibility.
+    UpdateFavoriteGroup { kind: FavoriteKind, name: String, display_name: Option<String>, visibility: Option<String> },
+    /// Fetches profiles quietly (for tables): sends `UserBrief` for each.
+    LoadUserBriefs { user_ids: Vec<String> },
+    /// Counts mutual friends for each (sends `MutualCount`).
+    LoadMutualCounts { user_ids: Vec<String> },
     /// Your VRChat note on someone (UI-DATA-05).
     SetUserNote { user_id: String, note: String },
     /// Puts a friend, world or avatar in the favorite group named `group` (moving it if
@@ -117,7 +129,16 @@ pub enum Update {
     Represented { user_id: String, group: Option<crate::api::RepresentedGroup> },
     /// One tab of a person's details; `Err` with what VRChat said when it's not available.
     UserTab { user_id: String, tab: UserTab, items: Result<Vec<TabItem>, String> },
-    WorldBrief { world_id: String, name: String, thumbnail: String, capacity: u32 },
+    /// A world's details, for places that show a world without opening it.
+    WorldBrief(Box<World>),
+    GroupResults { query: String, groups: Vec<crate::api::Group> },
+    Moderations(Vec<crate::api::PlayerModeration>),
+    UserBrief(Box<LimitedUser>),
+    MutualCount { user_id: String, count: usize },
+    /// Bulk work in progress: done so far and the total.
+    Progress { what: String, done: usize, total: usize },
+    /// You switched to this avatar.
+    AvatarWorn { avatar_id: String },
     InstanceInfo(Box<crate::api::InstanceInfo>),
     /// Download size per platform ("PC", "Android", "iOS") in bytes.
     WorldSizes { world_id: String, sizes: Vec<(String, u64)> },
@@ -645,7 +666,10 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Err(e) => report(st, e, "Couldn't load your avatars", send).await,
         },
         Command::SelectAvatar { avatar_id } => match st.api.select_avatar(&avatar_id).await {
-            Ok(()) => send(Update::Done("Avatar changed.".into())),
+            Ok(()) => {
+                send(Update::Done("Avatar changed.".into()));
+                send(Update::AvatarWorn { avatar_id });
+            }
             Err(e) => report(st, e, "Couldn't change your avatar", send).await,
         },
         Command::LoadWorld { world_id } => match st.api.world_with_json(&world_id).await {
@@ -688,7 +712,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         Command::LoadWorldBrief { world_id } => {
             if let Ok(w) = st.api.world(&world_id).await {
                 st.world_names.insert(w.id.clone(), w.name.clone());
-                send(Update::WorldBrief { world_id, name: w.name, thumbnail: w.thumbnail_image_url, capacity: w.capacity });
+                send(Update::WorldBrief(Box::new(w)));
             }
         }
         Command::LoadInstanceInfo { location } => {
@@ -704,6 +728,65 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             Err(e) => report(st, e, "Couldn't remove that friend", send).await,
         },
+        Command::BulkUnfriend { user_ids } => {
+            let total = user_ids.len();
+            let mut failed = 0;
+            for (i, id) in user_ids.iter().enumerate() {
+                if st.api.unfriend(id).await.is_err() {
+                    failed += 1;
+                }
+                send(Update::Progress { what: "Unfriending".into(), done: i + 1, total });
+            }
+            send(Update::Done(if failed == 0 { format!("Removed {total} friends.") } else { format!("Removed {} friends; {failed} couldn't be removed.", total - failed) }));
+            refresh_friends(st, send).await;
+        }
+        Command::SearchGroups { query } => match st.api.search_groups(query.trim(), 50).await {
+            Ok(groups) => send(Update::GroupResults { query, groups }),
+            Err(e) => report(st, e, "Group search failed", send).await,
+        },
+        Command::LoadModerations => match st.api.player_moderations().await {
+            Ok(list) => send(Update::Moderations(list)),
+            Err(e) => report(st, e, "Couldn't load your blocks and mutes", send).await,
+        },
+        Command::Unmoderate { user_id, kind } => match st.api.unmoderate(&user_id, &kind).await {
+            Ok(()) => {
+                send(Update::Done("Undone.".into()));
+                if let Ok(list) = st.api.player_moderations().await {
+                    send(Update::Moderations(list));
+                }
+            }
+            Err(e) => report(st, e, "Couldn't undo that", send).await,
+        },
+        Command::UpdateFavoriteGroup { kind, name, display_name, visibility } => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            match st.api.update_favorite_group(kind.api_name(), &name, &me, display_name.as_deref(), visibility.as_deref()).await {
+                Ok(()) => {
+                    send(Update::Done("Favorite group saved.".into()));
+                    load_favorites(st, send).await;
+                }
+                Err(e) => report(st, e, "Couldn't change the favorite group", send).await,
+            }
+        }
+        Command::LoadUserBriefs { user_ids } => {
+            let total = user_ids.len();
+            for (i, id) in user_ids.iter().enumerate() {
+                if let Ok(u) = st.api.user(id).await {
+                    send(Update::UserBrief(Box::new(u)));
+                }
+                if total > 3 {
+                    send(Update::Progress { what: "Loading profiles".into(), done: i + 1, total });
+                }
+            }
+        }
+        Command::LoadMutualCounts { user_ids } => {
+            let total = user_ids.len();
+            for (i, id) in user_ids.iter().enumerate() {
+                if let Ok(m) = st.api.mutual_friends(id).await {
+                    send(Update::MutualCount { user_id: id.clone(), count: m.len() });
+                }
+                send(Update::Progress { what: "Loading mutual friends".into(), done: i + 1, total });
+            }
+        }
         Command::SetUserNote { user_id, note } => match st.api.set_user_note(&user_id, note.trim()).await {
             Ok(()) => send(Update::Done("VRChat note saved.".into())),
             Err(e) => report(st, e, "Couldn't save the note on VRChat", send).await,

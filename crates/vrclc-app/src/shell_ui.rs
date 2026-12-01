@@ -90,6 +90,9 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
         let settings = settings.clone();
         let weak = ui.as_weak();
         move |page| {
+            if let Some(ui) = weak.upgrade() {
+                crate::pages_ui::opened(&ui, &page);
+            }
             let mut s = settings.lock().unwrap();
             s.window.page = page.to_string();
             if let Some(ui) = weak.upgrade() {

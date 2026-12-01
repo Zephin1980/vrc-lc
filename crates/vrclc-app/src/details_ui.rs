@@ -44,6 +44,7 @@ const ACTIVITY: i32 = 6;
 
 #[derive(Default)]
 struct DState {
+    /// (Debug isn't derived: `pending` holds a closure.)
     /// What's open, oldest first; the last one is shown.
     stack: Vec<Nav>,
     tab: i32,
@@ -54,7 +55,7 @@ struct DState {
     /// The "…" menu's actions, in order.
     menu: Vec<MenuAction>,
     /// What the confirmation dialog will do.
-    pending: Option<Confirmed>,
+    pending: Option<Box<dyn FnOnce(&MainWindow)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,10 +66,6 @@ enum MenuAction {
     Unfriend,
 }
 
-#[derive(Debug, Clone)]
-enum Confirmed {
-    Unfriend { user_id: String },
-}
 
 thread_local! {
     static D: RefCell<DState> = RefCell::new(DState { period: 1, ..Default::default() });
@@ -208,14 +205,10 @@ fn world_placeholder(st: &UiState, id: &str, name: &str) -> World {
             ..World::default()
         };
     }
-    let (n, thumb, capacity) = st.world_briefs.get(id).cloned().unwrap_or_default();
-    World {
-        id: id.to_string(),
-        name: if !n.is_empty() { n } else if !name.is_empty() { name.to_string() } else { "Loading…".into() },
-        thumbnail_image_url: thumb,
-        capacity,
-        ..World::default()
+    if let Some(w) = st.world_briefs.get(id) {
+        return w.clone();
     }
+    World { id: id.to_string(), name: if name.is_empty() { "Loading…".into() } else { name.to_string() }, ..World::default() }
 }
 
 fn avatar_placeholder(st: &UiState, id: &str) -> Avatar {
@@ -628,11 +621,13 @@ pub fn connect(ui: &MainWindow) {
             Some(MenuAction::Unfriend) => {
                 let who = with_state(|st| st.profile.as_ref().map(|p| (p.user.id.clone(), p.user.display_name.clone()))).flatten();
                 if let Some((user_id, name)) = who {
-                    with_d(|d| d.pending = Some(Confirmed::Unfriend { user_id }));
-                    let g = ui.global::<Details>();
-                    g.set_confirm_message(format!("{name} will be removed from your friends list on VRChat. You'd have to send a new friend request to undo this.").into());
-                    g.set_confirm_button("Unfriend".into());
-                    g.set_confirm_title(format!("Unfriend {name}?").into());
+                    ask(
+                        &ui,
+                        &format!("Unfriend {name}?"),
+                        &format!("{name} will be removed from your friends list on VRChat. You'd have to send a new friend request to undo this."),
+                        "Unfriend",
+                        move |_| send(Command::Unfriend { user_id }),
+                    );
                 }
             }
             None => {}
@@ -642,12 +637,19 @@ pub fn connect(ui: &MainWindow) {
     d.on_confirmed(move || {
         let Some(ui) = weak.upgrade() else { return };
         ui.global::<Details>().set_confirm_title(SharedString::new());
-        if let Some(c) = with_d(|d| d.pending.take()) {
-            match c {
-                Confirmed::Unfriend { user_id } => send(Command::Unfriend { user_id }),
-            }
+        if let Some(action) = with_d(|d| d.pending.take()) {
+            action(&ui);
         }
     });
+}
+
+/// Asks before doing something that can't be undone; `action` runs on confirm.
+pub fn ask(ui: &MainWindow, title: &str, message: &str, button: &str, action: impl FnOnce(&MainWindow) + 'static) {
+    with_d(|d| d.pending = Some(Box::new(action)));
+    let g = ui.global::<Details>();
+    g.set_confirm_message(message.into());
+    g.set_confirm_button(button.into());
+    g.set_confirm_title(title.into());
 }
 
 fn invite_them(ui: &MainWindow, msg: i32) {
@@ -1063,12 +1065,12 @@ fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> ProfileView {
     let (mut inst_world, mut inst_thumb, mut inst_capacity) = (p.world_name.clone().unwrap_or_default(), String::new(), 0);
     if let Some(l) = &parsed {
         match st.world_briefs.get(&l.world_id) {
-            Some((n, t, c)) => {
+            Some(w) => {
                 if inst_world.is_empty() {
-                    inst_world = n.clone();
+                    inst_world = w.name.clone();
                 }
-                inst_thumb = t.clone();
-                inst_capacity = *c;
+                inst_thumb = w.thumbnail_image_url.clone();
+                inst_capacity = w.capacity;
             }
             None => wanted.push(Want::Command(Command::LoadWorldBrief { world_id: l.world_id.clone() })),
         }
@@ -1202,7 +1204,7 @@ fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> ProfileView {
             .iter()
             .enumerate()
             .map(|(i, (id, name, visits, minutes))| {
-                let thumb = st.world_briefs.get(id).map(|b| b.1.clone()).unwrap_or_default();
+                let thumb = st.world_briefs.get(id).map(|b| b.thumbnail_image_url.clone()).unwrap_or_default();
                 let pic = picture(st, &thumb, THUMB_PX, wanted);
                 Tile {
                     title: format!("#{} {}", i + 1, if name.is_empty() { id.as_str() } else { name.as_str() }).into(),

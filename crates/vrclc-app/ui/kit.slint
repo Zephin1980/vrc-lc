@@ -517,7 +517,8 @@ export struct TableColumn {
 }
 
 // kind: 0 text, 1 dim text, 2 type pill, 3 status dot + text, 4 round picture, 5 icon button,
-//       6 name (accent), 7 coloured text (`color`), 8 flag-ish text (two-letter codes)
+//       6 name (accent), 7 coloured text (`color`), 8 flag-ish text (two-letter codes),
+//       9 checkbox (`text` "1" when ticked), 10 wide thumbnail
 export struct TableCell {
     text: string,
     kind: int,
@@ -596,6 +597,40 @@ component Cell inherits Rectangle {
             image-fit: cover;
         }
     }
+    if root.cell.kind == 9: Rectangle {
+        x: 0;
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        background: root.cell.text == "1" ? Theme.accent : Theme.input;
+        border-width: root.cell.text == "1" ? 0 : 1px;
+        border-color: Theme.border;
+        if root.cell.text == "1": Icon {
+            icon: Icons.check;
+            tint: #fff;
+            size: 12px;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+    if root.cell.kind == 10: Rectangle {
+        x: 0;
+        width: 40px;
+        height: 26px;
+        border-radius: 4px;
+        background: Theme.raised;
+        clip: true;
+        if root.cell.has-image: Image {
+            source: root.cell.image;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+    }
     if root.cell.kind == 5: IconButton {
         x: 0;
         icon: root.cell.icon;
@@ -615,14 +650,20 @@ export component Table inherits Rectangle {
     callback sort(int);
     callback row-clicked(int);
     callback cell-clicked(int, int);
-    // Every column's width added up, for horizontal scrolling.
-    property <length> total: 0px;
+    // Every column's width added up, so wide tables scroll sideways.
+    in property <length> content-width;
     background: Theme.card;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.border;
     clip: true;
+    min-width: 0;
+    sideways := Flickable {
+        viewport-width: max(root.width, root.content-width);
+        viewport-height: self.height;
     VerticalLayout {
+        width: sideways.viewport-width;
+        height: sideways.height;
         padding: 1px;
         header := HorizontalLayout {
             height: 34px;
@@ -667,6 +708,7 @@ export component Table inherits Rectangle {
         }
         ListView {
             vertical-stretch: 1;
+            max-height: 100000px;
             for r[i] in root.rows: Rectangle {
                 height: root.row-height;
                 background: r.header ? Theme.raised : t.has-hover ? Theme.card-hover : transparent;
@@ -697,6 +739,7 @@ export component Table inherits Rectangle {
                 }
             }
         }
+    }
     }
 }
 

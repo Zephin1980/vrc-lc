@@ -14,7 +14,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
 use vrclc_core::account::{self, AccountConfig, Command, FavoritesView, FriendView, GroupDetail, Update};
 use vrclc_core::api::{
-    Avatar, CurrentUser, FavoriteKind, GroupMember, LimitedUser, LimitedWorld, MessageKind, MyGroup, REGIONS, SavedMessage, Status,
+    Avatar, CurrentUser, FavoriteKind, GroupMember, LimitedUser, LimitedWorld, MessageKind, MyGroup, SavedMessage, Status,
     TwoFactorMethod, World,
 };
 use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
@@ -95,8 +95,15 @@ pub(crate) struct UiState {
     pub(crate) user_tabs: HashMap<(String, i32), Result<Vec<vrclc_core::account::TabItem>, String>>,
     /// Download sizes by world ID.
     pub(crate) world_sizes: HashMap<String, Vec<(String, u64)>>,
-    /// World name, picture and capacity by world ID (for instances shown elsewhere).
-    pub(crate) world_briefs: HashMap<String, (String, String, u32)>,
+    /// Worlds by ID, for places that show a world without opening it.
+    pub(crate) world_briefs: HashMap<String, World>,
+    /// Group search results.
+    pub(crate) group_results: Vec<vrclc_core::api::Group>,
+    pub(crate) moderations: Vec<vrclc_core::api::PlayerModeration>,
+    /// Profiles fetched for tables (players who aren't friends, missing entries).
+    pub(crate) user_cache: HashMap<String, LimitedUser>,
+    pub(crate) user_cache_requested: std::collections::HashSet<String>,
+    pub(crate) mutual_counts: HashMap<String, usize>,
     /// Live instance details by location.
     pub(crate) instance_infos: HashMap<String, vrclc_core::api::InstanceInfo>,
     /// The instances the world view lists, in order (for Join).
@@ -188,6 +195,11 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         user_tabs: HashMap::new(),
         world_sizes: HashMap::new(),
         world_briefs: HashMap::new(),
+        group_results: Vec::new(),
+        moderations: Vec::new(),
+        user_cache: HashMap::new(),
+        user_cache_requested: Default::default(),
+        mutual_counts: HashMap::new(),
         instance_infos: HashMap::new(),
         world_locations: Vec::new(),
     };
@@ -204,6 +216,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
     show_presets(ui);
     connect_callbacks(ui);
     crate::details_ui::connect(ui);
+    crate::pages_ui::start(ui);
 }
 
 /// Tells the account task where you are, for Discord Rich Presence.
@@ -757,6 +770,35 @@ fn method_label(m: TwoFactorMethod) -> &'static str {
 }
 
 fn apply(ui: &MainWindow, update: Update) {
+    // Pages showing friends, favorites, notifications… follow along.
+    let touches_pages = matches!(
+        update,
+        Update::Friends(_)
+            | Update::FriendChange { .. }
+            | Update::FriendLog(_)
+            | Update::Favorites(_)
+            | Update::Notifications(_)
+            | Update::Notification(_)
+            | Update::MyAvatars(_)
+            | Update::SearchResults { .. }
+            | Update::Me(_)
+            | Update::Picture(_)
+            | Update::WorldInfo(_)
+            | Update::WorldSizes { .. }
+    );
+    if let Update::Notifications(list) = &update {
+        crate::pages_ui::store_notifications(list);
+    }
+    if let Update::Notification(n) = &update {
+        crate::pages_ui::store_notifications(std::slice::from_ref(n));
+    }
+    apply_update(ui, update);
+    if touches_pages {
+        crate::pages_ui::refresh_soon(ui);
+    }
+}
+
+fn apply_update(ui: &MainWindow, update: Update) {
     match update {
         Update::Busy(text) => {
             if ui.get_account_state() == 2 {
@@ -887,6 +929,7 @@ fn apply(ui: &MainWindow, update: Update) {
         }
         Update::WorldInfo(world) => {
             with_state(|st| {
+                st.world_briefs.insert(world.id.clone(), (*world).clone());
                 if st.world.as_ref().is_some_and(|w| w.id == world.id) {
                     st.world = Some(*world);
                 }
@@ -918,10 +961,29 @@ fn apply(ui: &MainWindow, update: Update) {
             with_state(|st| st.world_sizes.insert(world_id, sizes));
             crate::details_ui::refresh(ui);
         }
-        Update::WorldBrief { world_id, name, thumbnail, capacity } => {
-            with_state(|st| st.world_briefs.insert(world_id, (name, thumbnail, capacity)));
+        Update::WorldBrief(w) => {
+            with_state(|st| st.world_briefs.insert(w.id.clone(), *w));
             crate::details_ui::refresh(ui);
+            crate::pages_ui::refresh_soon(ui);
         }
+        Update::GroupResults { groups, .. } => {
+            with_state(|st| st.group_results = groups);
+            crate::pages_ui::refresh_soon(ui);
+        }
+        Update::Moderations(list) => {
+            with_state(|st| st.moderations = list);
+            crate::pages_ui::refresh_soon(ui);
+        }
+        Update::UserBrief(u) => {
+            with_state(|st| st.user_cache.insert(u.id.clone(), *u));
+            crate::pages_ui::refresh_soon(ui);
+        }
+        Update::MutualCount { user_id, count } => {
+            with_state(|st| st.mutual_counts.insert(user_id, count));
+            crate::pages_ui::refresh_soon(ui);
+        }
+        Update::Progress { what, done, total } => crate::pages_ui::progress(ui, &what, done, total),
+        Update::AvatarWorn { avatar_id } => crate::pages_ui::avatar_worn(ui, &avatar_id),
         Update::InstanceInfo(info) => {
             with_state(|st| st.instance_infos.insert(info.location.clone(), *info));
             crate::details_ui::refresh(ui);

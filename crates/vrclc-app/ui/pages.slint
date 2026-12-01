@@ -1,0 +1,1391 @@
+// The pages (UI-PAGE): Feed, Friends Locations, Game Log, Player List, Search, Favorites,
+// Social, Notifications, My Avatars. Their data and actions live in the `Pages` global.
+
+import { DatePickerPopup, ListView, ScrollView, Date } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Card, Check, EmptyState, Icon, IconButton, InfoLine, KButton, Pager, Pill, SectionTitle, Segmented, Select, Switch, Table, TableColumn, TableRow, TextField, Toolbar, Tooltip } from "kit.slint";
+import { Chip, InfoPair, Tile } from "common.slint";
+import { TileGrid } from "detail.slint";
+
+// One table and its paging.
+export struct TableView {
+    columns: [TableColumn],
+    // All columns side by side (for sideways scrolling).
+    content-width: length,
+    rows: [TableRow],
+    sort-column: int,
+    sort-ascending: bool,
+    page: int,
+    pages: int,
+    buttons: [int],
+    per-page-index: int,
+    total: int,
+}
+
+// A Friends Locations card.
+export struct LocationCard {
+    name: string,
+    status: string,
+    note: string,
+    place: string,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+    background: image,
+    has-background: bool,
+}
+
+// A Game Log line: an instance header, or an event under it.
+export struct GameLine {
+    header: bool,
+    key: string,
+    collapsed: bool,
+    title: string,
+    time: string,
+    // Header: "46 · 27 · 1" (players, friends, videos)
+    counts: string,
+    kind: string,
+    // 0 joined, 1 left, 2 video
+    kind-id: int,
+    name: string,
+    friend: bool,
+}
+
+// A favorite group card on the Favorites page.
+export struct GroupCard {
+    name: string,
+    count: string,
+    visibility: string,
+    selected: bool,
+    // On this computer only.
+    local: bool,
+}
+
+// A My Avatars / favorites grid card.
+export struct PictureCard {
+    title: string,
+    detail: string,
+    picture: image,
+    has-picture: bool,
+    pc: bool,
+    android: bool,
+    current: bool,
+    locked: bool,
+    selected: bool,
+    round: bool,
+    status: string,
+    initial: string,
+}
+
+export global Pages {
+    // Tables, by name: "feed", "players", "friendlog", "friendlist", "moderation", "notifications".
+    in-out property <TableView> feed;
+    in-out property <TableView> players;
+    in-out property <TableView> friendlog;
+    in-out property <TableView> friendlist;
+    in-out property <TableView> moderation;
+    in-out property <TableView> notifications;
+    callback table-sort(string, int);
+    callback table-go(string, int);
+    callback table-per-page(string, int);
+    callback table-row(string, int);
+    callback table-cell(string, int, int);
+    // Shared filters, by page: date range text, favorites only, search text.
+    // page, from year/month/day, to year/month/day
+    callback set-range(string, int, int, int, int, int, int);
+    callback clear-range(string);
+    callback set-favorites-only(string, bool);
+    callback set-query(string, string);
+    // Feed
+    in-out property <[bool]> feed-types: [true, false, false, false, false, false, false];
+    in-out property <string> feed-range;
+    in-out property <bool> feed-favorites;
+    callback feed-type(int);
+    // Friends Locations
+    in-out property <int> loc-filter;
+    in-out property <[LocationCard]> loc-cards;
+    callback loc-filter-changed(int);
+    callback loc-clicked(int);
+    // Game Log
+    in-out property <[GameLine]> game-lines;
+    in-out property <[bool]> game-types: [true, false, false, false];
+    in-out property <string> game-range;
+    in-out property <bool> game-favorites;
+    callback game-type(int);
+    callback game-clicked(int);
+    // Player List
+    in-out property <bool> players-has;
+    in-out property <string> players-world;
+    in-out property <string> players-author;
+    in-out property <image> players-picture;
+    in-out property <bool> players-has-picture;
+    in-out property <[Chip]> players-chips;
+    in-out property <string> players-instance;
+    in-out property <string> players-count;
+    in-out property <string> players-description;
+    in-out property <[InfoPair]> players-info;
+    callback players-world-clicked();
+    // Search
+    in-out property <int> search-tab;
+    in-out property <[Tile]> search-tiles;
+    in-out property <int> search-rows;
+    in-out property <string> search-message;
+    in-out property <bool> search-by-login;
+    in-out property <bool> search-labs;
+    callback search(int, string);
+    callback search-clear();
+    callback search-tab-changed(int);
+    callback search-option-changed();
+    callback search-clicked(int);
+    // Favorites (kind 0 friends, 1 worlds, 2 avatars)
+    in-out property <int> fav-kind;
+    in-out property <[GroupCard]> fav-groups;
+    in-out property <[GroupCard]> fav-local-groups;
+    in-out property <string> fav-title;
+    in-out property <[PictureCard]> fav-cards;
+    in-out property <bool> fav-edit;
+    in-out property <int> fav-selected-count;
+    in-out property <[string]> fav-move-targets;
+    in-out property <int> fav-sort;
+    callback fav-group-clicked(bool, int);
+    callback fav-card-clicked(int);
+    callback fav-new-group(string);
+    callback fav-rename-group(string);
+    callback fav-visibility(int);
+    callback fav-delete-group();
+    callback fav-move(int);
+    callback fav-remove-selected();
+    callback fav-refresh();
+    callback fav-sort-changed(int);
+    callback fav-edit-changed(bool);
+    in-out property <bool> fav-group-local;
+    in-out property <int> fav-group-visibility;
+    // Friend Log / Friend List / Moderation / Notifications filters
+    in-out property <int> friendlog-filter;
+    in-out property <int> friendlist-filter;
+    in-out property <bool> friendlist-favorites;
+    in-out property <bool> bulk-mode;
+    in-out property <int> bulk-count;
+    in-out property <string> progress;
+    in-out property <int> moderation-filter;
+    in-out property <int> notifications-filter;
+    callback filter-changed(string, int);
+    callback bulk-mode-changed(bool);
+    callback bulk-unfriend();
+    callback load-mutuals();
+    callback load-missing();
+    callback refresh(string);
+    // My Avatars
+    in-out property <[PictureCard]> avatar-cards;
+    in-out property <bool> avatar-list;
+    in-out property <int> avatar-filter;
+    callback avatar-clicked(int);
+}
+
+// ------------------------------------------------------------------ shared pieces
+
+export component DataTable inherits VerticalLayout {
+    in property <string> name;
+    in property <TableView> view;
+    spacing: 6px;
+    Table {
+        vertical-stretch: 1;
+        columns: root.view.columns;
+        rows: root.view.rows;
+        sort-column: root.view.sort-column;
+        sort-ascending: root.view.sort-ascending;
+        content-width: root.view.content-width;
+        sort(c) => {
+            Pages.table-sort(root.name, c);
+        }
+        row-clicked(r) => {
+            Pages.table-row(root.name, r);
+        }
+        cell-clicked(r, c) => {
+            Pages.table-cell(root.name, r, c);
+        }
+    }
+    Pager {
+        page: root.view.page;
+        pages: root.view.pages;
+        buttons: root.view.buttons;
+        per-page-index: root.view.per-page-index;
+        go(p) => {
+            Pages.table-go(root.name, p);
+        }
+        per-page(i) => {
+            Pages.table-per-page(root.name, i);
+        }
+    }
+}
+
+// The "Filter" button: pick a from date, then a to date.
+component DateRange inherits HorizontalLayout {
+    in property <string> page;
+    in property <string> range;
+    property <Date> from;
+    spacing: 2px;
+    KButton {
+        text: root.range == "" ? "Filter" : root.range;
+        has-icon: true;
+        icon: Icons.calendar;
+        clicked => {
+            from-picker.show();
+        }
+    }
+    if root.range != "": IconButton {
+        icon: Icons.close;
+        clicked => {
+            Pages.clear-range(root.page);
+        }
+    }
+    from-picker := DatePickerPopup {
+        title: "From";
+        canceled => {
+            self.close();
+        }
+        accepted(d) => {
+            self.close();
+            root.from = d;
+            to-picker.show();
+        }
+    }
+    to-picker := DatePickerPopup {
+        title: "To";
+        canceled => {
+            self.close();
+        }
+        accepted(d) => {
+            self.close();
+            Pages.set-range(root.page, root.from.year, root.from.month, root.from.day, d.year, d.month, d.day);
+        }
+    }
+}
+
+component Search inherits TextField {
+    in property <string> page;
+    search-icon: true;
+    placeholder: "Search";
+    width: 220px;
+    edited(t) => {
+        Pages.set-query(root.page, t);
+    }
+}
+
+component PageTitle inherits Text {
+    color: Theme.text;
+    font-size: 15px;
+    font-weight: 700;
+    vertical-alignment: center;
+}
+
+// ------------------------------------------------------------------ Feed (UI-PAGE-FEED-01)
+
+export component FeedPage2 inherits VerticalLayout {
+    spacing: 8px;
+    Toolbar {
+        DateRange {
+            page: "feed";
+            range: Pages.feed-range;
+        }
+        IconButton {
+            icon: Pages.feed-favorites ? Icons.star-filled : Icons.star;
+            active: Pages.feed-favorites;
+            clicked => {
+                Pages.feed-favorites = !Pages.feed-favorites;
+                Pages.set-favorites-only("feed", Pages.feed-favorites);
+            }
+        }
+        Segmented {
+            options: ["All", "GPS", "Online", "Offline", "Status", "Avatar", "Bio"];
+            selected: Pages.feed-types;
+            clicked(i) => {
+                Pages.feed-type(i);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Search {
+            page: "feed";
+        }
+    }
+    DataTable {
+        vertical-stretch: 1;
+        name: "feed";
+        view: Pages.feed;
+    }
+}
+
+// ------------------------------------------------------------------ Friends Locations
+
+export component LocationsPage inherits VerticalLayout {
+    spacing: 10px;
+    property <int> cols: max(1, floor(self.width / 260px));
+    Toolbar {
+        Segmented {
+            options: ["Online", "Favorites", "Active", "Offline"];
+            selected: [Pages.loc-filter == 0, Pages.loc-filter == 1, Pages.loc-filter == 2, Pages.loc-filter == 3];
+            clicked(i) => {
+                Pages.loc-filter = i;
+                Pages.loc-filter-changed(i);
+            }
+        }
+        TextField {
+            search-icon: true;
+            placeholder: "Search friends";
+            horizontal-stretch: 1;
+            edited(t) => {
+                Pages.set-query("locations", t);
+            }
+        }
+    }
+    if Pages.loc-cards.length == 0: EmptyState {
+        vertical-stretch: 1;
+        text: "Nobody here right now.";
+    }
+    if Pages.loc-cards.length > 0: ScrollView {
+        vertical-stretch: 1;
+        max-height: 100000px;
+        viewport-height: grid.height;
+        grid := Rectangle {
+            width: parent.visible-width;
+            height: ceil(Pages.loc-cards.length / root.cols) * 156px;
+            for c[i] in Pages.loc-cards: Rectangle {
+                x: mod(i, root.cols) * parent.width / root.cols;
+                y: floor(i / root.cols) * 156px;
+                width: parent.width / root.cols - 10px;
+                height: 146px;
+                border-radius: Theme.radius;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: touch.has-hover ? Theme.accent : Theme.border;
+                clip: true;
+                if c.has-background: Image {
+                    source: c.background;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: cover;
+                    opacity: 0.35;
+                }
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Pages.loc-clicked(i);
+                    }
+                }
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            border-radius: 19px;
+                            background: Theme.raised;
+                            clip: true;
+                            if c.has-icon: Image {
+                                source: c.icon;
+                                width: parent.width;
+                                height: parent.height;
+                                image-fit: cover;
+                            }
+                            if !c.has-icon: Text {
+                                text: c.initial;
+                                color: Theme.text-dim;
+                                font-weight: 700;
+                            }
+                        }
+                        Text {
+                            text: c.name;
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            Rectangle {
+                                width: 10px;
+                                height: 10px;
+                                border-radius: 5px;
+                                background: Theme.status-color(c.status);
+                            }
+                        }
+                    }
+                    if c.note != "": HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                icon: Icons.edit;
+                                size: 12px;
+                            }
+                        }
+                        Text {
+                            text: c.note;
+                            color: Theme.text-dim;
+                            font-size: 12.5px;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+                    Text {
+                        text: c.place;
+                        color: Theme.text;
+                        font-size: 12.5px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Game Log
+
+export component GameLogPage inherits VerticalLayout {
+    spacing: 8px;
+    Toolbar {
+        IconButton {
+            icon: Pages.game-favorites ? Icons.star-filled : Icons.star;
+            active: Pages.game-favorites;
+            clicked => {
+                Pages.game-favorites = !Pages.game-favorites;
+                Pages.set-favorites-only("gamelog", Pages.game-favorites);
+            }
+        }
+        DateRange {
+            page: "gamelog";
+            range: Pages.game-range;
+        }
+        Segmented {
+            options: ["All", "Player joined", "Player left", "Video play"];
+            selected: Pages.game-types;
+            clicked(i) => {
+                Pages.game-type(i);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Search {
+            page: "gamelog";
+        }
+    }
+    if Pages.game-lines.length == 0: EmptyState {
+        vertical-stretch: 1;
+        text: "Nothing in the game log for this filter.";
+    }
+    if Pages.game-lines.length > 0: Rectangle {
+        vertical-stretch: 1;
+        background: Theme.card;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        ListView {
+            for l[i] in Pages.game-lines: Rectangle {
+                height: l.header ? 38px : 30px;
+                background: l.header ? Theme.raised : t.has-hover ? Theme.card-hover : transparent;
+                t := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Pages.game-clicked(i);
+                    }
+                }
+                if l.header: HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            icon: l.collapsed ? Icons.chevron-right : Icons.chevron-down;
+                            size: 13px;
+                        }
+                    }
+                    Text {
+                        text: l.title;
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: l.time;
+                        color: Theme.text-dim;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: l.counts;
+                        color: Theme.text-dim;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+                if !l.header: HorizontalLayout {
+                    padding-left: 34px;
+                    spacing: 14px;
+                    Text {
+                        text: l.time;
+                        width: 90px;
+                        color: Theme.text-dim;
+                        font-size: 12.5px;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        width: 100px;
+                        Pill {
+                            text: l.kind;
+                            fg: Theme.text-dim;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            icon: l.kind-id == 0 ? Icons.join : l.kind-id == 1 ? Icons.leave : Icons.video;
+                            size: 13px;
+                        }
+                    }
+                    Text {
+                        text: l.name;
+                        color: l.kind-id == 1 ? Theme.text-faint : l.friend ? Theme.accent-text : Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Player List
+
+export component PlayersPage inherits VerticalLayout {
+    spacing: 10px;
+    if !Pages.players-has: EmptyState {
+        vertical-stretch: 1;
+        text: "Join a world in VRChat and everyone there shows up here.";
+    }
+    if Pages.players-has: Card {
+        HorizontalLayout {
+            spacing: 14px;
+            Rectangle {
+                width: 200px;
+                height: 130px;
+                border-radius: 6px;
+                background: Theme.raised;
+                clip: true;
+                if Pages.players-has-picture: Image {
+                    source: Pages.players-picture;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: cover;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Pages.players-world-clicked();
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 5px;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    height: wt.preferred-height;
+                    clicked => {
+                        Pages.players-world-clicked();
+                    }
+                    wt := Text {
+                        x: 0;
+                        width: parent.width;
+                        text: Pages.players-world;
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    text: Pages.players-author;
+                    color: Theme.text-dim;
+                    font-size: 12.5px;
+                    font-family: "monospace";
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    alignment: start;
+                    for c in Pages.players-chips: Pill {
+                        text: c.text;
+                        fg: c.color.alpha == 0 ? Theme.text-dim : c.color;
+                        has-icon: c.icon > 0;
+                        icon: c.icon == 1 ? Icons.computer : Icons.phone;
+                    }
+                }
+                Text {
+                    text: Pages.players-instance;
+                    color: Theme.text;
+                    font-size: 14px;
+                }
+                Text {
+                    text: Pages.players-count;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: Pages.players-description;
+                    color: Theme.text-dim;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                    max-height: 50px;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                width: 210px;
+                spacing: 6px;
+                for p in Pages.players-info: VerticalLayout {
+                    Text {
+                        text: p.label;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: p.value;
+                        color: Theme.text-dim;
+                        font-size: 12.5px;
+                    }
+                }
+            }
+        }
+    }
+    if Pages.players-has: DataTable {
+        vertical-stretch: 1;
+        name: "players";
+        view: Pages.players;
+    }
+}
+
+// ------------------------------------------------------------------ Search
+
+export component SearchPage2 inherits VerticalLayout {
+    in property <bool> signed-in;
+    spacing: 10px;
+    Toolbar {
+        Segmented {
+            options: ["User", "World", "Group"];
+            selected: [Pages.search-tab == 0, Pages.search-tab == 1, Pages.search-tab == 2];
+            clicked(i) => {
+                Pages.search-tab = i;
+                Pages.search-tab-changed(i);
+            }
+        }
+        query := TextField {
+            search-icon: true;
+            placeholder: Pages.search-tab == 0 ? "Search people by name" : Pages.search-tab == 1 ? "Search worlds by name" : "Search groups by name or short code";
+            horizontal-stretch: 1;
+            enabled: root.signed-in;
+            accepted(t) => {
+                Pages.search(Pages.search-tab, t);
+            }
+        }
+        IconButton {
+            icon: Icons.trash;
+            clicked => {
+                query.text = "";
+                Pages.search-clear();
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 16px;
+        if Pages.search-tab == 0: Check {
+            text: "Sort by last logged in";
+            checked <=> Pages.search-by-login;
+            toggled => {
+                Pages.search-option-changed();
+            }
+        }
+        if Pages.search-tab == 1: Check {
+            text: "Include Community Labs worlds";
+            checked <=> Pages.search-labs;
+            toggled => {
+                Pages.search(1, query.text);
+            }
+        }
+    }
+    if !root.signed-in: Text {
+        text: "Sign in to search.";
+        color: Theme.text-faint;
+    }
+    if Pages.search-tiles.length == 0: EmptyState {
+        vertical-stretch: 1;
+        text: Pages.search-message == "" ? "No data" : Pages.search-message;
+    }
+    if Pages.search-tiles.length > 0: ScrollView {
+        vertical-stretch: 1;
+        max-height: 100000px;
+        viewport-height: grid.height;
+        grid := TileGrid {
+            width: parent.visible-width;
+            tiles: Pages.search-tiles;
+            rows: Pages.search-rows;
+            tile-height: 60px;
+            clicked(i) => {
+                Pages.search-clicked(i);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Favorites
+
+component FavGroupCard inherits Rectangle {
+    in property <GroupCard> g;
+    callback clicked();
+    height: 58px;
+    border-radius: Theme.radius-small;
+    background: root.g.selected ? Theme.accent-bg : t.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Rectangle {
+        x: 0;
+        width: 3px;
+        border-radius: 2px;
+        background: root.g.selected ? (root.g.local ? Theme.ask-me : Theme.accent) : transparent;
+    }
+    VerticalLayout {
+        padding: 9px;
+        padding-left: 12px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 6px;
+            Icon {
+                icon: root.g.local ? Icons.computer : Icons.cloud;
+                size: 13px;
+                tint: root.g.local ? Theme.ask-me : Theme.text-dim;
+                y: 2px;
+            }
+            Text {
+                text: root.g.name;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.g.count;
+                color: Theme.text-dim;
+                font-size: 12px;
+            }
+        }
+        Text {
+            text: root.g.visibility;
+            color: Theme.text-faint;
+            font-size: 11.5px;
+        }
+    }
+}
+
+export component FavoritesPage2 inherits VerticalLayout {
+    property <bool> naming;
+    property <bool> renaming;
+    property <int> cols: max(1, floor(cards.width / 250px));
+    spacing: 10px;
+    Toolbar {
+        Select {
+            model: ["Sort: Name", "Sort: Date added", "Sort: Status"];
+            current-index <=> Pages.fav-sort;
+            selected(i) => {
+                Pages.fav-sort-changed(i);
+            }
+        }
+        Search {
+            page: "favorites";
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Switch {
+            text: "Edit mode";
+            checked <=> Pages.fav-edit;
+            toggled(on) => {
+                Pages.fav-edit-changed(on);
+            }
+        }
+    }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 14px;
+        ScrollView {
+            width: 250px;
+            max-height: 100000px;
+            viewport-height: left.preferred-height;
+            left := VerticalLayout {
+                width: parent.visible-width;
+                spacing: 6px;
+                HorizontalLayout {
+                    SectionTitle {
+                        text: "VRCHAT FAVORITES";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    IconButton {
+                        icon: Icons.refresh;
+                        size: 24px;
+                        clicked => {
+                            Pages.fav-refresh();
+                        }
+                    }
+                }
+                for g[i] in Pages.fav-groups: FavGroupCard {
+                    g: g;
+                    clicked => {
+                        Pages.fav-group-clicked(false, i);
+                    }
+                }
+                Rectangle {
+                    height: 8px;
+                }
+                SectionTitle {
+                    text: "ON THIS COMPUTER";
+                }
+                Text {
+                    text: "Kept only in VRC-LC; not on VRChat or in game.";
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                for g[i] in Pages.fav-local-groups: FavGroupCard {
+                    g: g;
+                    clicked => {
+                        Pages.fav-group-clicked(true, i);
+                    }
+                }
+                if !root.naming: KButton {
+                    text: "New group";
+                    has-icon: true;
+                    icon: Icons.plus;
+                    clicked => {
+                        root.naming = true;
+                    }
+                }
+                if root.naming: TextField {
+                    placeholder: "Group name, then Enter";
+                    accepted(t) => {
+                        root.naming = false;
+                        Pages.fav-new-group(t);
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                height: 32px;
+                if !root.renaming: PageTitle {
+                    text: Pages.fav-title;
+                    horizontal-stretch: 1;
+                }
+                if root.renaming: TextField {
+                    placeholder: "New name, then Enter";
+                    horizontal-stretch: 1;
+                    accepted(t) => {
+                        root.renaming = false;
+                        Pages.fav-rename-group(t);
+                    }
+                }
+                if !Pages.fav-group-local: Select {
+                    model: ["Public", "Friends", "Private"];
+                    current-index: Pages.fav-group-visibility;
+                    selected(i) => {
+                        Pages.fav-visibility(i);
+                    }
+                }
+                KButton {
+                    text: root.renaming ? "Cancel" : "Rename";
+                    clicked => {
+                        root.renaming = !root.renaming;
+                    }
+                }
+                if Pages.fav-group-local: KButton {
+                    text: "Delete group";
+                    danger: true;
+                    clicked => {
+                        Pages.fav-delete-group();
+                    }
+                }
+            }
+            if Pages.fav-edit: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: Pages.fav-selected-count + " selected";
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                }
+                Select {
+                    prefix: "Move to: ";
+                    model: Pages.fav-move-targets;
+                    enabled: Pages.fav-selected-count > 0;
+                    selected(i) => {
+                        Pages.fav-move(i);
+                    }
+                }
+                KButton {
+                    text: "Remove selected";
+                    danger: true;
+                    enabled: Pages.fav-selected-count > 0;
+                    clicked => {
+                        Pages.fav-remove-selected();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            if Pages.fav-cards.length == 0: EmptyState {
+                vertical-stretch: 1;
+                text: "Nothing in this group yet.";
+            }
+            cards := ScrollView {
+                vertical-stretch: Pages.fav-cards.length > 0 ? 1 : 0;
+                visible: Pages.fav-cards.length > 0;
+                max-height: 100000px;
+                viewport-height: ceil(Pages.fav-cards.length / root.cols) * 64px;
+                for c[i] in Pages.fav-cards: Rectangle {
+                    x: mod(i, root.cols) * cards.visible-width / root.cols;
+                    y: floor(i / root.cols) * 64px;
+                    width: cards.visible-width / root.cols - 8px;
+                    height: 56px;
+                    border-radius: Theme.radius-small;
+                    background: c.selected ? Theme.accent-bg : ct.has-hover ? Theme.card-hover : Theme.card;
+                    border-width: 1px;
+                    border-color: c.selected ? Theme.accent : Theme.border;
+                    ct := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Pages.fav-card-clicked(i);
+                        }
+                    }
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 10px;
+                        if Pages.fav-edit: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                border-radius: 4px;
+                                background: c.selected ? Theme.accent : Theme.input;
+                                border-width: c.selected ? 0 : 1px;
+                                border-color: Theme.border;
+                                if c.selected: Icon {
+                                    icon: Icons.check;
+                                    tint: #fff;
+                                    size: 12px;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: c.round ? 40px : 54px;
+                            height: 40px;
+                            y: 0;
+                            border-radius: c.round ? 20px : 5px;
+                            background: Theme.raised;
+                            clip: true;
+                            if c.has-picture: Image {
+                                source: c.picture;
+                                width: parent.width;
+                                height: parent.height;
+                                image-fit: cover;
+                            }
+                            if !c.has-picture: Text {
+                                text: c.initial;
+                                color: Theme.text-dim;
+                                font-weight: 700;
+                            }
+                            if c.status != "": Rectangle {
+                                x: parent.width - 11px;
+                                y: parent.height - 11px;
+                                width: 10px;
+                                height: 10px;
+                                border-radius: 5px;
+                                background: Theme.status-color(c.status);
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: c.title;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                if c.locked: Icon {
+                                    icon: Icons.lock;
+                                    size: 12px;
+                                }
+                            }
+                            Text {
+                                text: c.detail;
+                                color: Theme.text-dim;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Social
+
+export component FriendLogPage inherits VerticalLayout {
+    spacing: 8px;
+    Toolbar {
+        Select {
+            prefix: "Type: ";
+            model: ["All", "Display name", "New friend", "Unfriend", "Trust level"];
+            current-index <=> Pages.friendlog-filter;
+            selected(i) => {
+                Pages.filter-changed("friendlog", i);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Search {
+            page: "friendlog";
+        }
+    }
+    DataTable {
+        vertical-stretch: 1;
+        name: "friendlog";
+        view: Pages.friendlog;
+    }
+}
+
+export component FriendListPage inherits VerticalLayout {
+    spacing: 8px;
+    Toolbar {
+        IconButton {
+            icon: Pages.friendlist-favorites ? Icons.star-filled : Icons.star;
+            active: Pages.friendlist-favorites;
+            clicked => {
+                Pages.friendlist-favorites = !Pages.friendlist-favorites;
+                Pages.set-favorites-only("friendlist", Pages.friendlist-favorites);
+            }
+        }
+        Select {
+            prefix: "Show: ";
+            model: ["Everyone", "In VRChat", "Active", "Offline"];
+            current-index <=> Pages.friendlist-filter;
+            selected(i) => {
+                Pages.filter-changed("friendlist", i);
+            }
+        }
+        Search {
+            page: "friendlist";
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if Pages.progress != "": Text {
+            text: Pages.progress;
+            color: Theme.text-dim;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Switch {
+            text: "Bulk unfriend";
+            checked <=> Pages.bulk-mode;
+            toggled(on) => {
+                Pages.bulk-mode-changed(on);
+            }
+        }
+        if Pages.bulk-mode: KButton {
+            text: "Unfriend selected (" + Pages.bulk-count + ")…";
+            danger: true;
+            enabled: Pages.bulk-count > 0;
+            clicked => {
+                Pages.bulk-unfriend();
+            }
+        }
+        KButton {
+            text: "Load mutuals";
+            clicked => {
+                Pages.load-mutuals();
+            }
+        }
+        KButton {
+            text: "Load missing";
+            clicked => {
+                Pages.load-missing();
+            }
+        }
+    }
+    DataTable {
+        vertical-stretch: 1;
+        name: "friendlist";
+        view: Pages.friendlist;
+    }
+}
+
+export component ModerationPage inherits VerticalLayout {
+    spacing: 8px;
+    Toolbar {
+        Select {
+            prefix: "Type: ";
+            model: ["All", "Block", "Mute", "Unmute", "Mute chat", "Hide avatar", "Show avatar"];
+            current-index <=> Pages.moderation-filter;
+            selected(i) => {
+                Pages.filter-changed("moderation", i);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Search {
+            page: "moderation";
+        }
+        IconButton {
+            icon: Icons.refresh;
+            clicked => {
+                Pages.refresh("moderation");
+            }
+        }
+    }
+    DataTable {
+        vertical-stretch: 1;
+        name: "moderation";
+        view: Pages.moderation;
+    }
+}
+
+export component NotificationsPage inherits VerticalLayout {
+    spacing: 8px;
+    Toolbar {
+        Select {
+            prefix: "Type: ";
+            model: ["All", "Invite", "Invite request", "Friend request", "Group", "Other"];
+            current-index <=> Pages.notifications-filter;
+            selected(i) => {
+                Pages.filter-changed("notifications", i);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Search {
+            page: "notifications";
+        }
+        IconButton {
+            icon: Icons.refresh;
+            clicked => {
+                Pages.refresh("notifications");
+            }
+        }
+    }
+    DataTable {
+        vertical-stretch: 1;
+        name: "notifications";
+        view: Pages.notifications;
+    }
+}
+
+// ------------------------------------------------------------------ My Avatars
+
+export component MyAvatarsPage inherits VerticalLayout {
+    property <int> cols: max(1, floor(self.width / 190px));
+    spacing: 10px;
+    Toolbar {
+        IconButton {
+            icon: Icons.players;
+            active: !Pages.avatar-list;
+            clicked => {
+                Pages.avatar-list = false;
+            }
+        }
+        IconButton {
+            icon: Icons.friendlist;
+            active: Pages.avatar-list;
+            clicked => {
+                Pages.avatar-list = true;
+            }
+        }
+        Select {
+            prefix: "Show: ";
+            model: ["All", "Public", "Private"];
+            current-index <=> Pages.avatar-filter;
+            selected(i) => {
+                Pages.filter-changed("avatars", i);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Search {
+            page: "avatars";
+        }
+        IconButton {
+            icon: Icons.refresh;
+            clicked => {
+                Pages.refresh("avatars");
+            }
+        }
+    }
+    if Pages.avatar-cards.length == 0: EmptyState {
+        vertical-stretch: 1;
+        text: "No avatars yet.";
+    }
+    if Pages.avatar-cards.length > 0 && !Pages.avatar-list: ScrollView {
+        vertical-stretch: 1;
+        max-height: 100000px;
+        viewport-height: ceil(Pages.avatar-cards.length / root.cols) * 150px;
+        for c[i] in Pages.avatar-cards: Rectangle {
+            x: mod(i, root.cols) * (root.width / root.cols);
+            y: floor(i / root.cols) * 150px;
+            width: root.width / root.cols - 10px;
+            height: 140px;
+            border-radius: Theme.radius-small;
+            background: at.has-hover ? Theme.card-hover : Theme.card;
+            border-width: c.current ? 2px : 1px;
+            border-color: c.current ? Theme.accent : Theme.border;
+            clip: true;
+            at := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    Pages.avatar-clicked(i);
+                }
+            }
+            VerticalLayout {
+                padding: 6px;
+                spacing: 6px;
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 4px;
+                    background: Theme.raised;
+                    clip: true;
+                    if c.has-picture: Image {
+                        source: c.picture;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                    // Platform dots in the top-right corner (placed, not laid out, so the
+                    // picture keeps its size).
+                    if c.pc: Rectangle {
+                        x: parent.width - (c.android ? 26px : 14px);
+                        y: 6px;
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: #60a5fa;
+                    }
+                    if c.android: Rectangle {
+                        x: parent.width - 14px;
+                        y: 6px;
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: #4ade80;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: c.title;
+                        color: Theme.text;
+                        font-size: 12.5px;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if c.locked: Icon {
+                        icon: Icons.lock;
+                        size: 11px;
+                    }
+                }
+            }
+        }
+    }
+    if Pages.avatar-cards.length > 0 && Pages.avatar-list: ListView {
+        vertical-stretch: 1;
+        for c[i] in Pages.avatar-cards: Rectangle {
+            height: 52px;
+            background: lt.has-hover ? Theme.card-hover : transparent;
+            border-radius: Theme.radius-small;
+            lt := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    Pages.avatar-clicked(i);
+                }
+            }
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 10px;
+                Rectangle {
+                    width: 54px;
+                    border-radius: 4px;
+                    background: Theme.raised;
+                    clip: true;
+                    if c.has-picture: Image {
+                        source: c.picture;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: c.title;
+                        color: c.current ? Theme.accent-text : Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: c.detail;
+                        color: Theme.text-dim;
+                        font-size: 12px;
+                    }
+                }
+            }
+        }
+    }
+}

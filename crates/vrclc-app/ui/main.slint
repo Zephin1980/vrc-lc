@@ -1,9 +1,11 @@
 import { ComboBox, Palette, ScrollView, TabWidget, VerticalBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { EmptyState, Segmented } from "kit.slint";
+import { Icons } from "icons.slint";
+import { EmptyState, Segmented, TableColumn, TableCell, TableRow } from "kit.slint";
 import { LeftMenu, RightPanel, StatusBar, StatusLight } from "shell.slint";
 import { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView } from "common.slint";
 import { Details, DetailContent, DetailOverlay, Confirm } from "detail.slint";
+import { Pages, FeedPage2, LocationsPage, GameLogPage, PlayersPage, SearchPage2, FavoritesPage2, FriendLogPage, FriendListPage, ModerationPage, NotificationsPage, MyAvatarsPage, TableView, LocationCard, GameLine, GroupCard, PictureCard } from "pages.slint";
 import { InstancePage } from "instance.slint";
 import { FriendsPage } from "friends.slint";
 import { SearchPage } from "search.slint";
@@ -15,7 +17,7 @@ import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
-export { Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
+export { TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -242,104 +244,108 @@ export component MainWindow inherits Window {
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        if root.page == "feed" || root.page == "social-log" || root.page == "notifications": Rectangle {
+                        if root.page == "feed": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
-                                padding: 12px;
-                                FeedPage {
-                                    feed: root.feed;
-                                    friend-log: root.friend-log;
-                                    notices: root.notices;
-                                    accept-notice(i) => {
-                                        root.accept-notice(i);
-                                    }
-                                    dismiss-notice(i) => {
-                                        root.dismiss-notice(i);
-                                    }
-                                }
+                                padding: 14px;
+                                FeedPage2 { }
                             }
                         }
-                        if root.page == "gamelog" || root.page == "players": Rectangle {
+                        if root.page == "social-log": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
-                                padding: 12px;
-                                InstancePage {
-                                    world-name: root.world-name;
-                                    instance-details: root.instance-details;
-                                    players-title: root.players-title;
-                                    players: root.players;
-                                    events: root.events;
-                                }
+                                padding: 14px;
+                                FriendLogPage { }
+                            }
+                        }
+                        if root.page == "notifications": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                NotificationsPage { }
+                            }
+                        }
+                        if root.page == "gamelog": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                GameLogPage { }
+                            }
+                        }
+                        if root.page == "players": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                PlayersPage { }
                             }
                         }
                         if root.page == "search": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
-                                padding: 12px;
-                                SearchPage {
-                                    signed-in: root.account-state == 2;
-                                    people: root.people;
-                                    worlds: root.worlds;
-                                    search(q, labs) => {
-                                        root.search(q, labs);
-                                    }
-                                    list-clicked(l, i) => {
-                                        root.list-clicked(l, i);
-                                    }
-                                }
+                                padding: 14px;
+                                SearchPage2 { signed-in: root.account-state == 2; }
                             }
                         }
-                        if root.page == "fav-friends" || root.page == "fav-worlds": Rectangle {
+                        if root.page == "fav-friends" || root.page == "fav-worlds" || root.page == "fav-avatars": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
-                                padding: 12px;
-                                FavoritesPage {
-                                    signed-in: root.account-state == 2;
-                                    friends: root.fav-friends;
-                                    worlds: root.fav-worlds;
-                                    friends-title: root.fav-friends-title;
-                                    worlds-title: root.fav-worlds-title;
-                                    refresh => {
-                                        root.refresh-favorites();
-                                    }
-                                    list-clicked(l, i) => {
-                                        root.list-clicked(l, i);
-                                    }
-                                    list-action(l, i) => {
-                                        root.list-action(l, i);
-                                    }
-                                    list-toggle(l, k) => {
-                                        root.list-toggle(l, k);
-                                    }
-                                }
+                                padding: 14px;
+                                FavoritesPage2 { }
                             }
                         }
-                        if root.page == "fav-avatars" || root.page == "my-avatars": Rectangle {
+                        if root.page == "my-avatars": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
-                                padding: 12px;
-                                AvatarsPage {
-                                    signed-in: root.account-state == 2;
-                                    mine: root.my-avatars;
-                                    favorites: root.fav-avatars;
-                                    mine-title: root.my-avatars-title;
-                                    favorites-title: root.fav-avatars-title;
-                                    refresh => {
-                                        root.refresh-avatars();
-                                    }
-                                    list-clicked(l, i) => {
-                                        root.list-clicked(l, i);
-                                    }
-                                    list-action(l, i) => {
-                                        root.list-action(l, i);
-                                    }
-                                    list-toggle(l, k) => {
-                                        root.list-toggle(l, k);
-                                    }
-                                }
+                                padding: 14px;
+                                MyAvatarsPage { }
                             }
                         }
                         if root.page == "groups": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
                                 padding: 12px;
@@ -356,6 +362,11 @@ export component MainWindow inherits Window {
                             }
                         }
                         if root.page == "screenshots": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
                                 padding: 12px;
@@ -384,6 +395,11 @@ export component MainWindow inherits Window {
                             }
                         }
                         if root.page == "settings": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
                             VerticalLayout {
                                 padding: 12px;
@@ -537,10 +553,40 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                        if root.page == "locations" || root.page == "social-list" || root.page == "social-mod": Rectangle {
+                        if root.page == "locations": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
                             vertical-stretch: 1;
-                            EmptyState {
-                                text: "This page is being rebuilt.";
+                            VerticalLayout {
+                                padding: 14px;
+                                LocationsPage { }
+                            }
+                        }
+                        if root.page == "social-list": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                FriendListPage { }
+                            }
+                        }
+                        if root.page == "social-mod": Rectangle {
+                            // Keep the page's own sizes from limiting (or widening) the window.
+                            min-height: 0;
+                            min-width: 0;
+                            clip: true;
+                            max-height: 100000px;
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                ModerationPage { }
                             }
                         }
 

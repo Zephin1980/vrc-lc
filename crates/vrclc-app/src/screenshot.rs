@@ -47,6 +47,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = MainWindow::new()?;
     fill_sample(&ui);
+    fill_pages(&ui);
     let g = ui.global::<Details>();
     let pairs = |v: &[(&str, &str)]| ModelRc::new(VecModel::from(v.iter().map(|(l, x)| InfoPair { label: (*l).into(), value: (*x).into() }).collect::<Vec<_>>()));
     let chips = |v: &[(&str, u32, i32)]| {
@@ -402,6 +403,119 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));
     ui.set_status("VRChat is running · reading output_log_2026-11-04_21-03-26.txt".into());
+}
+
+/// Made-up data for the rebuilt pages.
+fn fill_pages(ui: &MainWindow) {
+    use crate::{GameLine, GroupCard, LocationCard, Pages, PictureCard, TableCell, TableColumn, TableRow, TableView};
+    let g = ui.global::<Pages>();
+    let col = |t: &str, w: f32, s: bool, sort: bool| TableColumn { title: t.into(), width: w, stretch: s, sortable: sort, align_right: false };
+    let c = |kind: i32, text: &str| TableCell { kind, text: text.into(), ..Default::default() };
+    let status = |st: u32, text: &str| TableCell { kind: 3, text: text.into(), color: slint::Color::from_rgb_u8((st >> 16) as u8, (st >> 8) as u8, st as u8), ..Default::default() };
+    let rank = |text: &str, col_: u32| TableCell { kind: 7, text: text.into(), color: slint::Color::from_rgb_u8((col_ >> 16) as u8, (col_ >> 8) as u8, col_ as u8), ..Default::default() };
+    let face = |hue: u8| TableCell { kind: 4, has_image: hue > 0, image: if hue > 0 { round_sample(hue) } else { Default::default() }, ..Default::default() };
+    let icon = |img: slint::Image| TableCell { kind: 5, icon: img, ..Default::default() };
+    let rows = |v: Vec<Vec<TableCell>>| ModelRc::new(VecModel::from(v.into_iter().map(|cells| TableRow { cells: ModelRc::new(VecModel::from(cells)), ..Default::default() }).collect::<Vec<_>>()));
+    let view = |cols: Vec<TableColumn>, r: ModelRc<TableRow>, pages: i32| TableView {
+        columns: ModelRc::new(VecModel::from(cols)),
+        rows: r,
+        sort_column: 0,
+        page: 1,
+        pages,
+        buttons: ModelRc::new(VecModel::from(if pages > 5 { vec![1, 2, 3, 0, pages] } else { (1..=pages).collect() })),
+        per_page_index: 1,
+        ..Default::default()
+    };
+    g.set_feed(view(
+        vec![col("Date", 120.0, false, true), col("Type", 90.0, false, true), col("User", 200.0, false, true), col("Detail", 200.0, true, false)],
+        rows(vec![
+            vec![c(0, "11/30 17:58"), c(2, "GPS"), c(6, "Example Friend"), c(0, "Sample World (Friends+)")],
+            vec![c(0, "11/30 17:56"), c(2, "Online"), c(6, "Bluebird"), c(0, "In a private world")],
+            vec![c(0, "11/30 17:56"), c(2, "Offline"), c(6, "Sleepy"), c(0, "")],
+            vec![c(0, "11/30 17:51"), c(2, "Status"), c(6, "Busy Bee"), c(0, "Do Not Disturb · working")],
+            vec![c(0, "11/30 17:44"), c(2, "Avatar"), c(6, "Green Thumb"), c(0, "Changed avatar")],
+            vec![c(0, "11/30 17:43"), c(2, "Bio"), c(6, "Example Friend"), c(0, "Likes cozy worlds and long talks.")],
+        ]),
+        25,
+    ));
+    g.set_feed_types(ModelRc::new(VecModel::from(vec![false, true, true, false, false, false, false])));
+    let loc = |name: &str, status: &str, note: &str, place: &str, hue: u8, bg: bool| LocationCard {
+        name: name.into(),
+        status: status.into(),
+        note: note.into(),
+        place: place.into(),
+        icon: if hue > 0 { round_sample(hue) } else { Default::default() },
+        has_icon: hue > 0,
+        initial: name[..1].into(),
+        background: if bg { sample_picture(260, 150, hue) } else { Default::default() },
+        has_background: bg,
+    };
+    g.set_loc_cards(ModelRc::new(VecModel::from(vec![
+        loc("Example Friend", "join me", "come hang out", "Sample World · Friends+", 140, true),
+        loc("Bluebird", "active", "", "Private", 0, false),
+        loc("Green Thumb", "active", "building", "Cozy Cabin · Public", 60, true),
+        loc("Busy Bee", "busy", "working", "Private", 200, false),
+        loc("Night Owl", "ask me", "Music is the answer", "Private", 30, false),
+    ])));
+    g.set_game_lines(ModelRc::new(VecModel::from(vec![
+        GameLine { header: true, title: "Sample World · Friends+".into(), time: "11/29/2026, 11:11:08".into(), counts: "46 people · 27 friends · 1 videos".into(), ..Default::default() },
+        GameLine { time: "11/29 12:17".into(), kind: "Player left".into(), kind_id: 1, name: "Sleepy".into(), ..Default::default() },
+        GameLine { time: "11/29 12:15".into(), kind: "Player joined".into(), kind_id: 0, name: "Example Friend".into(), friend: true, ..Default::default() },
+        GameLine { time: "11/29 12:12".into(), kind: "Video play".into(), kind_id: 2, name: "https://www.example.com/live/dj".into(), ..Default::default() },
+        GameLine { header: true, collapsed: true, title: "Cozy Cabin · Public".into(), time: "11/28/2026, 21:02:11".into(), counts: "12 people · 3 friends · 0 videos".into(), ..Default::default() },
+    ])));
+    g.set_players_has(true);
+    g.set_players_world("Sample World".into());
+    g.set_players_author("Someone".into());
+    g.set_players_picture(sample_picture(320, 200, 60));
+    g.set_players_has_picture(true);
+    g.set_players_instance("US · Friends+ · #12345".into());
+    g.set_players_count("22 (1) — 1m".into());
+    g.set_players_description("A made-up world for the screenshot with a long description that wraps onto a second line.".into());
+    g.set_players(view(
+        vec![col("Avatar", 40.0, false, false), col("Timer", 80.0, false, true), col("Display Name", 180.0, false, true), col("Rank", 110.0, false, true), col("Status", 180.0, true, false), col("Icons", 60.0, false, false), col("Platform", 70.0, false, true), col("Language", 100.0, false, true)],
+        rows(vec![
+            vec![face(90), c(0, "1m"), c(6, "Sample User"), rank("Trusted User", 0xa78bfa), status(0x22c55e, "TeamTux"), c(0, "18+"), c(0, "PC"), c(1, "ENG")],
+            vec![face(140), c(0, "13m"), c(6, "Example Friend"), rank("Trusted User", 0xa78bfa), status(0x3b82f6, "Good vibez only"), c(0, "♥ 18+"), c(0, "PC"), c(1, "ENG JPN")],
+            vec![face(0), c(0, "1m"), c(6, "Stranger"), rank("Known User", 0xf97316), status(0xf59e0b, "hmmm"), c(0, ""), c(0, "Android"), c(1, "SPA")],
+        ]),
+        1,
+    ));
+    let gc = |name: &str, count: &str, vis: &str, sel: bool, local: bool| GroupCard { name: name.into(), count: count.into(), visibility: vis.into(), selected: sel, local };
+    g.set_fav_groups(ModelRc::new(VecModel::from(vec![gc("Worlds 1", "2/100", "Private", true, false), gc("Chill", "0/100", "Friends", false, false)])));
+    g.set_fav_local_groups(ModelRc::new(VecModel::from(vec![gc("Later", "3", "On this computer", false, true)])));
+    g.set_fav_title("Worlds 1 2/100".into());
+    let pc = |t: &str, d: &str, hue: u8, round: bool, sel: bool| PictureCard {
+        title: t.into(),
+        detail: d.into(),
+        picture: if round { round_sample(hue) } else { sample_picture(96, 72, hue) },
+        has_picture: true,
+        round,
+        selected: sel,
+        initial: t[..1].into(),
+        ..Default::default()
+    };
+    g.set_fav_cards(ModelRc::new(VecModel::from(vec![pc("Example Cabin", "Someone (12)", 60, false, false), pc("Neon Plaza", "Builder (3)", 220, false, false)])));
+    g.set_fav_move_targets(ModelRc::new(VecModel::from(vec![SharedString::from("Worlds 1"), SharedString::from("Chill"), SharedString::from("Local: Later")])));
+    let icons = ui.global::<crate::Icons>();
+    g.set_friendlist(view(
+        vec![col("No.", 50.0, false, true), col("Avatar", 40.0, false, false), col("Display Name", 160.0, false, true), col("Rank", 110.0, false, true), col("Status", 200.0, false, true), col("Join Count", 85.0, false, true), col("Time Together", 110.0, false, true), col("Last Seen", 150.0, false, true), col("Mutual Friends", 110.0, false, true), col("Unfriend", 70.0, false, false)],
+        rows(vec![
+            vec![c(1, "302"), face(140), c(6, "Example Friend"), rank("Trusted User", 0xa78bfa), status(0x22c55e, "on Tau Ceti IV"), c(0, "32"), c(0, "21 hours"), c(0, "11/29/2026, 11:29:24"), c(0, "69"), icon(icons.get_user_minus())],
+            vec![c(1, "301"), face(0), c(6, "Bluebird"), rank("Known User", 0xf97316), status(0xf59e0b, ""), c(0, "3"), c(0, "1 hour"), c(0, "04/19/2025, 22:17:56"), c(0, "19"), icon(icons.get_user_minus())],
+        ]),
+        15,
+    ));
+    g.set_notifications(view(
+        vec![col("Date", 120.0, false, true), col("Type", 120.0, false, true), col("User", 160.0, false, true), col("Group", 140.0, false, true), col("Message", 240.0, true, true), col("", 36.0, false, false), col("", 50.0, false, false), col("", 36.0, false, false)],
+        rows(vec![
+            vec![c(0, "11/29 00:26"), c(2, "Invite"), c(6, "Example Friend"), c(0, ""), c(0, "Sample World · Friends+"), icon(icons.get_check()), icon(icons.get_close()), icon(icons.get_trash())],
+            vec![c(0, "09/20 21:40"), c(2, "Group"), c(6, ""), c(0, "Example Club"), c(0, "Movie night this Friday at 8!"), c(0, ""), c(1, "Done"), icon(icons.get_trash())],
+        ]),
+        3,
+    ));
+    let av = |t: &str, hue: u8, current: bool, locked: bool| PictureCard { title: t.into(), picture: sample_picture(160, 100, hue), has_picture: true, pc: true, android: hue > 100, current, locked, ..Default::default() };
+    g.set_avatar_cards(ModelRc::new(VecModel::from(vec![av("Retro Look", 200, true, true), av("BlockMan", 60, false, false), av("Cursed Cat", 30, false, false), av("Fox", 140, false, true)])));
 }
 
 /// A made-up gradient picture.
