@@ -320,6 +320,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_overlay_panel(o.panel);
         ui.set_overlay_toasts(o.toasts);
     }
+    ui.on_overlay_test_toast(|| {
+        overlay_ui::toast("Test pop-up".into(), "Invites and friend requests show up here.".into());
+    });
     ui.on_overlay_changed({
         let settings = settings.clone();
         let save = save_settings.clone();

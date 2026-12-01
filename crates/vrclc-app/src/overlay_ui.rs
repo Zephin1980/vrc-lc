@@ -134,6 +134,17 @@ impl Manager {
         match Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
             Ok(mut child) => {
                 let stdin = child.stdin.take().expect("piped stdin");
+                // The overlay reports problems on stderr; keep them in the app log.
+                if let Some(stderr) = child.stderr.take() {
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                            if !line.trim().is_empty() {
+                                vrclc_core::applog::warn(&format!("VR overlay said: {line}"));
+                            }
+                        }
+                    });
+                }
                 self.running = Some(Running { child, stdin });
                 self.retry_at = None;
                 self.status = "Showing in SteamVR".into();

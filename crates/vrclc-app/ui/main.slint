@@ -162,6 +162,7 @@ export component MainWindow inherits Window {
     in-out property <bool> overlay-toasts: true;
     in property <string> overlay-status;
     callback overlay-changed();
+    callback overlay-test-toast();
 
     // Which tab is showing.
     in-out property <int> current-tab: 0;
@@ -438,6 +439,9 @@ export component MainWindow inherits Window {
                     overlay-status: root.overlay-status;
                     overlay-changed => {
                         root.overlay-changed();
+                    }
+                    overlay-test-toast => {
+                        root.overlay-test-toast();
                     }
                     discord-enabled <=> root.discord-enabled;
                     discord-app-id <=> root.discord-app-id;
