@@ -206,6 +206,49 @@ impl History {
             forget_logs_on_disk(&conn)?;
             conn.pragma_update(None, "user_version", 5)?;
         }
+        if version < 6 {
+            conn.execute_batch(
+                r#"
+                -- Favorites kept only in VRC-LC (UI-PAGE-FAV-02).
+                CREATE TABLE IF NOT EXISTS local_favorite_groups (
+                    id      INTEGER PRIMARY KEY,
+                    kind    TEXT NOT NULL,      -- friend, world, avatar
+                    name    TEXT NOT NULL,
+                    created TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS local_favorites (
+                    group_id INTEGER NOT NULL REFERENCES local_favorite_groups(id) ON DELETE CASCADE,
+                    thing_id TEXT NOT NULL,
+                    name     TEXT NOT NULL,
+                    detail   TEXT NOT NULL DEFAULT '',
+                    picture  TEXT NOT NULL DEFAULT '',
+                    added    TEXT NOT NULL,
+                    PRIMARY KEY (group_id, thing_id)
+                );
+                -- Avatars you've worn, newest last.
+                CREATE TABLE IF NOT EXISTS avatar_history (
+                    avatar_id TEXT PRIMARY KEY,
+                    name      TEXT NOT NULL,
+                    author    TEXT NOT NULL DEFAULT '',
+                    picture   TEXT NOT NULL DEFAULT '',
+                    worn_at   TEXT NOT NULL
+                );
+                -- Notifications seen, so the Notifications page keeps them (UI-PAGE-NOTIFY-01).
+                CREATE TABLE IF NOT EXISTS notifications (
+                    id        TEXT PRIMARY KEY,
+                    time      TEXT NOT NULL,
+                    kind      TEXT NOT NULL,
+                    sender_id TEXT NOT NULL DEFAULT '',
+                    sender    TEXT NOT NULL DEFAULT '',
+                    message   TEXT NOT NULL DEFAULT '',
+                    details   TEXT NOT NULL DEFAULT '{}',
+                    state     TEXT NOT NULL DEFAULT 'new'  -- new, done, removed
+                );
+                CREATE INDEX IF NOT EXISTS notifications_by_time ON notifications(time);
+                "#,
+            )?;
+            conn.pragma_update(None, "user_version", 6)?;
+        }
         Ok(History { conn })
     }
 

@@ -987,7 +987,9 @@ async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Updat
             }
         }
         _ => {
-            if let Some(change) = st.friends.apply(&ev) {
+            let changes = st.friends.apply_all(&ev);
+            let any = !changes.is_empty();
+            for change in changes {
                 if let FriendChange::CameOnline { location, .. } | FriendChange::Moved { location, .. } = &change {
                     if let Some(loc) = Location::parse(location) {
                         if !st.world_names.contains_key(&loc.world_id) {
@@ -1002,6 +1004,8 @@ async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Updat
                     let _ = h.record_friend_change(time, &change);
                 }
                 send(Update::FriendChange { time, change });
+            }
+            if any {
                 send(Update::Friends(views(st)));
             }
         }

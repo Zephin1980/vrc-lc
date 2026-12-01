@@ -41,6 +41,9 @@ pub enum FriendChange {
     StatusChanged { user_id: String, name: String, status: String, description: String },
     Added { user_id: String, name: String },
     Removed { user_id: String, name: String },
+    /// Switched avatar; `picture` is the new avatar's thumbnail (UI-DATA-01).
+    AvatarChanged { user_id: String, name: String, picture: String },
+    BioChanged { user_id: String, name: String, bio: String },
 }
 
 #[derive(Debug, Default, Clone)]
@@ -95,6 +98,26 @@ impl Friends {
 
     pub fn count_in_game(&self) -> usize {
         self.by_id.values().filter(|f| matches!(f.presence, Presence::InGame { .. })).count()
+    }
+
+    /// Like [`Friends::apply`], but a profile update can report several changes at once
+    /// (status, avatar, bio).
+    pub fn apply_all(&mut self, event: &PipelineEvent) -> Vec<FriendChange> {
+        let PipelineEvent::FriendUpdate { user_id, user: Some(user) } = event else {
+            return self.apply(event).into_iter().collect();
+        };
+        let Some(old) = self.by_id.get(user_id).map(|f| f.user.clone()) else { return Vec::new() };
+        let mut changes: Vec<FriendChange> = self.apply(event).into_iter().collect();
+        let name = user.display_name.clone();
+        let picture = |u: &LimitedUser| if u.current_avatar_thumbnail_image_url.is_empty() { u.current_avatar_image_url.clone() } else { u.current_avatar_thumbnail_image_url.clone() };
+        let (was, now) = (picture(&old), picture(user));
+        if !now.is_empty() && !was.is_empty() && was != now {
+            changes.push(FriendChange::AvatarChanged { user_id: user_id.clone(), name: name.clone(), picture: now });
+        }
+        if old.bio != user.bio && !(old.bio.is_empty() && user.bio.is_empty()) {
+            changes.push(FriendChange::BioChanged { user_id: user_id.clone(), name, bio: user.bio.clone() });
+        }
+        changes
     }
 
     /// Applies a pipeline event. Returns the change, if it's one people care about.
@@ -212,5 +235,18 @@ mod tests {
         assert!(matches!(f.apply(&PipelineEvent::FriendRemoved { user_id: "usr_a".into() }), Some(FriendChange::Removed { .. })));
         assert!(f.is_empty());
         assert_eq!(f.apply(&PipelineEvent::FriendOffline { user_id: "usr_a".into() }), None, "unknown user");
+    }
+
+    #[test]
+    fn reports_avatar_and_bio_changes() {
+        let mut f = Friends::default();
+        let mut u = LimitedUser { id: "usr_a".into(), display_name: "Ann".into(), bio: "hi".into(), current_avatar_thumbnail_image_url: "https://x/1".into(), ..Default::default() };
+        f.apply(&PipelineEvent::FriendOnline { user_id: "usr_a".into(), user: Some(u.clone()), location: "wrld_x:1".into() });
+        u.bio = "hello".into();
+        u.current_avatar_thumbnail_image_url = "https://x/2".into();
+        let changes = f.apply_all(&PipelineEvent::FriendUpdate { user_id: "usr_a".into(), user: Some(u) });
+        assert!(changes.iter().any(|c| matches!(c, FriendChange::AvatarChanged { picture, .. } if picture == "https://x/2")));
+        assert!(changes.iter().any(|c| matches!(c, FriendChange::BioChanged { bio, .. } if bio == "hello")));
+        assert!(!changes.iter().any(|c| matches!(c, FriendChange::StatusChanged { .. })));
     }
 }

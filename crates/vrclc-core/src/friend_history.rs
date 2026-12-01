@@ -25,6 +25,8 @@ pub enum FriendLogKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FriendLogEntry {
+    /// The row's ID (0 before it's stored).
+    pub id: i64,
     pub time: NaiveDateTime,
     pub user_id: String,
     /// The friend's name as last known.
@@ -48,7 +50,7 @@ impl History {
                 FriendLogKind::TrustChanged { from, to } => ("trust", Some(from.as_str()), Some(to.as_str())),
             };
             tx.execute("INSERT INTO friend_log(time, user_id, kind, old, new) VALUES (?1, ?2, ?3, ?4, ?5)", params![t, user_id, k, old, new])?;
-            log.push(FriendLogEntry { time, user_id: user_id.to_string(), display_name: name.to_string(), kind });
+            log.push(FriendLogEntry { id: 0, time, user_id: user_id.to_string(), display_name: name.to_string(), kind });
             Ok(())
         };
 
@@ -106,7 +108,7 @@ impl History {
     /// The friendship log, newest first.
     pub fn friend_log(&self, limit: usize) -> Result<Vec<FriendLogEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT l.time, l.user_id, COALESCE(f.display_name, l.user_id), l.kind, l.old, l.new
+            "SELECT l.time, l.user_id, COALESCE(f.display_name, l.user_id), l.kind, l.old, l.new, l.id
              FROM friend_log l LEFT JOIN friends f ON f.user_id = l.user_id
              ORDER BY l.time DESC, l.id DESC LIMIT ?1",
         )?;
@@ -122,9 +124,15 @@ impl History {
                 "trust" => Some(FriendLogKind::TrustChanged { from: old.unwrap_or_default(), to: new.unwrap_or_default() }),
                 _ => None,
             };
-            Ok(kind.zip(parse_time(&time)).map(|(kind, time)| FriendLogEntry { time, user_id: r.get(1).unwrap_or_default(), display_name: r.get(2).unwrap_or_default(), kind }))
+            Ok(kind.zip(parse_time(&time)).map(|(kind, time)| FriendLogEntry { id: r.get(6).unwrap_or_default(), time, user_id: r.get(1).unwrap_or_default(), display_name: r.get(2).unwrap_or_default(), kind }))
         })?;
         rows.filter_map(|r| r.transpose()).collect()
+    }
+
+    /// Deletes one Friend Log row (only from VRC-LC's history).
+    pub fn delete_friend_log(&mut self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM friend_log WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn record_friend_change(&mut self, time: NaiveDateTime, change: &FriendChange) -> Result<()> {
@@ -135,6 +143,8 @@ impl History {
             FriendChange::StatusChanged { user_id, name, status, description } => ("status", user_id, name, None, Some(status.as_str()), Some(description.as_str())),
             FriendChange::Added { user_id, name } => ("added", user_id, name, None, None, None),
             FriendChange::Removed { user_id, name } => ("removed", user_id, name, None, None, None),
+            FriendChange::AvatarChanged { user_id, name, picture } => ("avatar", user_id, name, None, None, Some(picture.as_str())),
+            FriendChange::BioChanged { user_id, name, bio } => ("bio", user_id, name, None, None, Some(bio.as_str())),
         };
         self.conn.execute(
             "INSERT INTO friend_feed(time, user_id, name, kind, location, status, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -163,6 +173,8 @@ impl History {
                 "status" => Some(FriendChange::StatusChanged { user_id, name, status: status.unwrap_or_default(), description: detail.unwrap_or_default() }),
                 "added" => Some(FriendChange::Added { user_id, name }),
                 "removed" => Some(FriendChange::Removed { user_id, name }),
+                "avatar" => Some(FriendChange::AvatarChanged { user_id, name, picture: detail.unwrap_or_default() }),
+                "bio" => Some(FriendChange::BioChanged { user_id, name, bio: detail.unwrap_or_default() }),
                 _ => None,
             };
             Ok(parse_time(&time).zip(change))

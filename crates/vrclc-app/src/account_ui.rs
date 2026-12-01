@@ -1200,6 +1200,8 @@ fn describe_change(change: &FriendChange) -> String {
         }
         FriendChange::Added { name, .. } => format!("{name} is now your friend"),
         FriendChange::Removed { name, .. } => format!("{name} is no longer your friend"),
+        FriendChange::AvatarChanged { name, .. } => format!("{name} changed avatar"),
+        FriendChange::BioChanged { name, .. } => format!("{name} updated their bio"),
     }
 }
 

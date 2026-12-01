@@ -87,6 +87,21 @@ pub struct GroupAnnouncement {
     pub text: String,
 }
 
+/// One of your blocks, mutes or other moderations of a player (UI-PAGE-SOCIAL-04).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PlayerModeration {
+    pub id: String,
+    /// `block`, `mute`, `unmute`, `muteChat`, `unmuteChat`, `hideAvatar`, `showAvatar`…
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub source_display_name: String,
+    pub source_user_id: String,
+    pub target_display_name: String,
+    pub target_user_id: String,
+    pub created: String,
+}
+
 /// The file ID and version in an asset link (`…/file/file_x/12/file`).
 pub fn file_ref(asset_url: &str) -> Option<(String, u32)> {
     let rest = &asset_url[asset_url.find("/file/")? + 6..];
@@ -168,6 +183,37 @@ impl ApiClient {
                 return Ok(all);
             }
         }
+    }
+
+    /// Groups whose name or short code matches.
+    pub async fn search_groups(&self, query: &str, n: usize) -> ApiResult<Vec<super::Group>> {
+        let q = [("query", query.to_string()), ("n", n.min(100).to_string())];
+        decode(self.send(|| self.request(Method::GET, "groups").query(&q)).await?).await
+    }
+
+    pub async fn player_moderations(&self) -> ApiResult<Vec<PlayerModeration>> {
+        decode(self.send(|| self.request(Method::GET, "auth/user/playermoderations")).await?).await
+    }
+
+    /// Undoes one moderation (e.g. unblocks).
+    pub async fn unmoderate(&self, user_id: &str, kind: &str) -> ApiResult<()> {
+        let body = serde_json::json!({ "moderated": user_id, "type": kind });
+        self.send(|| self.request(Method::PUT, "auth/user/unplayermoderate").json(&body)).await?;
+        Ok(())
+    }
+
+    /// Renames a favorite group or changes who can see it (`public`, `friends`, `private`).
+    pub async fn update_favorite_group(&self, kind: &str, name: &str, my_id: &str, display_name: Option<&str>, visibility: Option<&str>) -> ApiResult<()> {
+        let mut body = serde_json::json!({});
+        if let Some(d) = display_name {
+            body["displayName"] = d.into();
+        }
+        if let Some(v) = visibility {
+            body["visibility"] = v.into();
+        }
+        let path = format!("favorite/group/{}/{}/{}", enc(kind), enc(name), enc(my_id));
+        self.send(|| self.request(Method::PUT, &path).json(&body)).await?;
+        Ok(())
     }
 
     /// Removes someone from your friends list.

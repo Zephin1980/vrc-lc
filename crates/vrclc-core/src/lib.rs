@@ -16,6 +16,7 @@ pub mod friends_list;
 pub mod history;
 pub mod images;
 pub mod launch;
+pub mod local_data;
 pub mod location;
 pub mod log;
 pub mod notify;
