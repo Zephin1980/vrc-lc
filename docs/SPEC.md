@@ -1,0 +1,315 @@
+# VRC-LC interface specification (v2: VRCX-style look and feel)
+
+Status: **draft for review**. Last updated 2026-11-30.
+
+This is the source of truth for the next round of interface work. Every change should name the
+requirement IDs it implements (for example `Implements UI-SHELL-03`), and a requirement is done
+only when its acceptance criteria hold. Changes to scope happen here first, then in code.
+
+## 1. Goals and rules
+
+- **Goal:** match the look, layout and behaviour of VRCX's interface closely enough that a VRCX
+  user feels at home, on Linux, as a native Rust/Slint app.
+- **Clean room:** references are screenshots of VRCX's running interface plus the user's notes,
+  described here in our own words. Never read, copy or derive anything from VRCX's source code,
+  style sheets, assets or database files. Use our own icons, logo and wording. The README keeps
+  the "not affiliated with VRChat" notice.
+- **Privacy:** reference screenshots stay in `VRCX Screenshots/` (git-ignored) and are never
+  committed. No other players' names appear in this spec or in commits.
+- **VRChat API:** endpoints follow the community API documentation. Anything not covered there is
+  checked before it's built, and tested on the user's real account only after asking. All changes
+  to the account (unfriend, profile edits, favorites) need an explicit user action.
+- **Out of scope for now:** Charts, Tools, Direct Access, dashboards, third-party avatar search.
+
+### Conventions
+- IDs: `UI-<AREA>-<NN>`. Areas: SHELL (layout and style), PANEL (right panel), BAR (status bar),
+  COMP (shared components), PAGE-<NAME> (pages), DET-<KIND> (details views), OWN (own-profile
+  settings), DATA (new data VRC-LC must record or fetch).
+- Each requirement has a description, acceptance criteria (AC), and its data source where it isn't obvious.
+- Reference shots are named by their file in `VRCX Screenshots/` (e.g. *ref 5.5*).
+
+## 2. Shell, style and shared components
+
+### UI-SHELL-01 Three-column layout
+Left menu, main page, persistent right panel (UI-PANEL), status bar along the bottom (UI-BAR). *ref 1, 2*
+- AC: all three columns are visible on every page; the main page scrolls on its own; the window
+  works down to 1024×640 (the right panel may narrow, text elides).
+
+### UI-SHELL-02 Theme
+Near-black background, slightly lighter rounded cards, purple accent for names, links, selected
+items and active tabs; small uppercase section titles (INFO, BIO, NOTE…). Trust-rank colours for
+names and rank text (e.g. Trusted purple, Known orange, User green, New User blue, Visitor grey).
+Status colours: Join Me blue, Online green, Ask Me orange, Do Not Disturb red, offline grey.
+- AC: colours come from one set of theme tokens (so full theme customization can be added
+  later); light/dark/system setting still works, with this dark theme the default.
+
+### UI-SHELL-03 Left menu
+Icon + label entries, expandable groups, a collapse button that shrinks it to an icon rail
+(remembered). Entries, in order: Feed · Friends Locations · Game Log · Player List · Search ·
+Favorites ▸ (Friends, Worlds, Avatars) · Social ▸ (Friend Log, Friend List, Moderation) ·
+Notifications · My Avatars · Groups · Screenshots. Bottom: Settings, Help, Collapse.
+- AC: the selected entry is highlighted; collapsed rail shows icons with tooltips; replaces the
+  current top tabs (Account and Settings move to Settings, Instance becomes Game Log + Player List).
+
+### UI-SHELL-04 Zoom
+Scales the whole interface 75%–200% in steps; Ctrl+plus, Ctrl+minus, Ctrl+0; shown in the
+status bar; remembered.
+- AC: every size follows one shared scale value, changing it live. Fallback if live zoom isn't
+  possible somewhere: applies on next start (documented).
+
+### UI-SHELL-05 Relative times
+Durations and ages read as "4 years, 3 months", "16m", "54 mins"; tables show exact local dates.
+
+### UI-COMP-01 Toolbar
+Row at the top of a page: optional filter dropdown, ★ favorites-only toggle, segmented toggles,
+search box, refresh, page-specific buttons. Same look everywhere.
+
+### UI-COMP-02 Table
+Sortable column headers (⇅, click to toggle), type "pill" badges, optional expandable rows, an
+action column (icon buttons), horizontal scroll for wide tables, and paging: "Rows per page"
+(10/20/50/100), Previous, page numbers with "…", Next.
+- AC: sort and rows-per-page are remembered per table; paging works with 10 000 rows without lag.
+
+### UI-COMP-03 Cards, pills, empty state
+Rounded cards with uppercase titles; pills (release status, rank, 18+, platform, language with
+flag); empty state with an icon and "No data".
+
+### UI-COMP-04 Picture list and grid tiles
+Round pictures for people and groups (with status dot for people), wide thumbnails for worlds and
+avatars; tiles with a "…" menu. (Builds on the existing picture cache.)
+
+### UI-COMP-05 Region flags and instance text
+Instances read "flag World · access (Group name)" and "#instance name" where known.
+
+## 3. Status bar (UI-BAR)
+
+### UI-BAR-01 Lights
+In order: SteamVR · Game (with running time, e.g. "Game 2m") · Servers (whether VRChat's API
+answers VRC-LC; not VRChat's public status page) · Live connection (small activity graph +
+"N avg/min") · VR overlay (showing / waiting for headset / off) · Discord Rich Presence
+(connected / Discord not running / off) · Game log (reading / no log). No Proxy light.
+- AC: lights aren't clickable; hovering shows a tooltip with details (since when, last error,
+  which log file, last event time).
+
+### UI-BAR-02 Now playing
+"▶ <video URL>", shortened, for the video playing in your instance.
+- Data: game log `[AVProVideo] Opening <url>` lines (confirmed present in the user's logs);
+  ignore VRChat's own menu videos on `files.vrchat.cloud`. Cleared when you leave the instance.
+
+### UI-BAR-03 Clocks and info
+Right side: local time with UTC offset, UTC time, zoom level, VRC-LC uptime.
+
+## 4. Right panel (UI-PANEL)
+
+### UI-PANEL-01 Header
+Quick search box (Ctrl+K: people, worlds, groups you know, opens details), refresh,
+notifications bell (with unread count), settings.
+
+### UI-PANEL-02 Tabs
+"Friends (online/total)" and "Groups (count)". Groups tab lists your groups (icon, name,
+member count, online count), opens group details.
+
+### UI-PANEL-03 Friends sections
+Collapsible sections, counts in parentheses after the name, e.g. "Join Me (2)"; favorite groups
+show used/total, e.g. "Besties (12/150)". Order: Me · your favorite groups · Join Me · Online ·
+Ask Me · Do Not Disturb · Active (website or app) · Offline (hidden by default).
+- AC: options (favorite groups on/off, group by status, show offline, show Active) remembered;
+  collapsed sections remembered; friends in a favorite group aren't repeated below.
+
+### UI-PANEL-04 Friend row
+Round picture with status dot, name in purple (rank colour optional), second line: place
+("flag World · access (Group)"), "Private", "Pending Offline", or their status message.
+Click opens person details.
+
+## 5. Pages
+
+### UI-PAGE-FEED-01
+Toolbar: date-range filter (calendar from–to), ★ favorites only, toggles All / GPS / Online /
+Offline / Status / Avatar / Bio (All turns the others off; any combination otherwise), search.
+Table: expandable rows, Date (sortable), Type pill, User, Detail. Paging.
+- Data: UI-DATA-01.
+
+### UI-PAGE-LOCATIONS-01 Friends Locations
+Toggles Online / Favorites / Active / Offline, search, card settings (gear). Grid of cards:
+picture, name, status dot, status message, place at the bottom; card background is the friend's
+profile art when available (see Q1).
+
+### UI-PAGE-GAMELOG-01 Game Log
+Toolbar: list/table view, ★, date range, toggles All / Player joined / Player left / Video play,
+search. Grouped under collapsible instance headers (flag, world · access, date, counts of
+people / friends / videos). Rows: time, type pill, join/leave icon + name (left = dimmed).
+- Data: existing history + UI-DATA-02.
+
+### UI-PAGE-PLAYERS-01 Player List
+Live view of your current instance from the game log. Header card: world picture, name, author,
+release pill, download sizes, flag + instance, "players (friends) — time here", description;
+right: capacity (recommended), last updated, created. Table: picture, time in instance, name,
+rank, status (dot + message), badges (friend, age verified…), platform, languages (flags, ? when
+unknown), bio links, your note. Sortable.
+- AC: updates as people join/leave; clicking a row opens person details.
+
+### UI-PAGE-SEARCH-01
+Tabs User / World / Group, each keeping its own query and results; search box; clear button;
+"Sort by last logged in" for users; Community Labs option for worlds (existing); results grid;
+empty state.
+
+### UI-PAGE-FAV-01 Favorites (Friends / Worlds / Avatars)
+- Toolbar: sort dropdown, search (worlds: Name or Tag), "…" menu.
+- Left column: **VRChat Favorites** (cloud icon, refresh): group cards with name, used/total,
+  visibility, "…" menu (rename, change visibility); selected card has an accent edge.
+- **On this computer** (local favorites, see UI-PAGE-FAV-02).
+- Main: "<group> used/total", Edit Mode toggle (select several → move to group / remove), grid of
+  tiles with "…" menus (people: picture, name in rank colour, status; worlds: thumbnail, name,
+  author, players; avatars: thumbnail, name, author, lock if private).
+
+### UI-PAGE-FAV-02 Local favorites
+Groups kept only in VRC-LC (SQLite), unlimited, with "+ New Group"; avatar **Local History**
+(avatars you've worn recently, up to 100).
+- AC: always distinguishable from VRChat's groups: separate "On this computer" section, a
+  computer badge instead of the cloud, a different accent edge, and "Local: name" in every
+  picker; never sent to VRChat. Included in export/import.
+
+### UI-PAGE-SOCIAL-01 Friend Log
+Table: Date, Type (Display name, New friend, Unfriend, Trust level), User (old → new), delete
+per row. Filter by type, search, paging. Replaces the friend log on today's Feed tab.
+
+### UI-PAGE-SOCIAL-02 Friend List
+One row per friend. Columns: No. (friend order), picture, name, rank, status, languages, bio links,
+join count, time together, last seen, mutual friends, last activity, last login, date joined,
+unfriend. Toolbar: ★, filter, search, Bulk Unfriend mode, "Load mutual friends", "Load missing
+entries". Sortable, paging.
+- Data: UI-DATA-03, UI-DATA-04.
+
+### UI-PAGE-SOCIAL-03 Bulk Unfriend (two-step confirmation)
+In Bulk Unfriend mode rows get checkboxes. Step 1: a review dialog listing every selected
+friend, where any can still be unchecked. Step 2: a final button stating the count ("Unfriend 7
+friends") that must be pressed separately.
+- AC: nothing is sent before step 2; progress shown; failures listed; each removal recorded in
+  the Friend Log.
+
+### UI-PAGE-SOCIAL-04 Moderation
+Your blocks and mutes: Date, Type (Block, Mute, Unmute chat…), Source, Target; delete per row
+(undoes it on VRChat, with confirmation), clear, refresh, paging.
+- Data: player moderations endpoint (community docs) — verify.
+
+### UI-PAGE-NOTIFY-01 Notifications
+Toolbar: filter by type, search, refresh. Table: Date, Type pill (Invite, Request invite, Friend
+request, Group change, Group announcement…), User, Group, Photo (group icon), Message (invites:
+flag + world · access (group)), Actions: reply, decline, delete. Paging.
+- Data: notifications endpoints (existing + group notifications — verify).
+
+### UI-PAGE-AVATARS-01 My Avatars
+Toolbar: grid/list toggle, filter, search, settings, refresh. Grid: picture, name, platform dots
+(PC / Android / iOS); the avatar you're wearing is highlighted. Click opens avatar details.
+
+### UI-PAGE-GROUPS-01 Groups and UI-PAGE-SHOTS-01 Screenshots
+Keep today's features in the new style (cards, picture lists, tables).
+
+## 6. Details views
+
+### UI-DET-01 Presentation
+Opens from anywhere a person, world, avatar or group is shown. Default: a large centered popup
+over the dimmed window; setting: dock to the left or right instead. A breadcrumb with a back
+arrow ("Person > World > Group") steps back through what you opened. Esc / click outside closes.
+
+### UI-DET-02 JSON tab
+Raw API data as a collapsible tree (objects/arrays fold to `{…}`/`[…]`), keys, strings, numbers
+and booleans in different colours, long values wrap; refresh and save-to-file buttons.
+
+### UI-DET-PERSON-01 Left column
+Banner with round picture over it; name; pronouns; status dot + message; ★ (favorite group
+picker) and "…" menu (invite, request invite, block/mute, unfriend, copy link…); pills: rank,
+18+, friend count, platform; language pills with flags; badge icons. Cards: **Avatar Info**
+(current avatar name, author, picture) and **Represented Group** (crown if owner, name, members,
+icon, banner).
+
+### UI-DET-PERSON-02 Tabs
+Info · Mutual Friends (others only, if they share them) · Groups · Worlds · Favorite Worlds ·
+Avatars · Activity · JSON.
+- **Info:** Current Instance (world, flag + access + instance name, players/capacity, friends
+  there and for how long, instance creator; join, invite, refresh); Bio; Note (VRChat's note on
+  them, editable); Memo (local, editable); stats card (online/offline for, last seen, friended,
+  time together, join count); info card (last activity, date joined, avatar cloning).
+- **Groups:** total, search, sort (in-game order / alphabetical), "Own Groups n/5", "Groups
+  n/200" grid.
+- **Worlds / Avatars:** total, search, sort + order; grid with public/private.
+- **Favorite Worlds:** sub-tab per world favorite group (used/total).
+- **Activity:** period, online events, most active day, peak hours, day × hour heatmap with hover;
+  for others an Online Overlap (percentage, peak overlap, exclude-hours range, overlap heatmap).
+- Data: UI-DATA-03, UI-DATA-05; existing activity history.
+
+### UI-DET-SELF-01 Your own profile
+Same view with: your settings (UI-OWN), Play Time, VRChat Credits, Home World, editable bio;
+Activity adds Daily Playtime chart (with daily average) and Most Visited Worlds (ranked, visits
+bar, exclude home world, sort).
+
+### UI-DET-WORLD-01
+Card: picture, name, author (opens person), ★, "…", release pill, download size per platform.
+Info: created, last updated, capacity (recommended), author tags, More info. Local stats: last
+visited, visit count, time spent. Tabs: **Instances** (public/private player counts; each
+instance: flag, type and name, join/invite/refresh, players/capacity, friends there with times,
+age-gate badge) and **JSON**. Description, Memo (local).
+- Data: UI-DATA-06; instances from the world record plus friends' locations.
+
+### UI-DET-GROUP-01
+Card: banner, round icon, crown + name, owner, language, pills (Public/Private, Open/Request/
+Invite, Joined), "…". Info: short code, members, online members, created. Local stats: last
+visited, join count. Member info: visibility, joined at, roles. Tabs: Info (description,
+announcement, rules), Posts, Members, Photos, JSON. Existing moderation features stay.
+
+### UI-DET-AVATAR-01
+Picture, name, author, release, platforms with performance, tags, ★, Use, JSON.
+
+## 7. Your own settings (UI-OWN)
+
+### UI-OWN-01
+Editable from VRC-LC: status and status message, bio, bio links, pronouns, languages, home
+world, avatar cloning, booping, show mutual friends, show Discord connections, and (VRChat+) icon,
+profile picture and banner where the API allows.
+- AC: each field verified against the community API docs before it's built; first real-account
+  test of each only after asking; the screen says when the game won't show a change until it
+  refreshes (as with status today).
+
+## 8. Data VRC-LC must add (UI-DATA)
+
+- **UI-DATA-01** Feed records avatar changes and bio changes (pipeline user updates), alongside
+  GPS / online / offline / status.
+- **UI-DATA-02** Game log records video URLs played and keeps per-instance counts.
+- **UI-DATA-03** Mutual friends (count and list) per friend — endpoint to verify; loaded on demand
+  ("Load mutual friends"), cached.
+- **UI-DATA-04** Per-friend stats: join count, last seen, friended date (from Friend Log / first
+  seen), last login, last activity.
+- **UI-DATA-05** VRChat's own user notes (read/write) — endpoint to verify.
+- **UI-DATA-06** World download sizes per platform — from file metadata; one lookup per world,
+  cached; verify.
+- **UI-DATA-07** Player moderations (blocks/mutes) — verify.
+
+## 9. Build phases
+
+1. **Shell:** theme tokens, zoom, left menu, right panel, status bar, shared components
+   (UI-SHELL, UI-PANEL, UI-BAR, UI-COMP).
+2. **Details:** popup/dock with breadcrumb and JSON tree; person, world, group, avatar views
+   (UI-DET).
+3. **Pages:** Feed, Friends Locations, Game Log, Player List, Search, Favorites + local
+   favorites, Social (incl. Bulk Unfriend), Notifications, My Avatars (UI-PAGE, UI-DATA).
+4. **Your profile:** UI-DET-SELF, UI-OWN, Activity charts.
+5. Full theme customization (last, as agreed).
+
+Each phase ends with offscreen screenshots of every new view, all tests passing, a commit naming
+the requirement IDs, an install, and a user check in the real app.
+
+## 10. Open questions
+
+- **Q1.** Friends Locations cards and details views use the person's own profile art as the
+  background: include? (More picture downloads.)
+
+## 11. Decisions log
+
+- 2026-11-30 Clean-room clone of VRCX's look and feel, from screenshots + notes.
+- 2026-11-30 Charts, Tools, Direct Access, dashboards: out for now. Third-party avatar search: out.
+- 2026-11-30 Bulk Unfriend: in, with a two-step confirmation.
+- 2026-11-30 Local favorites: in, clearly distinguished from VRChat's.
+- 2026-11-30 Own-profile settings: fully editable.
+- 2026-11-30 Status bar: no Proxy light; hover tooltips only; add overlay, Discord and game-log
+  lights; show the playing video URL; zoom setting with shortcuts.
+- 2026-11-30 Details: popup by default, setting to dock to a side.

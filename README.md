@@ -52,6 +52,11 @@ sample data, for checking layouts without opening a window.
 - `crates/vrclc-app`: the desktop app, built with [Slint](https://slint.dev)
 - `crates/vrclc-overlay`: the SteamVR overlay (uses Valve's OpenVR SDK, BSD-3-Clause)
 
+## Specification
+
+Interface work follows [docs/SPEC.md](docs/SPEC.md): numbered requirements with acceptance
+criteria, build phases and open questions. Commits name the requirement IDs they implement.
+
 ## Clean-room implementation
 
 VRC-LC is written from scratch. Its behaviour is based on public descriptions of what VRChat
