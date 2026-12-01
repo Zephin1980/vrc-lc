@@ -75,3 +75,7 @@ uses the VRChat API the way the website does.
 ## License
 
 Not chosen yet.
+
+VRC-LC's interface is made with [Slint](https://slint.dev) (Made with Slint), used under the
+Slint Royalty-free Desktop, Mobile, and Web Applications License; Settings > About shows the
+Slint notice.

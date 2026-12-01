@@ -1,0 +1,44 @@
+# Flatpak for VRC-LC. Packs the binaries from `cargo build --release` (see build-flatpak.sh),
+# built against the same freedesktop libraries the runtime ships.
+id: io.github.Zephin1980.VRCLC
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: vrc-lc
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Saved sign-ins (KWallet / GNOME Keyring), tray icon, desktop notifications.
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  # VRChat's logs, screenshots and settings live in Steam's Proton prefix.
+  - --filesystem=~/.steam
+  - --filesystem=~/.local/share/Steam
+  - --filesystem=xdg-pictures
+  # Export / import (Documents/VRC-LC) and Discord Rich Presence.
+  - --filesystem=xdg-documents/VRC-LC:create
+  - --filesystem=xdg-run/discord-ipc-0
+  # SteamVR's overlay connection.
+  - --filesystem=xdg-config/openvr:ro
+modules:
+  - name: vrc-lc
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 vrc-lc /app/bin/vrc-lc
+      - install -Dm755 vrc-lc-overlay /app/bin/vrc-lc-overlay
+      - sed -e 's/^Icon=vrc-lc/Icon=io.github.Zephin1980.VRCLC/' -e 's/^StartupWMClass=.*/StartupWMClass=io.github.Zephin1980.VRCLC/' vrc-lc.desktop > io.github.Zephin1980.VRCLC.desktop
+      - install -Dm644 io.github.Zephin1980.VRCLC.desktop /app/share/applications/io.github.Zephin1980.VRCLC.desktop
+      - install -Dm644 vrc-lc.svg /app/share/icons/hicolor/scalable/apps/io.github.Zephin1980.VRCLC.svg
+    sources:
+      - type: file
+        path: ../../target/release/vrc-lc
+      - type: file
+        path: ../../target/release/vrc-lc-overlay
+      - type: file
+        path: ../vrc-lc.desktop
+      - type: file
+        path: ../vrc-lc.svg

@@ -3,7 +3,8 @@
 # release you want to support. Needs cargo, cmake, clang and dpkg-dev. Output in dist/.
 set -eu
 cd "$(dirname "$0")/../.."
-VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Cargo's 0.1.0-alpha.1 becomes 0.1.0~alpha1 (sorts before 0.1.0 in apt).
+VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | sed 's/-/~/; s/\.\([0-9]*\)$/\1/')
 ARCH=$(dpkg --print-architecture)
 cargo build --release --workspace
 STAGE=$(mktemp -d)

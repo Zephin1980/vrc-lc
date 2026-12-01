@@ -4,4 +4,4 @@ members = ["crates/vrclc-core", "crates/vrclc-app", "crates/vrclc-overlay"]
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0"
+version = "0.1.0-alpha.1"

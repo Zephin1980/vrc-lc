@@ -325,6 +325,7 @@ fn fill_sample(ui: &MainWindow) {
         light("Log", 1, "Reading output_log_2026-11-30_17-00-01.txt · last event 17:58"),
     ])));
     ui.set_now_playing("https://www.example.com/stream/sample-dj-set".into());
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_local_time("17:59 UTC-8".into());
     ui.set_utc_time("01:59 UTC".into());
     ui.set_uptime("Uptime 00:21:46".into());

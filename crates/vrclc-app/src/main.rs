@@ -298,7 +298,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     // Lets the desktop match the window to vrc-lc.desktop (title-bar and taskbar icon).
     // Needs the platform, so after the window is made, but before it's shown.
-    if let Err(e) = slint::set_xdg_app_id("vrc-lc") {
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    // Inside Flatpak the desktop file is named after the Flatpak app id.
+    let app_id = std::env::var("FLATPAK_ID").unwrap_or_else(|_| "vrc-lc".into());
+    if let Err(e) = slint::set_xdg_app_id(app_id) {
         vrclc_core::applog::warn(&format!("couldn't set the app id: {e}"));
     }
     instance::listen(&ui);

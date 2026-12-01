@@ -1,6 +1,6 @@
 [package]
 name = "vrc-lc"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 
 [dependencies]
@@ -12,7 +12,7 @@ png = "0.18.1"
 serde_json = "1.0.154"
 slint = { version = "1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "unstable-winit-030"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
-vrclc-core = { version = "0.1.0", path = "../vrclc-core" }
+vrclc-core = { path = "../vrclc-core" }
 
 [build-dependencies]
 slint-build = "1.18.1"

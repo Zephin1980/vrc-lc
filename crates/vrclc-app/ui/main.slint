@@ -173,6 +173,7 @@ export component MainWindow inherits Window {
     in-out property <bool> open-videos-directly;
     callback open-videos-directly-changed(bool);
     in-out property <bool> single-instance;
+    in property <string> app-version;
     callback single-instance-changed(bool);
     callback open-now-playing();
     in-out property <bool> notify-enabled: true;
@@ -580,6 +581,7 @@ export component MainWindow inherits Window {
                                     run-in-tray <=> root.run-in-tray;
                                     open-videos-directly <=> root.open-videos-directly;
                                     single-instance <=> root.single-instance;
+                                    app-version: root.app-version;
                                     single-instance-changed(on) => {
                                         root.single-instance-changed(on);
                                     }

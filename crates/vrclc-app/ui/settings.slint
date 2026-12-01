@@ -1,10 +1,11 @@
-import { Button, CheckBox, ComboBox, LineEdit, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, VerticalBox } from "std-widgets.slint";
 import { ResultRow } from "common.slint";
 import { ActionList } from "favorites.slint";
 import { Select, KButton, TextField } from "kit.slint";
 import { Theme } from "theme.slint";
 
 export component SettingsPage inherits VerticalBox {
+    in property <string> app-version;
     in property <[ResultRow]> vrchat-backups;
     in property <bool> vrchat-closed;
     callback backup-vrchat-settings();
@@ -555,6 +556,21 @@ export component SettingsPage inherits VerticalBox {
             toggled => {
                 root.discord-changed();
             }
+        }
+    }
+    Text {
+        text: "About";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    Text {
+        text: "VRC-LC " + root.app-version + " (alpha). Not affiliated with VRChat Inc.";
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        AboutSlint {
+            max-width: 260px;
         }
     }
 }
