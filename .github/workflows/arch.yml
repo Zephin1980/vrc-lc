@@ -1,0 +1,55 @@
+# Builds the Arch package (packaging/arch/PKGBUILD) in an Arch container and attaches it
+# to the GitHub release for the tag. Runs when a version tag (v*) is pushed, or by hand.
+name: Arch package
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach the package to (leave empty to only build)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed base-devel git github-cli
+
+      - uses: actions/checkout@v4
+
+      - name: Install the package's dependencies
+        run: |
+          source packaging/arch/PKGBUILD
+          pacman -S --noconfirm --needed "${depends[@]}" "${makedepends[@]}"
+
+      - name: Build with makepkg
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          VER=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+          mkdir -p /build
+          cp packaging/arch/PKGBUILD /build/
+          git archive --format=tar.gz --prefix="vrc-lc-$VER/" -o "/build/vrc-lc-$VER.tar.gz" HEAD
+          useradd -m builder
+          chown -R builder /build
+          su builder -c "cd /build && makepkg --noconfirm"
+          mkdir -p dist
+          cp /build/*.pkg.tar.zst dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: dist/*.pkg.tar.zst
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: gh release upload "$TAG" dist/*.pkg.tar.zst --clobber --repo "$GITHUB_REPOSITORY"

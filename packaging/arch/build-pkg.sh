@@ -5,7 +5,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 VER=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
 ENGINE=$(command -v podman || command -v docker)
-WORK=$(mktemp -d)
+# Not /tmp: the Rust build inside needs a few GB.
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/vrc-lc-build"
+mkdir -p "$CACHE"
+WORK=$(mktemp -d "$CACHE/arch.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 cp packaging/arch/PKGBUILD "$WORK/"
 git archive --format=tar.gz --prefix="vrc-lc-$VER/" -o "$WORK/vrc-lc-$VER.tar.gz" HEAD
