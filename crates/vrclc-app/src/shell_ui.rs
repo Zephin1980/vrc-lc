@@ -68,6 +68,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
     ui.set_menu_collapsed(w.menu_collapsed);
     ui.set_menu_favorites_open(w.favorites_open);
     ui.set_menu_social_open(w.social_open);
+    ui.set_menu_settings_open(w.settings_open);
     ui.set_panel_tab(w.panel_tab);
     ui.global::<crate::Details>().set_dock(w.details_dock);
     apply_look(ui, &settings.lock().unwrap().look);
@@ -130,6 +131,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
             if let Some(ui) = weak.upgrade() {
                 s.window.favorites_open = ui.get_menu_favorites_open();
                 s.window.social_open = ui.get_menu_social_open();
+                s.window.settings_open = ui.get_menu_settings_open();
                 s.window.panel_tab = ui.get_panel_tab();
             }
             save(&s);

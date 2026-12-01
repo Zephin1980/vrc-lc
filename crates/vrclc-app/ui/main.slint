@@ -28,10 +28,12 @@ export component MainWindow inherits Window {
 
     // The frame (UI-SHELL, UI-PANEL, UI-BAR)
     in-out property <string> page: "feed";
-    in-out property <int> settings-tab;
+    // Screenshot tool only: show scrolling pages scrolled to the end.
+    in property <bool> scroll-to-end;
     in-out property <bool> menu-collapsed;
     in-out property <bool> menu-favorites-open: true;
     in-out property <bool> menu-social-open: true;
+    in-out property <bool> menu-settings-open;
     callback page-changed(string);
     callback menu-collapsed-changed(bool);
     in property <int> unread;
@@ -66,7 +68,7 @@ export component MainWindow inherits Window {
     callback list-toggle(string, string);
 
     // Friends tab
-    in property <string> friends-summary: "Sign in on the Account tab to see your friends.";
+    in property <string> friends-summary: "Sign in under Settings > Account to see your friends.";
     in property <[FriendRow]> friends;
     callback refresh-friends();
     callback friend-clicked(int);
@@ -227,6 +229,7 @@ export component MainWindow inherits Window {
                         collapsed <=> root.menu-collapsed;
                         favorites-open <=> root.menu-favorites-open;
                         social-open <=> root.menu-social-open;
+                        settings-open <=> root.menu-settings-open;
                         unread: root.unread;
                         page-changed(p) => {
                             root.page-changed(p);
@@ -407,7 +410,7 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                        if root.page == "settings": Rectangle {
+                        if root.page == "settings" || root.page == "account": Rectangle {
                             // Keep the page's own sizes from limiting (or widening) the window.
                             min-height: 0;
                             min-width: 0;
@@ -417,19 +420,13 @@ export component MainWindow inherits Window {
                             vertical-stretch: 1;
                             VerticalLayout {
                                 padding: 12px;
-                                HorizontalLayout {
-                                    alignment: start;
-                                    padding-bottom: 8px;
-                                    Segmented {
-                                        options: ["Account", "Settings"];
-                                        selected: [root.settings-tab == 0, root.settings-tab == 1];
-                                        clicked(i) => {
-                                            root.settings-tab = i;
-                                        }
-                                    }
-                                }
-                                if root.settings-tab == 0: ScrollView {
-                                viewport-height: account-page.height;
+                                // Each page scrolls over the full height (UI-PAGE-SETTINGS-01).
+                                if root.page == "account": ScrollView {
+                                vertical-stretch: 1;
+                                min-height: 0;
+                                max-height: 100000px;
+                                viewport-height: account-page.height + 24px;
+                                viewport-y: root.scroll-to-end ? min(0px, self.visible-height - self.viewport-height) : 0px;
                                 account-page := AccountPage {
                                     x: 0;
                                     y: 0;
@@ -486,8 +483,12 @@ export component MainWindow inherits Window {
                                 }
                                 }
                                 // Settings grow over time; scroll when the window is short.
-                                if root.settings-tab == 1: ScrollView {
-                                viewport-height: settings-page.height;
+                                if root.page == "settings": ScrollView {
+                                vertical-stretch: 1;
+                                min-height: 0;
+                                max-height: 100000px;
+                                viewport-height: settings-page.height + 24px;
+                                viewport-y: root.scroll-to-end ? min(0px, self.visible-height - self.viewport-height) : 0px;
                                 settings-page := SettingsPage {
                                     x: 0;
                                     y: 0;

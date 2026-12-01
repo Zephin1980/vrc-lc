@@ -1,5 +1,35 @@
 import { Button, ComboBox, LineEdit, Palette, TextEdit, VerticalBox } from "std-widgets.slint";
 import { MessageRow } from "common.slint";
+import { Theme } from "theme.slint";
+import { Icon } from "kit.slint";
+import { Icons } from "icons.slint";
+
+// A section header that folds what follows: "› Saved invite messages (4)".
+component Fold inherits TouchArea {
+    in property <string> title;
+    in-out property <bool> open;
+    mouse-cursor: pointer;
+    height: 26px;
+    clicked => {
+        root.open = !root.open;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                icon: root.open ? Icons.chevron-down : Icons.chevron-right;
+                size: 12px;
+            }
+        }
+        Text {
+            text: root.title;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
 
 component MessageList inherits VerticalLayout {
     in property <[MessageRow]> rows;
@@ -207,19 +237,19 @@ export component AccountPage inherits VerticalBox {
                 }
             }
         }
+        // Saved messages fold away, closed until opened.
         if root.invite-messages.length > 0: VerticalLayout {
             spacing: 4px;
-            Text {
-                text: "Saved invite messages";
-                font-weight: 600;
+            invites-fold := Fold {
+                title: "Saved invite messages (" + root.invite-messages.length + ")";
             }
-            Text {
+            if invites-fold.open: Text {
                 text: "Pick one when you invite someone. VRChat lets each be changed about once an hour.";
                 wrap: word-wrap;
                 opacity: 0.7;
                 font-size: 12px;
             }
-            MessageList {
+            if invites-fold.open: MessageList {
                 rows: root.invite-messages;
                 save(slot, text) => {
                     root.save-message(0, slot, text);
@@ -228,11 +258,10 @@ export component AccountPage inherits VerticalBox {
         }
         if root.request-messages.length > 0: VerticalLayout {
             spacing: 4px;
-            Text {
-                text: "Saved invite-request messages";
-                font-weight: 600;
+            requests-fold := Fold {
+                title: "Saved invite-request messages (" + root.request-messages.length + ")";
             }
-            MessageList {
+            if requests-fold.open: MessageList {
                 rows: root.request-messages;
                 save(slot, text) => {
                     root.save-message(1, slot, text);

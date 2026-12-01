@@ -814,7 +814,10 @@ fn apply_update(ui: &MainWindow, update: Update) {
         Update::SignedOut { message } => {
             ui.set_account_state(0);
             ui.set_account_message(message.unwrap_or_default().into());
-            ui.set_friends_summary("Sign in on the Account tab to see your friends.".into());
+            ui.set_friends_summary("Sign in under Settings > Account to see your friends.".into());
+            // Signing in happens on the Account page.
+            ui.set_menu_settings_open(true);
+            ui.set_page("account".into());
             ui.set_notices(ModelRc::default());
             with_state(|st| {
                 st.me = None;
@@ -833,6 +836,8 @@ fn apply_update(ui: &MainWindow, update: Update) {
             ui.set_two_factor_options(ModelRc::new(VecModel::from(labels)));
             ui.set_account_state(1);
             ui.set_account_message(message.unwrap_or_default().into());
+            ui.set_menu_settings_open(true);
+            ui.set_page("account".into());
         }
         Update::SignedIn { user, storage } => {
             ui.set_account_state(2);

@@ -243,9 +243,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     ui.set_page(page.clone().into());
-    if let Some(i) = args.iter().position(|a| a == "--settings-tab") {
-        ui.set_settings_tab(args.get(i + 1).and_then(|t| t.parse().ok()).unwrap_or(1));
-    }
+    ui.set_scroll_to_end(args.iter().any(|a| a == "--end"));
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let look = vrclc_core::settings::LookSettings {
         accent: arg("--accent").unwrap_or_default(),

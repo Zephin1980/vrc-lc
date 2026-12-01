@@ -100,6 +100,7 @@ pub struct WindowSettings {
     pub menu_collapsed: bool,
     pub favorites_open: bool,
     pub social_open: bool,
+    pub settings_open: bool,
     /// Interface zoom, 1.0 = 100%.
     pub zoom: f32,
     /// Right panel tab: 0 friends, 1 groups.
@@ -110,7 +111,7 @@ pub struct WindowSettings {
 
 impl Default for WindowSettings {
     fn default() -> Self {
-        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, zoom: 1.0, panel_tab: 0, details_dock: 0 }
+        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, settings_open: false, zoom: 1.0, panel_tab: 0, details_dock: 0 }
     }
 }
 

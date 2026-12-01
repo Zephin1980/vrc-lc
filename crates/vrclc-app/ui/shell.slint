@@ -76,6 +76,7 @@ export component LeftMenu inherits Rectangle {
     in-out property <bool> collapsed;
     in-out property <bool> favorites-open: true;
     in-out property <bool> social-open: true;
+    in-out property <bool> settings-open;
     in property <int> unread;
     callback page-changed(string);
     callback collapsed-changed(bool);
@@ -307,9 +308,36 @@ export component LeftMenu inherits Rectangle {
             icon: Icons.gear;
             label: "Settings";
             collapsed: root.collapsed;
-            selected: root.page == "settings";
+            has-children: true;
+            open: root.settings-open;
+            selected: (root.collapsed || !root.settings-open) && (root.page == "settings" || root.page == "account");
             clicked => {
-                root.go("settings");
+                if root.collapsed {
+                    root.go("settings");
+                } else {
+                    root.settings-open = !root.settings-open;
+                }
+            }
+        }
+        if root.settings-open && !root.collapsed: VerticalLayout {
+            spacing: 2px;
+            MenuEntry {
+                icon: Icons.gear;
+                label: "Settings";
+                child: true;
+                selected: root.page == "settings";
+                clicked => {
+                    root.go("settings");
+                }
+            }
+            MenuEntry {
+                icon: Icons.user;
+                label: "Account";
+                child: true;
+                selected: root.page == "account";
+                clicked => {
+                    root.go("account");
+                }
             }
         }
         MenuEntry {
