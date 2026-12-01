@@ -287,6 +287,41 @@ impl ApiClient {
         decode(self.send(|| self.request(Method::GET, "auth/user/notifications").query(&q)).await?).await
     }
 
+    /// VRChat's newer notifications (group invites, announcements, events…), read into
+    /// the same shape as the older ones.
+    pub async fn notifications_v2(&self) -> ApiResult<Vec<Notification>> {
+        let q = [("limit", "100")];
+        let list: Vec<serde_json::Value> = decode(self.send(|| self.request(Method::GET, "notifications").query(&q)).await?).await?;
+        Ok(list.iter().filter_map(Notification::from_v2).collect())
+    }
+
+    /// Both kinds of notifications, newest first. The newer list failing (it is newer and
+    /// less documented) doesn't hide the older one.
+    pub async fn all_notifications(&self) -> ApiResult<Vec<Notification>> {
+        let mut list = self.notifications().await?;
+        match self.notifications_v2().await {
+            Ok(v2) => list.extend(v2),
+            Err(e) => crate::applog::warn(&format!("newer notifications: {e}")),
+        }
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(list)
+    }
+
+    /// Answers a newer notification with one of the responses it offers.
+    pub async fn respond_notification_v2(&self, notification_id: &str, response_type: &str, data: &str) -> ApiResult<()> {
+        let path = format!("notifications/{}/respond", utf8_percent_encode(notification_id, URI_COMPONENT));
+        let body = serde_json::json!({ "responseType": response_type, "responseData": data });
+        self.send(|| self.request(Method::POST, &path).json(&body)).await?;
+        Ok(())
+    }
+
+    /// Deletes a newer notification.
+    pub async fn delete_notification_v2(&self, notification_id: &str) -> ApiResult<()> {
+        let path = format!("notifications/{}", utf8_percent_encode(notification_id, URI_COMPONENT));
+        self.send(|| self.request(Method::DELETE, &path)).await?;
+        Ok(())
+    }
+
     /// Accepts a friend request notification.
     pub async fn accept_friend_request(&self, notification_id: &str) -> ApiResult<()> {
         let path = format!("auth/user/notifications/{}/accept", utf8_percent_encode(notification_id, URI_COMPONENT));

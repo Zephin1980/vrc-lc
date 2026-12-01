@@ -1141,16 +1141,17 @@ fn notifications(ui: &MainWindow) {
         let list = st.history.as_ref().and_then(|h| h.notifications(2000).ok()).unwrap_or_default();
         list.into_iter()
             .filter_map(|n_| {
-                let (label, idx) = match n_.kind.as_str() {
-                    "invite" => ("Invite", 1),
-                    "requestInvite" => ("Invite request", 2),
-                    "friendRequest" => ("Friend request", 3),
-                    k if k.starts_with("group") => ("Group", 4),
-                    _ => ("Other", 5),
-                };
+                let (label, idx) = notification_kind(&n_.kind);
                 let world = n_.details.get("worldName").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let location = n_.details.get("worldId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let group = n_.details.get("groupName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let full = as_notification(&n_);
+                let group = full
+                    .group()
+                    .map(|(_, name)| name)
+                    .or_else(|| n_.details.get("groupName").and_then(|v| v.as_str()).map(str::to_string))
+                    .unwrap_or_default();
+                let answers = full.responses();
+                let offers = |t: &str| answers.iter().any(|(k, _)| k == t);
                 let message = match n_.kind.as_str() {
                     "invite" if !location.is_empty() => {
                         let access = Location::parse(&location).map(|l| format!(" · {}", l.access)).unwrap_or_default();
@@ -1163,17 +1164,18 @@ fn notifications(ui: &MainWindow) {
                     return None;
                 }
                 let done = n_.state == "done";
-                let can_answer = !done && matches!(n_.kind.as_str(), "invite" | "requestInvite" | "friendRequest");
+                let can_answer = !done && (matches!(n_.kind.as_str(), "invite" | "requestInvite" | "friendRequest") || offers("accept"));
+                let can_decline = !done && (!full.is_v2() || offers("decline"));
                 Some(Row {
                     keys: vec![time_key(n_.time), t(label), t(&n_.sender), t(&group), t(&message), n(0), n(0), n(0)],
                     cells: vec![
                         text(fmt_dt(n_.time)),
                         pill(label),
                         name(n_.sender.clone()),
-                        text(group),
+                        name(group),
                         text(message),
                         if can_answer { button(accept.clone(), "Accept / reply") } else { text("") },
-                        if !done { button(decline.clone(), "Decline") } else { dim("Done") },
+                        if can_decline { button(decline.clone(), "Decline") } else if done { dim("Done") } else { text("") },
                         button(trash.clone(), "Delete"),
                     ],
                     dim: done,
@@ -1190,6 +1192,33 @@ fn notifications(ui: &MainWindow) {
         rows,
         0,
     );
+}
+
+/// A notification kind's label and its place in the Type filter.
+fn notification_kind(kind: &str) -> (&'static str, i32) {
+    match kind {
+        "invite" => ("Invite", 1),
+        "requestInvite" => ("Invite request", 2),
+        "friendRequest" => ("Friend request", 3),
+        "group.invite" | "group.joinRequest" => ("Group invite", 4),
+        "group.announcement" | "group.post" => ("Group announcement", 5),
+        "group.event.created" | "group.event.starting" | "event.announcement" => ("Group event", 6),
+        k if k.starts_with("group") => ("Group change", 7),
+        _ => ("Other", 8),
+    }
+}
+
+/// A stored notification back in the API's shape (for its group and answers).
+fn as_notification(n: &StoredNotification) -> vrclc_core::pipeline::Notification {
+    vrclc_core::pipeline::Notification {
+        id: n.id.clone(),
+        kind: n.kind.clone(),
+        sender_user_id: n.sender_id.clone(),
+        sender_username: n.sender.clone(),
+        message: n.message.clone(),
+        details: n.details.clone(),
+        created_at: String::new(),
+    }
 }
 
 // ------------------------------------------------------------------ My Avatars
@@ -1556,6 +1585,37 @@ fn notification_action(ui: &MainWindow, id: &str, c: i32) {
             }
         });
     };
+    let full = as_notification(&n_);
+    if full.is_v2() {
+        let answer = |t: &str| full.responses().into_iter().find(|(k, _)| k == t);
+        match c {
+            5 | 6 => {
+                let Some((kind, data)) = answer(if c == 5 { "accept" } else { "decline" }) else { return };
+                send(Command::RespondNotification { notification_id: n_.id.clone(), response_type: kind, data });
+                set_state("done");
+            }
+            7 => {
+                send(Command::DeleteNotification { notification_id: n_.id.clone() });
+                set_state("removed");
+            }
+            3 => {
+                if let Some((id, name)) = full.group() {
+                    open_payload(ui, Payload::Group { id, name });
+                }
+                return;
+            }
+            _ => {
+                if !n_.sender_id.is_empty() {
+                    open_payload(ui, Payload::Person { id: n_.sender_id.clone(), name: n_.sender.clone() });
+                } else if let Some((id, name)) = full.group() {
+                    open_payload(ui, Payload::Group { id, name });
+                }
+                return;
+            }
+        }
+        refresh(ui);
+        return;
+    }
     match c {
         5 => {
             match n_.kind.as_str() {

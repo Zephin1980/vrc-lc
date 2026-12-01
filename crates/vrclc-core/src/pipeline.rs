@@ -35,6 +35,68 @@ pub struct Notification {
     pub created_at: String,
 }
 
+impl Notification {
+    /// True for VRChat's newer notifications (group invites, announcements, events…),
+    /// whose kinds have dots: `group.invite`.
+    pub fn is_v2(&self) -> bool {
+        self.kind.contains('.')
+    }
+
+    /// Reads one of VRChat's newer notifications (`GET /notifications`, or a
+    /// `notification-v2` event) into the same shape. `details` keeps the whole object, so
+    /// its `data` (group IDs, names) and `responses` (what can be answered) stay available.
+    pub fn from_v2(v: &serde_json::Value) -> Option<Self> {
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let id = s("id");
+        if id.is_empty() {
+            return None;
+        }
+        let data = v.get("data");
+        let d = |k: &str| data.and_then(|x| x.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let title = s("title");
+        let message = s("message");
+        let text = match (title.is_empty(), message.is_empty()) {
+            (false, false) if title != message => format!("{title}: {message}"),
+            (false, _) => title,
+            _ => message,
+        };
+        let sender = [s("senderUsername"), d("managerUserDisplayName"), d("ownerName"), d("groupName")].into_iter().find(|x| !x.is_empty()).unwrap_or_default();
+        Some(Self {
+            id,
+            kind: s("type"),
+            sender_user_id: s("senderUserId"),
+            sender_username: sender,
+            message: text,
+            details: v.clone(),
+            created_at: s("createdAt"),
+        })
+    }
+
+    /// The group a newer notification is about, from its data or its link.
+    pub fn group(&self) -> Option<(String, String)> {
+        let data = self.details.get("data");
+        let d = |k: &str| data.and_then(|x| x.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let link = self.details.get("link").and_then(|x| x.as_str()).unwrap_or("");
+        let from_link = link.split([':', ',']).find(|p| p.starts_with("grp_")).unwrap_or("").to_string();
+        let id = [d("groupId"), d("ownerId"), from_link].into_iter().find(|x| x.starts_with("grp_"))?;
+        let name = [d("groupName"), d("ownerName")].into_iter().find(|x| !x.is_empty()).unwrap_or_default();
+        Some((id, name))
+    }
+
+    /// The answers VRChat offers for a newer notification: (`accept`, data), …
+    pub fn responses(&self) -> Vec<(String, String)> {
+        self.details
+            .get("responses")
+            .and_then(|r| r.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|r| Some((r.get("type")?.as_str()?.to_string(), r.get("data").and_then(|d| d.as_str()).unwrap_or("").to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PipelineEvent {
     /// Connected (or reconnected); a good moment to refresh the friends list.
@@ -106,6 +168,7 @@ pub fn parse_message(text: &str) -> Option<PipelineEvent> {
         }
         "friend-delete" => PipelineEvent::FriendRemoved { user_id: friend().user_id },
         "notification" => PipelineEvent::Notification(serde_json::from_value(content).ok()?),
+        "notification-v2" | "notification-v2-update" => PipelineEvent::Notification(Notification::from_v2(&content)?),
         "user-update" => PipelineEvent::UserUpdate,
         _ => PipelineEvent::Other { kind: env.kind, content: content.to_string() },
     })
@@ -209,6 +272,22 @@ mod tests {
     use super::*;
     use futures_util::SinkExt;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn reads_newer_notifications() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"id":"n2","type":"group.invite","title":"Group invite","message":"You're invited to join Example Club",
+            "createdAt":"2026-11-30T10:00:00Z","link":"group:grp_1","data":{"groupName":"Example Club","managerUserDisplayName":"Mod"},
+            "responses":[{"type":"accept","data":"grp_1","text":"Join","icon":"check","textKey":null},{"type":"decline","data":"","text":"Decline","icon":"x","textKey":null}]}"#).unwrap();
+        let n = Notification::from_v2(&v).unwrap();
+        assert!(n.is_v2());
+        assert_eq!(n.sender_username, "Mod");
+        assert_eq!(n.message, "Group invite: You're invited to join Example Club");
+        assert_eq!(n.group(), Some(("grp_1".into(), "Example Club".into())));
+        assert_eq!(n.responses()[0], ("accept".into(), "grp_1".into()));
+        let ev = r#"{"type":"notification-v2","content":"{\"id\":\"n3\",\"type\":\"group.announcement\",\"title\":\"News\",\"data\":{\"groupId\":\"grp_2\",\"groupName\":\"G\",\"announcementTitle\":\"News\"}}"}"#;
+        let Some(PipelineEvent::Notification(n)) = parse_message(ev) else { panic!("expected a notification") };
+        assert_eq!(n.group(), Some(("grp_2".into(), "G".into())));
+    }
 
     #[test]
     fn parses_friend_events_and_notifications() {

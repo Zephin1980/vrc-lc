@@ -40,6 +40,10 @@ pub enum Command {
     LoadNotifications,
     AcceptFriendRequest { notification_id: String },
     HideNotification { notification_id: String },
+    /// Answers one of VRChat's newer notifications (`accept`, `decline`…).
+    RespondNotification { notification_id: String, response_type: String, data: String },
+    /// Deletes one of VRChat's newer notifications.
+    DeleteNotification { notification_id: String },
     /// Fetch pictures; `urgent` ones go before any already waiting.
     LoadPictures { requests: Vec<crate::images::PictureRequest>, urgent: bool },
     /// Load a user's full profile (for a profile panel).
@@ -471,7 +475,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 (Err(e), _) | (_, Err(e)) => report(st, e, "Search failed", send).await,
             }
         }
-        Command::LoadNotifications => match st.api.notifications().await {
+        Command::LoadNotifications => match st.api.all_notifications().await {
             Ok(mut list) => {
                 list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
                 send(Update::Notifications(list));
@@ -481,15 +485,34 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         Command::AcceptFriendRequest { notification_id } => match st.api.accept_friend_request(&notification_id).await {
             Ok(()) => {
                 send(Update::Done("Friend request accepted.".into()));
-                if let Ok(list) = st.api.notifications().await {
+                if let Ok(list) = st.api.all_notifications().await {
                     send(Update::Notifications(list));
                 }
             }
             Err(e) => report(st, e, "Couldn't accept the friend request", send).await,
         },
+        Command::RespondNotification { notification_id, response_type, data } => {
+            match st.api.respond_notification_v2(&notification_id, &response_type, &data).await {
+                Ok(()) => {
+                    send(Update::Done("Done.".into()));
+                    if let Ok(list) = st.api.all_notifications().await {
+                        send(Update::Notifications(list));
+                    }
+                }
+                Err(e) => report(st, e, "Couldn't answer that notification", send).await,
+            }
+        }
+        Command::DeleteNotification { notification_id } => match st.api.delete_notification_v2(&notification_id).await {
+            Ok(()) => {
+                if let Ok(list) = st.api.all_notifications().await {
+                    send(Update::Notifications(list));
+                }
+            }
+            Err(e) => report(st, e, "Couldn't delete that notification", send).await,
+        },
         Command::HideNotification { notification_id } => match st.api.hide_notification(&notification_id).await {
             Ok(()) => {
-                if let Ok(list) = st.api.notifications().await {
+                if let Ok(list) = st.api.all_notifications().await {
                     send(Update::Notifications(list));
                 }
             }

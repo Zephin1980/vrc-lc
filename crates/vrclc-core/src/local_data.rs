@@ -151,7 +151,7 @@ impl History {
     pub fn store_notification(&mut self, n: &StoredNotification) -> Result<()> {
         self.conn.execute(
             "INSERT INTO notifications(id, time, kind, sender_id, sender, message, details) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(id) DO NOTHING",
+             ON CONFLICT(id) DO UPDATE SET message = excluded.message, details = excluded.details",
             params![
                 n.id,
                 n.time.map(fmt_time).unwrap_or_default(),

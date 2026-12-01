@@ -892,9 +892,10 @@ fn apply_update(ui: &MainWindow, update: Update) {
         Update::Notifications(list) => {
             let rows: Vec<NoticeRow> = list
                 .iter()
+                .filter(|n| unseen(n))
                 .map(|n| NoticeRow { time: notice_time(&n.created_at).into(), text: describe_notification(n).into(), can_accept: n.kind == "friendRequest" })
                 .collect();
-            ui.set_unread(rows.len() as i32);
+            ui.set_unread(list.iter().filter(|n| unseen(n)).count() as i32);
             ui.set_notices(ModelRc::new(VecModel::from(rows)));
             with_state(|st| st.notices = list);
         }
@@ -1203,8 +1204,14 @@ fn describe_notification(n: &Notification) -> String {
         "invite" => format!("{} invited you", n.sender_username),
         "requestInvite" => format!("{} asked for an invite", n.sender_username),
         "friendRequest" => format!("{} sent you a friend request", n.sender_username),
+        _ if n.is_v2() => n.message.clone(),
         other => format!("{} sent a notification ({other})", n.sender_username),
     }
+}
+
+/// Whether a notification still needs looking at (the newer kind say when they're seen).
+fn unseen(n: &Notification) -> bool {
+    !n.is_v2() || !n.details.get("seen").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// "21:05" or "Nov 3" from an API timestamp such as `2026-11-03T21:05:00.000Z`.

@@ -1203,7 +1203,7 @@ export component NotificationsPage inherits VerticalLayout {
     Toolbar {
         Select {
             prefix: "Type: ";
-            model: ["All", "Invite", "Invite request", "Friend request", "Group", "Other"];
+            model: ["All", "Invite", "Invite request", "Friend request", "Group invite", "Group announcement", "Group event", "Group change", "Other"];
             current-index <=> Pages.notifications-filter;
             selected(i) => {
                 Pages.filter-changed("notifications", i);
