@@ -61,6 +61,9 @@ pub struct Settings {
     pub run_in_tray: bool,
     /// Video links (status bar, Game Log) open in the browser without a confirmation.
     pub open_videos_directly: bool,
+    /// Let a second copy of VRC-LC start. Off (the default): starting it again shows the
+    /// window that's already running.
+    pub allow_multiple: bool,
     pub status_presets: Vec<StatusPreset>,
     pub discord: crate::discord::DiscordSettings,
     pub overlay: crate::overlay_protocol::OverlaySettings,
@@ -130,11 +133,13 @@ pub struct WindowSettings {
     pub panel_tab: i32,
     /// Where details open: 0 popup, 1 docked left, 2 docked right (UI-DET-01).
     pub details_dock: i32,
+    /// The status bar's second clock: "UTC" or a zone name like "Asia/Tokyo".
+    pub clock_zone: String,
 }
 
 impl Default for WindowSettings {
     fn default() -> Self {
-        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, settings_open: false, zoom: 1.0, panel_tab: 0, details_dock: 0 }
+        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, settings_open: false, zoom: 1.0, panel_tab: 0, details_dock: 0, clock_zone: "UTC".into() }
     }
 }
 

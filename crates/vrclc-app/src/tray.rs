@@ -12,9 +12,7 @@ pub struct AppTray {
 
 impl AppTray {
     fn show_window(&self) {
-        let _ = self.window.upgrade_in_event_loop(|ui| {
-            let _ = slint::ComponentHandle::show(&ui);
-        });
+        let _ = self.window.upgrade_in_event_loop(|ui| crate::instance::bring_forward(&ui));
     }
 }
 

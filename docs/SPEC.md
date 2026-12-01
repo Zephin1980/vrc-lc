@@ -99,7 +99,14 @@ answers VRC-LC; not VRChat's public status page) · Live connection (small activ
   ignore VRChat's own menu videos on `files.vrchat.cloud`. Cleared when you leave the instance.
 
 ### UI-BAR-03 Clocks and info
-Right side: local time with UTC offset, UTC time, zoom level, VRC-LC uptime.
+Right side: local time with UTC offset, a second clock (UTC by default; clicking it opens a
+searchable time-zone list, remembered as `window.clock_zone`), zoom level, VRC-LC uptime.
+
+### UI-BAR-04 One copy at a time
+Settings > Running "Only run one VRC-LC at a time" (on by default; stored inverted as
+`allow_multiple`). The running copy listens on `$XDG_RUNTIME_DIR/vrc-lc.sock`; starting
+VRC-LC again sends `show`, the running copy shows/un-minimizes/focuses its window, and the
+new copy exits.
 
 ## 4. Right panel (UI-PANEL)
 

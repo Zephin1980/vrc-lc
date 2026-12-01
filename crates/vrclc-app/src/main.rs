@@ -18,6 +18,7 @@ mod pages_ui;
 mod lists;
 mod screenshot;
 mod tray;
+mod instance;
 mod prefs_ui;
 mod automation_ui;
 mod screenshots_ui;
@@ -288,7 +289,14 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(path) = vrclc_core::applog::default_path() {
         vrclc_core::applog::init(&path);
     }
+    // One copy at a time unless Settings > Running allows more: wake the running one.
+    let allow_multiple = Settings::default_path().as_deref().map(Settings::load).unwrap_or_default().allow_multiple;
+    if !allow_multiple && instance::wake_running() {
+        vrclc_core::applog::info("VRC-LC is already running; showed its window instead");
+        return Ok(());
+    }
     let ui = MainWindow::new()?;
+    instance::listen(&ui);
 
     let settings_path = Settings::default_path();
     let settings = Arc::new(Mutex::new(settings_path.as_deref().map(Settings::load).unwrap_or_default()));
@@ -493,6 +501,15 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
+    ui.set_single_instance(!settings.lock().unwrap().allow_multiple);
+    ui.on_single_instance_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        move |on| {
+            settings.lock().unwrap().allow_multiple = !on;
+            save();
+        }
+    });
     ui.on_run_in_tray_changed({
         let settings = settings.clone();
         let save = save_settings.clone();
@@ -572,6 +589,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.show()?;
     let result = slint::run_event_loop_until_quit();
+    instance::release();
     vrclc_core::applog::info(&format!("VRC-LC stopped ({})", if result.is_ok() { "normally" } else { "event loop error" }));
     result
 }

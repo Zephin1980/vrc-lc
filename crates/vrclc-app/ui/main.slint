@@ -47,6 +47,10 @@ export component MainWindow inherits Window {
     in property <string> now-playing;
     in property <string> local-time;
     in property <string> utc-time;
+    in property <[string]> zone-choices;
+    in property <string> clock-zone;
+    callback zone-search(string);
+    callback zone-picked(string);
     in property <string> zoom-text: "Zoom 100%";
     in property <string> uptime;
     // +1 bigger, -1 smaller, 0 back to 100%.
@@ -167,6 +171,8 @@ export component MainWindow inherits Window {
     callback run-in-tray-changed(bool);
     in-out property <bool> open-videos-directly;
     callback open-videos-directly-changed(bool);
+    in-out property <bool> single-instance;
+    callback single-instance-changed(bool);
     callback open-now-playing();
     in-out property <bool> notify-enabled: true;
     in-out property <bool> notify-invites: true;
@@ -572,6 +578,10 @@ export component MainWindow inherits Window {
                                     }
                                     run-in-tray <=> root.run-in-tray;
                                     open-videos-directly <=> root.open-videos-directly;
+                                    single-instance <=> root.single-instance;
+                                    single-instance-changed(on) => {
+                                        root.single-instance-changed(on);
+                                    }
                                     open-videos-directly-changed(on) => {
                                         root.open-videos-directly-changed(on);
                                     }
@@ -693,6 +703,14 @@ export component MainWindow inherits Window {
                     }
                     local-time: root.local-time;
                     utc-time: root.utc-time;
+                    zone-choices: root.zone-choices;
+                    zone: root.clock-zone;
+                    zone-search(q) => {
+                        root.zone-search(q);
+                    }
+                    zone-picked(z) => {
+                        root.zone-picked(z);
+                    }
                     zoom: root.zoom-text;
                     uptime: root.uptime;
                 }

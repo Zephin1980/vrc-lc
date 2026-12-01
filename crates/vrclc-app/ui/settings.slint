@@ -36,6 +36,8 @@ export component SettingsPage inherits VerticalBox {
     callback run-in-tray-changed(bool);
     in-out property <bool> open-videos-directly;
     callback open-videos-directly-changed(bool);
+    in-out property <bool> single-instance;
+    callback single-instance-changed(bool);
     in-out property <bool> notify-enabled;
     in-out property <bool> notify-invites;
     in-out property <bool> notify-invite-requests;
@@ -200,6 +202,19 @@ export component SettingsPage inherits VerticalBox {
     }
     Text {
         text: "History keeps recording while VRC-LC runs in the tray. Takes effect the next time VRC-LC starts. On GNOME the tray needs the AppIndicator extension.";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    CheckBox {
+        text: "Only run one VRC-LC at a time";
+        checked <=> root.single-instance;
+        toggled => {
+            root.single-instance-changed(self.checked);
+        }
+    }
+    Text {
+        text: "Starting VRC-LC again brings the window that's already open to the front (or back from the tray) instead of opening a second copy.";
         wrap: word-wrap;
         opacity: 0.7;
         font-size: 12px;

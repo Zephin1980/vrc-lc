@@ -722,6 +722,11 @@ export component StatusBar inherits Rectangle {
     callback video-clicked();
     in property <string> local-time;
     in property <string> utc-time;
+    // Time zones for the second clock (filtered by zone-search) and the one in use.
+    in property <[string]> zone-choices;
+    in property <string> zone;
+    callback zone-search(string);
+    callback zone-picked(string);
     in property <string> zoom;
     in property <string> uptime;
     height: 24px;
@@ -771,7 +776,40 @@ export component StatusBar inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
         }
-        for t in [root.local-time, root.utc-time, root.zoom, root.uptime]: Text {
+        Text {
+            text: root.local-time;
+            color: Theme.text-faint;
+            font-size: 11px;
+            font-family: "monospace";
+            vertical-alignment: center;
+            width: self.preferred-width + 14px;
+            horizontal-alignment: right;
+        }
+        zone-touch := TouchArea {
+            mouse-cursor: pointer;
+            width: zt.preferred-width + 14px;
+            clicked => {
+                root.zone-search("");
+                zone-popup.show();
+            }
+            zt := Text {
+                x: 14px;
+                width: self.preferred-width;
+                height: parent.height;
+                text: root.utc-time;
+                color: zone-touch.has-hover ? Theme.accent-text : Theme.text-faint;
+                font-size: 11px;
+                font-family: "monospace";
+                vertical-alignment: center;
+            }
+            Tooltip {
+                x: parent.width - self.width;
+                y: -self.height - 6px;
+                text: "Second clock: " + root.zone + " (click to change)";
+                shown: zone-touch.has-hover;
+            }
+        }
+        for t in [root.zoom, root.uptime]: Text {
             text: t;
             color: Theme.text-faint;
             font-size: 11px;
@@ -779,6 +817,70 @@ export component StatusBar inherits Rectangle {
             vertical-alignment: center;
             width: self.preferred-width + 14px;
             horizontal-alignment: right;
+        }
+    }
+
+    zone-popup := PopupWindow {
+        x: root.width - 300px;
+        y: -340px;
+        width: 290px;
+        height: 330px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-small;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #0008;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 6px;
+                Text {
+                    text: "Second clock's time zone";
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                }
+                TextField {
+                    placeholder: "Search (Tokyo, Europe, UTC…)";
+                    search-icon: true;
+                    init => {
+                        self.focus-input();
+                    }
+                    edited(t) => {
+                        root.zone-search(t);
+                    }
+                    accepted(t) => {
+                        if root.zone-choices.length > 0 {
+                            root.zone-picked(root.zone-choices[0]);
+                            zone-popup.close();
+                        }
+                    }
+                }
+                ListView {
+                    for z in root.zone-choices: Rectangle {
+                        height: 26px;
+                        border-radius: 4px;
+                        background: z == root.zone ? Theme.accent-bg : zo.has-hover ? Theme.card-hover : transparent;
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            text: z;
+                            color: z == root.zone ? Theme.accent-text : Theme.text;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        zo := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.zone-picked(z);
+                                zone-popup.close();
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

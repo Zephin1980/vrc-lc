@@ -69,6 +69,30 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
     ui.set_menu_favorites_open(w.favorites_open);
     ui.set_menu_social_open(w.social_open);
     ui.set_menu_settings_open(w.settings_open);
+    ui.set_clock_zone(w.clock_zone.clone().into());
+    ui.on_zone_search({
+        let weak = ui.as_weak();
+        move |q| {
+            if let Some(ui) = weak.upgrade() {
+                let found: Vec<slint::SharedString> = zones_matching(&q).into_iter().map(Into::into).collect();
+                ui.set_zone_choices(ModelRc::new(VecModel::from(found)));
+            }
+        }
+    });
+    ui.on_zone_picked({
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        move |zone| {
+            let Some(ui) = weak.upgrade() else { return };
+            {
+                let mut st = settings.lock().unwrap();
+                st.window.clock_zone = zone.to_string();
+                save(&st);
+            }
+            ui.set_clock_zone(zone);
+            tick_clocks(&ui);
+        }
+    });
     ui.set_panel_tab(w.panel_tab);
     ui.global::<crate::Details>().set_dock(w.details_dock);
     apply_look(ui, &settings.lock().unwrap().look);
@@ -330,8 +354,76 @@ pub fn tick(ui: &MainWindow) {
         return;
     };
     ui.set_status_lights(ModelRc::new(VecModel::from(lights)));
+    tick_clocks(ui);
+}
+
+/// The status bar's clocks: local time, and the time in the zone you picked (UI-BAR).
+fn tick_clocks(ui: &MainWindow) {
     let local = Local::now();
-    let offset = local.offset().local_minus_utc() / 3600;
-    ui.set_local_time(format!("{} UTC{offset:+}", local.format("%H:%M")).into());
-    ui.set_utc_time(format!("{} UTC", Utc::now().format("%H:%M")).into());
+    ui.set_local_time(format!("{} {}", local.format("%H:%M"), offset_label(local.offset().local_minus_utc())).into());
+    let zone = ui.get_clock_zone().to_string();
+    ui.set_utc_time(zone_time(&zone, Utc::now()).into());
+}
+
+/// "UTC+9", "UTC-3:30", "UTC" for a whole offset in seconds.
+fn offset_label(secs: i32) -> String {
+    if secs == 0 {
+        return "UTC".into();
+    }
+    let sign = if secs < 0 { '-' } else { '+' };
+    let (h, m) = (secs.abs() / 3600, secs.abs() / 60 % 60);
+    if m == 0 { format!("UTC{sign}{h}") } else { format!("UTC{sign}{h}:{m:02}") }
+}
+
+/// "10:59 JST" in `zone` (a zone name, or "UTC"). Unknown names fall back to UTC.
+fn zone_time(zone: &str, now: chrono::DateTime<Utc>) -> String {
+    use chrono::Offset;
+    let Ok(tz) = zone.parse::<chrono_tz::Tz>() else {
+        return format!("{} UTC", now.format("%H:%M"));
+    };
+    let t = now.with_timezone(&tz);
+    let abbr = t.format("%Z").to_string();
+    // Zones without a short name report "+09" style; show those as UTC offsets.
+    let label = if abbr.starts_with(['+', '-']) || abbr.is_empty() { offset_label(t.offset().fix().local_minus_utc()) } else { abbr };
+    format!("{} {label}", t.format("%H:%M"))
+}
+
+/// Zone names containing every word of `query` (any case; spaces match underscores).
+/// UTC comes first; the old alias names (US/Pacific, Etc/GMT+5…) are left out.
+fn zones_matching(query: &str) -> Vec<String> {
+    let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase().replace(' ', "_")).collect();
+    let all = std::iter::once("UTC").chain(chrono_tz::TZ_VARIANTS.iter().map(|z| z.name()).filter(|n| {
+        n.contains('/') && !n.starts_with("Etc/") && !n.starts_with("US/") && !n.starts_with("SystemV/") && n.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+    }));
+    all.filter(|n| {
+        let l = n.to_lowercase();
+        words.iter().all(|w| l.contains(w.as_str()))
+    })
+    .map(String::from)
+    .collect()
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn zone_labels() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 1, 1, 59, 0).unwrap();
+        assert_eq!(zone_time("UTC", now), "01:59 UTC");
+        assert_eq!(zone_time("Asia/Tokyo", now), "10:59 JST");
+        assert_eq!(zone_time("Nowhere/Else", now), "01:59 UTC");
+        assert_eq!(zone_time("Asia/Kolkata", now), "07:29 IST");
+        assert_eq!(offset_label(-8 * 3600), "UTC-8");
+        assert_eq!(offset_label(5 * 3600 + 1800), "UTC+5:30");
+    }
+
+    #[test]
+    fn zone_search() {
+        assert_eq!(zones_matching("")[0], "UTC");
+        assert!(zones_matching("new york").contains(&"America/New_York".to_string()));
+        assert!(zones_matching("TOKYO") == vec!["Asia/Tokyo".to_string()]);
+        assert!(!zones_matching("").iter().any(|z| z.starts_with("US/")));
+    }
 }
