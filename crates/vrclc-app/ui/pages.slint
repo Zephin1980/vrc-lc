@@ -561,7 +561,8 @@ export component GameLogPage inherits VerticalLayout {
                     }
                     Text {
                         text: l.name;
-                        color: l.kind-id == 1 ? Theme.text-faint : l.friend ? Theme.accent-text : Theme.text;
+                        // Video links look like links (they open in the browser).
+                        color: l.kind-id == 2 ? Theme.accent-text : l.kind-id == 1 ? Theme.text-faint : l.friend ? Theme.accent-text : Theme.text;
                         font-size: 13px;
                         vertical-alignment: center;
                         overflow: elide;

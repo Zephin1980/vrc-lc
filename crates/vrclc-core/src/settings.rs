@@ -59,6 +59,8 @@ pub struct Settings {
     pub notifications: NotificationSettings,
     /// Show a tray icon and keep running (and recording history) when the window closes.
     pub run_in_tray: bool,
+    /// Video links (status bar, Game Log) open in the browser without a confirmation.
+    pub open_videos_directly: bool,
     pub status_presets: Vec<StatusPreset>,
     pub discord: crate::discord::DiscordSettings,
     pub overlay: crate::overlay_protocol::OverlaySettings,

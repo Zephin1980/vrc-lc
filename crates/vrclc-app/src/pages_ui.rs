@@ -33,6 +33,7 @@ enum Payload {
     FriendLog(i64),
     Moderation { user_id: String, kind: String, name: String },
     Notification(String),
+    Video(String),
 }
 
 #[derive(Clone, Copy)]
@@ -572,7 +573,7 @@ fn game_log(ui: &MainWindow) {
                 friend: friends.contains(r.user_id.as_str()),
                 ..Default::default()
             });
-            payloads.push(if kind_id == 3 { Payload::None } else { Payload::Person { id: r.user_id.clone(), name: r.name.clone() } });
+            payloads.push(if kind_id == 3 { Payload::Video(r.detail.clone()) } else { Payload::Person { id: r.user_id.clone(), name: r.name.clone() } });
         }
         flush(&mut lines, header_at, &joined, &friends_n, videos);
         (lines, payloads)
@@ -1240,6 +1241,10 @@ fn my_avatars(ui: &MainWindow) {
 // ------------------------------------------------------------------ actions
 
 fn open_payload(ui: &MainWindow, p: Payload) {
+    if let Payload::Video(url) = &p {
+        crate::account_ui::open_video(ui, url);
+        return;
+    }
     let nav = match p {
         Payload::Person { id, name } => Nav::Person { id, name },
         Payload::World { id, name } if !id.is_empty() => Nav::World { id, name },

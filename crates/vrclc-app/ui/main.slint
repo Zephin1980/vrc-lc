@@ -162,6 +162,9 @@ export component MainWindow inherits Window {
     // Settings tab
     in-out property <bool> run-in-tray;
     callback run-in-tray-changed(bool);
+    in-out property <bool> open-videos-directly;
+    callback open-videos-directly-changed(bool);
+    callback open-now-playing();
     in-out property <bool> notify-enabled: true;
     in-out property <bool> notify-invites: true;
     in-out property <bool> notify-invite-requests: true;
@@ -560,6 +563,10 @@ export component MainWindow inherits Window {
                                         root.discord-changed();
                                     }
                                     run-in-tray <=> root.run-in-tray;
+                                    open-videos-directly <=> root.open-videos-directly;
+                                    open-videos-directly-changed(on) => {
+                                        root.open-videos-directly-changed(on);
+                                    }
                                     run-in-tray-changed(on) => {
                                         root.run-in-tray-changed(on);
                                     }
@@ -673,6 +680,9 @@ export component MainWindow inherits Window {
                 StatusBar {
                     lights: root.status-lights;
                     video: root.now-playing;
+                    video-clicked => {
+                        root.open-now-playing();
+                    }
                     local-time: root.local-time;
                     utc-time: root.utc-time;
                     zoom: root.zoom-text;

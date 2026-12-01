@@ -1490,6 +1490,21 @@ pub fn round_icon(rgba: &[u8], width: u32, height: u32) -> slint::Image {
     slint::Image::from_rgba8(px)
 }
 
+/// Opens a video link from the status bar or Game Log: straight away when Settings says
+/// so, otherwise after showing the link and asking.
+pub(crate) fn open_video(ui: &MainWindow, url: &str) {
+    let url = url.trim().to_string();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    if ui.get_open_videos_directly() {
+        open_in_browser(&url);
+    } else {
+        let shown = url.clone();
+        crate::details_ui::ask(ui, "Open this video link?", &shown, "Open in browser", move |_| open_in_browser(&url));
+    }
+}
+
 /// Opens a web link from a profile in the default browser.
 pub(crate) fn open_in_browser(link: &str) {
     let link = link.trim();

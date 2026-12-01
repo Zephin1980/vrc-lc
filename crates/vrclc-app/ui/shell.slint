@@ -671,6 +671,7 @@ component Light inherits Rectangle {
 export component StatusBar inherits Rectangle {
     in property <[StatusLight]> lights;
     in property <string> video;
+    callback video-clicked();
     in property <string> local-time;
     in property <string> utc-time;
     in property <string> zoom;
@@ -699,14 +700,24 @@ export component StatusBar inherits Rectangle {
                     size: 11px;
                 }
             }
-            Text {
-                text: root.video;
-                color: Theme.text-dim;
-                font-size: 11px;
-                font-family: "monospace";
-                vertical-alignment: center;
-                overflow: elide;
+            video-link := TouchArea {
+                mouse-cursor: pointer;
                 max-width: 320px;
+                preferred-width: vt.preferred-width;
+                clicked => {
+                    root.video-clicked();
+                }
+                vt := Text {
+                    x: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.video;
+                    color: video-link.has-hover ? Theme.accent-text : Theme.text-dim;
+                    font-size: 11px;
+                    font-family: "monospace";
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
         }
         Rectangle {

@@ -456,6 +456,24 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.set_run_in_tray(settings.lock().unwrap().run_in_tray);
+    ui.set_open_videos_directly(settings.lock().unwrap().open_videos_directly);
+    ui.on_open_videos_directly_changed({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        move |on| {
+            settings.lock().unwrap().open_videos_directly = on;
+            save();
+        }
+    });
+    ui.on_open_now_playing({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let url = ui.get_now_playing().to_string();
+                account_ui::open_video(&ui, &url);
+            }
+        }
+    });
     ui.on_run_in_tray_changed({
         let settings = settings.clone();
         let save = save_settings.clone();

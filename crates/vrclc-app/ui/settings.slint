@@ -31,6 +31,8 @@ export component SettingsPage inherits VerticalBox {
     callback discord-changed();
     in-out property <bool> run-in-tray;
     callback run-in-tray-changed(bool);
+    in-out property <bool> open-videos-directly;
+    callback open-videos-directly-changed(bool);
     in-out property <bool> notify-enabled;
     in-out property <bool> notify-invites;
     in-out property <bool> notify-invite-requests;
@@ -195,6 +197,19 @@ export component SettingsPage inherits VerticalBox {
     }
     Text {
         text: "History keeps recording while VRC-LC runs in the tray. Takes effect the next time VRC-LC starts. On GNOME the tray needs the AppIndicator extension.";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    CheckBox {
+        text: "Open video links without asking";
+        checked <=> root.open-videos-directly;
+        toggled => {
+            root.open-videos-directly-changed(self.checked);
+        }
+    }
+    Text {
+        text: "Video links in the status bar and the Game Log open in your browser. When this is off, VRC-LC shows the link and asks first.";
         wrap: word-wrap;
         opacity: 0.7;
         font-size: 12px;
