@@ -296,6 +296,11 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     let ui = MainWindow::new()?;
+    // Lets the desktop match the window to vrc-lc.desktop (title-bar and taskbar icon).
+    // Needs the platform, so after the window is made, but before it's shown.
+    if let Err(e) = slint::set_xdg_app_id("vrc-lc") {
+        vrclc_core::applog::warn(&format!("couldn't set the app id: {e}"));
+    }
     instance::listen(&ui);
 
     let settings_path = Settings::default_path();

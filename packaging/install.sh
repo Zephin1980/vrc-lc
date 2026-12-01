@@ -13,6 +13,9 @@ ICONS="$PREFIX/share/icons/hicolor/scalable/apps"
 refresh() {
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$APPS" || true
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "$PREFIX/share/icons/hicolor" 2>/dev/null || true
+    # Plasma keeps its own icon cache and menu database.
+    rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/icon-cache.kcache"
+    for k in kbuildsycoca6 kbuildsycoca5; do command -v $k >/dev/null 2>&1 && { $k >/dev/null 2>&1 || true; break; }; done
 }
 
 if [ "${1:-}" = "--uninstall" ]; then
