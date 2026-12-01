@@ -54,8 +54,10 @@ pub enum Command {
     LoadInstanceInfo { location: String },
     /// Removes a friend (asked for after a confirmation).
     Unfriend { user_id: String },
-    /// Changes your own profile; `changes` uses VRChat's field names.
+    /// Changes your own user record; `changes` uses VRChat's field names.
     UpdateProfile { changes: serde_json::Value },
+    /// Changes your own profile page (bio, bioLinks, languages).
+    UpdatePublicProfile { changes: serde_json::Value },
     /// Removes several friends, one at a time (after the two-step confirmation).
     BulkUnfriend { user_ids: Vec<String> },
     SearchGroups { query: String },
@@ -104,6 +106,8 @@ pub struct FriendView {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
+    /// Someone's profile page (bio, links, languages, public favorite lists).
+    PublicProfile { user_id: String, profile: Box<crate::api::PublicProfile> },
     /// Working on something (signing in, loading friends).
     Busy(String),
     SignedOut { message: Option<String> },
@@ -755,6 +759,22 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't save your profile", send).await,
             }
         }
+        Command::UpdatePublicProfile { changes } => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            crate::applog::info(&format!("profile page update: {}", changes.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()));
+            match st.api.update_public_profile(&me, &changes).await {
+                Ok(profile) => {
+                    // Show the saved bio straight away.
+                    if let Ok((mut user, _)) = st.api.user_with_json(&me).await {
+                        merge_profile(&mut user, &profile);
+                        send(Update::UserProfile(Box::new(user)));
+                    }
+                    send(Update::PublicProfile { user_id: me, profile: Box::new(profile) });
+                    send(Update::Done("Profile saved.".into()));
+                }
+                Err(e) => report(st, e, "Couldn't save your profile", send).await,
+            }
+        }
         Command::SearchGroups { query } => match st.api.search_groups(query.trim(), 50).await {
             Ok(groups) => send(Update::GroupResults { query, groups }),
             Err(e) => report(st, e, "Group search failed", send).await,
@@ -845,7 +865,15 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
         }
         Command::LoadUser { user_id } => match st.api.user_with_json(&user_id).await {
-            Ok((user, json)) => {
+            Ok((mut user, json)) => {
+                let as_self = st.me.as_ref().is_some_and(|m| m.id == user_id);
+                match st.api.public_profile(&user_id, as_self).await {
+                    Ok(profile) => {
+                        merge_profile(&mut user, &profile);
+                        send(Update::PublicProfile { user_id: user_id.clone(), profile: Box::new(profile) });
+                    }
+                    Err(e) => crate::applog::warn(&format!("profile page for {user_id}: {e}")),
+                }
                 send(Update::UserProfile(Box::new(user)));
                 send(Update::Json { id: user_id.clone(), json });
                 let group = st.api.represented_group(&user_id).await.ok().flatten();
@@ -853,6 +881,20 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             Err(e) => report(st, e, "Couldn't load that profile", send).await,
         },
+    }
+}
+
+/// Copies what now lives only on the profile page into the user record VRC-LC shows.
+fn merge_profile(user: &mut crate::api::LimitedUser, profile: &crate::api::PublicProfile) {
+    user.bio = profile.bio.clone();
+    user.bio_links = profile.bio_links.clone();
+    if !profile.pronouns.is_empty() {
+        user.pronouns = profile.pronouns.clone();
+    }
+    let codes = profile.language_codes();
+    if !codes.is_empty() {
+        user.tags.retain(|t| !t.starts_with("language_"));
+        user.tags.extend(codes.into_iter().map(|c| format!("language_{c}")));
     }
 }
 

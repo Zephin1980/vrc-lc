@@ -123,6 +123,10 @@ export component LeftMenu inherits Rectangle {
         Flickable {
             vertical-stretch: 1;
             viewport-height: entries.preferred-height;
+            // A scroll area reports its contents as its maximum height, which would cap the
+            // whole window (it then can't be maximized).
+            min-height: 0;
+            max-height: 100000px;
             entries := VerticalLayout {
                 width: parent.width;
                 spacing: 2px;

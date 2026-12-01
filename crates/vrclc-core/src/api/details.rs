@@ -27,6 +27,54 @@ pub struct RepresentedGroup {
     pub owner_id: String,
 }
 
+/// Someone's profile page (`GET /profile/{id}`). VRChat moved bios, links and languages
+/// here from the user record in late 2026; the user record no longer carries them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PublicProfile {
+    pub id: String,
+    pub bio: String,
+    pub bio_links: Vec<String>,
+    pub pronouns: String,
+    /// As VRChat sends them; see [`PublicProfile::language_codes`].
+    pub languages: Vec<String>,
+    pub represented_group: Option<ProfileGroupRef>,
+    /// Their public world favorite groups.
+    pub world_favorite_lists: Vec<WorldFavoriteList>,
+}
+
+impl PublicProfile {
+    /// Three-letter codes (`eng`), whether VRChat sends `eng` or `language_eng`.
+    pub fn language_codes(&self) -> Vec<String> {
+        self.languages.iter().map(|l| l.strip_prefix("language_").unwrap_or(l).to_string()).collect()
+    }
+
+    /// The `languages` value to send back, in the same style VRChat sent.
+    pub fn languages_for_update(&self, codes: &[String]) -> Vec<String> {
+        let prefixed = self.languages.iter().any(|l| l.starts_with("language_"));
+        codes.iter().map(|c| if prefixed { format!("language_{c}") } else { c.clone() }).collect()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ProfileGroupRef {
+    pub id: String,
+    pub name: String,
+    pub icon_url: String,
+    pub banner_url: String,
+}
+
+/// A public world favorite group on someone's profile.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorldFavoriteList {
+    pub id: String,
+    pub name: String,
+    pub count: u32,
+    pub thumbnails: Vec<String>,
+}
+
 /// One of someone's groups (`users/{id}/groups`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -134,6 +182,19 @@ impl ApiClient {
 
     pub async fn avatar_with_json(&self, avatar_id: &str) -> ApiResult<(Avatar, serde_json::Value)> {
         self.get_with_json(&format!("avatars/{}", enc(avatar_id))).await
+    }
+
+    /// Someone's profile page: bio, links, languages, public favorite lists.
+    pub async fn public_profile(&self, user_id: &str, as_self: bool) -> ApiResult<PublicProfile> {
+        let path = format!("profile/{}", enc(user_id));
+        let q = [("withGroupsAndWorlds", "true"), ("asSelf", if as_self { "true" } else { "false" })];
+        decode(self.send(|| self.request(Method::GET, &path).query(&q)).await?).await
+    }
+
+    /// Changes your own profile page (bio, bioLinks, languages…).
+    pub async fn update_public_profile(&self, my_id: &str, changes: &serde_json::Value) -> ApiResult<PublicProfile> {
+        let path = format!("profile/{}", enc(my_id));
+        decode(self.send(|| self.request(Method::PUT, &path).json(changes)).await?).await
     }
 
     /// The group someone shows on their profile; `None` if they show none.
@@ -291,5 +352,22 @@ mod tests {
     fn reads_file_refs() {
         assert_eq!(file_ref("https://api.vrchat.cloud/api/1/file/file_ab-12/7/file"), Some(("file_ab-12".into(), 7)));
         assert_eq!(file_ref("https://example.com/x"), None);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_profile() {
+        let p: PublicProfile = serde_json::from_str(r#"{"id":"usr_x","bio":"hi\nthere","bioLinks":["https://a"],"languages":["language_eng"],
+            "representedGroup":null,"worldFavoriteLists":[{"id":"fvgrp_1","name":"Chill","count":3,"thumbnails":[]}],"extra":1}"#).unwrap();
+        assert_eq!(p.bio, "hi\nthere");
+        assert_eq!(p.language_codes(), ["eng"]);
+        assert_eq!(p.languages_for_update(&["jpn".into()]), ["language_jpn"]);
+        assert_eq!(p.world_favorite_lists[0].count, 3);
+        let bare = PublicProfile { languages: vec!["eng".into()], ..Default::default() };
+        assert_eq!(bare.languages_for_update(&["jpn".into()]), ["jpn"]);
     }
 }

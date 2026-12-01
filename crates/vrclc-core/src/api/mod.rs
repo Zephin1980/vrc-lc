@@ -11,7 +11,7 @@ mod groups;
 mod models;
 mod social;
 
-pub use details::{PlayerModeration, FavoriteLimits, FavoriteLimitsPerGroup, GroupAnnouncement, GroupRole, MutualFriend, RepresentedGroup, UserGroup, file_ref};
+pub use details::{PublicProfile, ProfileGroupRef, WorldFavoriteList, PlayerModeration, FavoriteLimits, FavoriteLimitsPerGroup, GroupAnnouncement, GroupRole, MutualFriend, RepresentedGroup, UserGroup, file_ref};
 pub use favorites::{Avatar, FavoriteGroup, FavoriteKind, Favorite, FavoritedThing};
 pub use groups::{Group, GroupMember, GroupPost, MyGroup, user_ids_in};
 pub use models::{Badge, CurrentUser, LimitedUser, TwoFactorMethod, UnityPackage, World, author_tags, platform_list};

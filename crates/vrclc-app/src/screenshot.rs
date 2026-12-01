@@ -170,7 +170,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             status_label: "Join Me".into(),
             status_note: "come hang out".into(),
             trust: "Trusted User".into(),
-            bio: "Made-up profile text for the screenshot. Likes cozy worlds and long talks.".into(),
+            bio: if args.iter().any(|a| a == "--long-bio") { "Line one of a made-up bio.\nLine two.\n\nA longer paragraph that keeps going so it wraps across the card more than once, like real bios often do.\n~ signed".into() } else { "Made-up profile text for the screenshot. Likes cozy worlds and long talks.".into() },
             my_note: "met at the cabin".into(),
             is_friend: true,
             can_join: true,
@@ -242,7 +242,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         });
     }
-    ui.set_page(page.into());
+    ui.set_page(page.clone().into());
     if let Some(i) = args.iter().position(|a| a == "--settings-tab") {
         ui.set_settings_tab(args.get(i + 1).and_then(|t| t.parse().ok()).unwrap_or(1));
     }
@@ -253,6 +253,16 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         corners: arg("--corners").and_then(|b| b.parse().ok()).unwrap_or(0),
     };
     crate::shell_ui::apply_look(&ui, &look);
+    if args.iter().any(|a| a == "--limits") {
+        // What the window tells the desktop it may be sized to (min/max), per direction.
+        use slint::private_unstable_api::re_exports::{ItemTreeRc, Orientation, WindowInner};
+        let c = WindowInner::from_pub(ui.window()).component();
+        let c = ItemTreeRc::borrow_pin(&c);
+        for (name, o) in [("width", Orientation::Horizontal), ("height", Orientation::Vertical)] {
+            let l = c.as_ref().layout_info(o);
+            println!("limits {page} {name}: min {} max {}", l.min, l.max);
+        }
+    }
     ui.set_menu_collapsed(collapsed);
     if zoom != 1.0 {
         ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: zoom });

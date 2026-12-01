@@ -598,27 +598,39 @@ pub fn connect(ui: &MainWindow) {
     d.on_own_save(move |pronouns, bio, links, languages| {
         let Some(ui) = weak.upgrade() else { return };
         let Some(me) = with_state(|st| st.me.clone()).flatten() else { return };
-        let mut changes = serde_json::Map::new();
-        if pronouns.trim() != me.pronouns {
-            changes.insert("pronouns".into(), pronouns.trim().into());
+        let page = with_state(|st| st.public_profiles.get(&me.id).cloned()).flatten();
+        // Pronouns stay on the user record; bio, links and languages are on the profile page.
+        let mut user_changes = serde_json::Map::new();
+        let current_pronouns = page.as_ref().map(|p| p.pronouns.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| me.pronouns.clone());
+        if pronouns.trim() != current_pronouns {
+            user_changes.insert("pronouns".into(), pronouns.trim().into());
         }
-        if bio.as_str() != me.bio {
-            changes.insert("bio".into(), bio.as_str().into());
+        let mut page_changes = serde_json::Map::new();
+        let Some(page) = page else {
+            toast(&ui, "Your profile page hasn't loaded yet; try again in a moment.");
+            return;
+        };
+        if bio.as_str() != page.bio {
+            page_changes.insert("bio".into(), bio.as_str().into());
         }
         let links: Vec<String> = links.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-        if links != me.bio_links {
-            changes.insert("bioLinks".into(), links.into());
+        if links != page.bio_links {
+            page_changes.insert("bioLinks".into(), links.into());
         }
         let codes: Vec<String> = languages.split([' ', ',']).map(|c| c.trim().to_lowercase()).filter(|c| c.len() == 3 && c.chars().all(|ch| ch.is_ascii_lowercase())).collect();
-        let current: Vec<String> = me.tags.iter().filter_map(|t| t.strip_prefix("language_").map(str::to_string)).collect();
-        if codes != current {
-            changes.insert("tags".into(), tags_with_languages(&me.tags, &codes).into());
+        if codes != page.language_codes() {
+            page_changes.insert("languages".into(), page.languages_for_update(&codes).into());
         }
-        if changes.is_empty() {
+        if user_changes.is_empty() && page_changes.is_empty() {
             toast(&ui, "Nothing changed.");
             return;
         }
-        send(Command::UpdateProfile { changes: serde_json::Value::Object(changes) });
+        if !user_changes.is_empty() {
+            send(Command::UpdateProfile { changes: serde_json::Value::Object(user_changes) });
+        }
+        if !page_changes.is_empty() {
+            send(Command::UpdatePublicProfile { changes: serde_json::Value::Object(page_changes) });
+        }
     });
     let weak = ui.as_weak();
     d.on_own_home_here(move || {
@@ -720,6 +732,31 @@ fn request_tab(tab: i32) {
         _ => return,
     };
     let loaded = with_state(|st| st.user_tabs.contains_key(&(id.clone(), tab))).unwrap_or(true);
+    // Someone else's favorite worlds: VRChat only shows their public favorite groups, which
+    // come with the profile page.
+    let is_me = with_state(|st| st.me.as_ref().is_some_and(|m| m.id == id)).unwrap_or(false);
+    if tab == 4 && !is_me {
+        with_state(|st| {
+            let items = st
+                .public_profiles
+                .get(&id)
+                .map(|p| {
+                    p.world_favorite_lists
+                        .iter()
+                        .map(|l| vrclc_core::account::TabItem {
+                            id: l.id.clone(),
+                            name: l.name.clone(),
+                            detail: format!("{} worlds · public favorite group", l.count),
+                            picture_url: l.thumbnails.first().cloned().unwrap_or_default(),
+                            ..Default::default()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            st.user_tabs.insert((id.clone(), tab), Ok(items));
+        });
+        return;
+    }
     if !loaded {
         send(Command::LoadUserTab { user_id: id, tab: kind });
     }
@@ -856,10 +893,18 @@ fn tabs_for(nav: &Nav) -> (Vec<&'static str>, Vec<i32>) {
             if me {
                 (vec!["Profile", "Info", "Groups", "Worlds", "Favorite Worlds", "Avatars", "Activity", "JSON"], vec![OVERVIEW, 0, 2, 3, 4, 5, 6, 7])
             } else {
-                (
-                    vec!["Profile", "Info", "Mutual Friends", "Groups", "Worlds", "Favorite Worlds", "Avatars", "Activity", "JSON"],
-                    vec![OVERVIEW, 0, 1, 2, 3, 4, 5, 6, 7],
-                )
+                // VRChat doesn't show other people's avatars or private favorites, so those
+                // tabs appear only when there's something public (item 3).
+                let public_favs = with_state(|st| st.public_profiles.get(id).is_some_and(|p| !p.world_favorite_lists.is_empty())).unwrap_or(false);
+                let mut names = vec!["Profile", "Info", "Mutual Friends", "Groups", "Worlds"];
+                let mut ids = vec![OVERVIEW, 0, 1, 2, 3];
+                if public_favs {
+                    names.push("Favorite Worlds");
+                    ids.push(4);
+                }
+                names.extend(["Activity", "JSON"]);
+                ids.extend([6, 7]);
+                (names, ids)
             }
         }
         Nav::World { .. } => (vec!["World", "Instances", "JSON"], vec![OVERVIEW, 0, 7]),
@@ -1352,8 +1397,11 @@ fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> ProfileView {
 /// Your own profile's editable values (UI-OWN-01).
 fn own_fields(st: &UiState, is_me: bool) -> ProfileView {
     let Some(me) = st.me.as_ref().filter(|_| is_me) else { return ProfileView::default() };
-    let link = |i: usize| SharedString::from(me.bio_links.get(i).cloned().unwrap_or_default());
-    let langs: Vec<&str> = me.tags.iter().filter_map(|t| t.strip_prefix("language_")).collect();
+    // Bio, links and languages live on the profile page now, not the user record.
+    let page = st.public_profiles.get(&me.id);
+    let bio_links = page.map(|p| p.bio_links.clone()).unwrap_or_else(|| me.bio_links.clone());
+    let link = |i: usize| SharedString::from(bio_links.get(i).cloned().unwrap_or_default());
+    let langs: Vec<String> = page.map(|p| p.language_codes()).unwrap_or_else(|| me.tags.iter().filter_map(|t| t.strip_prefix("language_").map(str::to_string)).collect());
     let home = Location::parse(&me.home_location)
         .map(|l| l.world_id)
         .or_else(|| me.home_location.starts_with("wrld_").then(|| me.home_location.clone()))
@@ -1364,8 +1412,8 @@ fn own_fields(st: &UiState, is_me: bool) -> ProfileView {
         own_booping: me.is_booping_enabled,
         own_mutuals: !me.has_shared_connections_opt_out,
         own_discord: !me.has_discord_friends_opt_out,
-        edit_pronouns: me.pronouns.clone().into(),
-        edit_bio: me.bio.clone().into(),
+        edit_pronouns: page.map(|p| p.pronouns.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| me.pronouns.clone()).into(),
+        edit_bio: page.map(|p| p.bio.clone()).unwrap_or_else(|| me.bio.clone()).into(),
         edit_link1: link(0),
         edit_link2: link(1),
         edit_link3: link(2),
@@ -1375,13 +1423,6 @@ fn own_fields(st: &UiState, is_me: bool) -> ProfileView {
     }
 }
 
-/// The tags to send when changing your languages: your other own tags kept, system tags
-/// left to VRChat.
-fn tags_with_languages(current: &[String], codes: &[String]) -> Vec<String> {
-    let mut tags: Vec<String> = current.iter().filter(|t| !t.starts_with("system_") && !t.starts_with("admin_") && !t.starts_with("language_")).cloned().collect();
-    tags.extend(codes.iter().map(|c| format!("language_{c}")));
-    tags
-}
 
 fn megabytes(bytes: u64) -> String {
     format!("{:.2} MB", bytes as f64 / 1_048_576.0)
@@ -1737,13 +1778,6 @@ mod tests {
         assert_eq!(span(65), "1 hour, 5 mins");
         assert_eq!(span(60 * 24 * 3 + 120), "3 days, 2 hours");
         assert_eq!(span(525_600 + 43_200 * 9), "1 year, 9 months");
-    }
-
-    #[test]
-    fn language_tags_keep_other_tags() {
-        let current = vec!["system_trust_known".to_string(), "language_eng".to_string(), "show_social_rank".to_string()];
-        let tags = tags_with_languages(&current, &["jpn".to_string(), "deu".to_string()]);
-        assert_eq!(tags, ["show_social_rank", "language_jpn", "language_deu"]);
     }
 
     #[test]

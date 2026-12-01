@@ -102,6 +102,8 @@ pub(crate) struct UiState {
     pub(crate) moderations: Vec<vrclc_core::api::PlayerModeration>,
     /// Profiles fetched for tables (players who aren't friends, missing entries).
     pub(crate) user_cache: HashMap<String, LimitedUser>,
+    /// Profile pages (bio, links, languages, public favorite lists) by user ID.
+    pub(crate) public_profiles: HashMap<String, vrclc_core::api::PublicProfile>,
     pub(crate) user_cache_requested: std::collections::HashSet<String>,
     pub(crate) mutual_counts: HashMap<String, usize>,
     /// Live instance details by location.
@@ -198,6 +200,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         group_results: Vec::new(),
         moderations: Vec::new(),
         user_cache: HashMap::new(),
+        public_profiles: HashMap::new(),
         user_cache_requested: Default::default(),
         mutual_counts: HashMap::new(),
         instance_infos: HashMap::new(),
@@ -948,6 +951,10 @@ fn apply_update(ui: &MainWindow, update: Update) {
         Update::Json { id, json } => {
             with_state(|st| st.json.insert(id, json));
             crate::details_ui::refresh(ui);
+        }
+        Update::PublicProfile { user_id, profile } => {
+            with_state(|st| st.public_profiles.insert(user_id, *profile));
+            crate::details_ui::refresh_soon(ui);
         }
         Update::Represented { user_id, group } => {
             with_state(|st| st.represented.insert(user_id, group));
