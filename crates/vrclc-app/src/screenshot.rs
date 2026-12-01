@@ -230,6 +230,15 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             overlap: ModelRc::new(VecModel::from(overlap)),
             overlap_text: "Peak overlap: Sunday, 22:00–23:00".into(),
             overlap_pct: 0.26,
+            is_me: args.iter().any(|a| a == "--me"),
+            own_cloning: true,
+            own_booping: true,
+            own_mutuals: true,
+            edit_pronouns: "they/them".into(),
+            edit_bio: "Made-up profile text for the screenshot.".into(),
+            edit_link1: "https://example.com/my-page".into(),
+            edit_languages: "eng jpn".into(),
+            home_world: "Example Cabin".into(),
             ..Default::default()
         });
     }

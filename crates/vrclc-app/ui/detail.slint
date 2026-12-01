@@ -4,7 +4,7 @@
 import { ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Check, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, TextField, Tooltip } from "kit.slint";
+import { Card, Check, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, Switch, TextField, Tooltip } from "kit.slint";
 import { AvatarView, Chip, GroupView, InfoPair, InstanceRow, JsonRow, ProfileView, RichList, RichRow, StatusDot, Tile, WorldView } from "common.slint";
 
 // ------------------------------------------------------------------ building blocks
@@ -459,15 +459,40 @@ component PersonLeft inherits VerticalLayout {
                         }
                     }
                 }
-                if root.p.own.length > 0: VerticalLayout {
-                    spacing: 6px;
+                if root.p.is-me: VerticalLayout {
+                    spacing: 8px;
                     padding-top: 4px;
                     Rectangle {
                         height: 1px;
                         background: Theme.border;
                     }
-                    Pairs {
-                        pairs: root.p.own;
+                    Switch {
+                        text: "Avatar cloning";
+                        checked: root.p.own-cloning;
+                        toggled(on) => {
+                            Details.own-toggle(0, on);
+                        }
+                    }
+                    Switch {
+                        text: "Booping";
+                        checked: root.p.own-booping;
+                        toggled(on) => {
+                            Details.own-toggle(1, on);
+                        }
+                    }
+                    Switch {
+                        text: "Show mutual friends";
+                        checked: root.p.own-mutuals;
+                        toggled(on) => {
+                            Details.own-toggle(2, on);
+                        }
+                    }
+                    Switch {
+                        text: "Show Discord connections";
+                        checked: root.p.own-discord;
+                        toggled(on) => {
+                            Details.own-toggle(3, on);
+                        }
                     }
                 }
             }
@@ -573,6 +598,10 @@ component PersonLeft inherits VerticalLayout {
 
 component PersonInfo inherits VerticalLayout {
     in property <ProfileView> p;
+    // Link fields as edited (they start from the profile).
+    property <string> link1: root.p.edit-link1;
+    property <string> link2: root.p.edit-link2;
+    property <string> link3: root.p.edit-link3;
     in property <[string]> invite-messages;
     in property <[string]> request-messages;
     callback join();
@@ -682,6 +711,107 @@ component PersonInfo inherits VerticalLayout {
             }
         }
     }
+    if root.p.is-me: Card {
+        title: "EDIT PROFILE";
+        Text {
+            text: "Saved to VRChat; others see it on your profile. The game may show changes after a world change.";
+            color: Theme.text-faint;
+            font-size: 11.5px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Pronouns";
+                width: 90px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+            pronouns := TextField {
+                text: root.p.edit-pronouns;
+                placeholder: "e.g. they/them";
+                horizontal-stretch: 1;
+            }
+        }
+        Text {
+            text: "Bio";
+            color: Theme.text-dim;
+        }
+        bio := TextEdit {
+            text: root.p.edit-bio;
+            height: 110px;
+            wrap: word-wrap;
+        }
+        for i in 3: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Link " + (i + 1);
+                width: 90px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+            TextField {
+                text: i == 0 ? root.p.edit-link1 : i == 1 ? root.p.edit-link2 : root.p.edit-link3;
+                placeholder: "https://…";
+                horizontal-stretch: 1;
+                edited(t) => {
+                    if i == 0 {
+                        root.link1 = t;
+                    } else if i == 1 {
+                        root.link2 = t;
+                    } else {
+                        root.link3 = t;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Languages";
+                width: 90px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+            langs := TextField {
+                text: root.p.edit-languages;
+                placeholder: "Three-letter codes, e.g. eng jpn";
+                horizontal-stretch: 1;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Home world";
+                width: 90px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.p.home-world == "" ? "—" : root.p.home-world;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            KButton {
+                text: "Use the world I'm in";
+                clicked => {
+                    Details.own-home-here();
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            KButton {
+                text: "Save profile";
+                primary: true;
+                clicked => {
+                    Details.own-save(pronouns.text, bio.text, root.link1 + "\n" + root.link2 + "\n" + root.link3, langs.text);
+                }
+            }
+        }
+    }
     if !root.p.is-friend && !root.p.is-me: HorizontalLayout {
         alignment: start;
         KButton {
@@ -697,6 +827,7 @@ component PersonInfo inherits VerticalLayout {
         VerticalLayout {
             horizontal-stretch: 3;
             spacing: 10px;
+            alignment: start;
             Card {
                 title: "BIO";
                 Text {
@@ -1234,6 +1365,11 @@ export global Details {
     callback json-save();
     // 0 popup, 1 docked left, 2 docked right
     in-out property <int> dock;
+    // Your own profile (UI-OWN-01): 0 cloning, 1 booping, 2 mutual friends, 3 Discord
+    callback own-toggle(int, bool);
+    // pronouns, bio, links (one per line), languages (codes)
+    callback own-save(string, string, string, string);
+    callback own-home-here();
     // The "…" menu
     in-out property <bool> menu-open;
     in-out property <[string]> menu-items;

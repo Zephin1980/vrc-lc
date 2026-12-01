@@ -44,6 +44,12 @@ pub struct CurrentUser {
     pub bio_links: Vec<String>,
     pub home_location: String,
     pub date_joined: String,
+    pub is_booping_enabled: bool,
+    /// Hides which friends you share with others ("Show mutual friends" off).
+    pub has_shared_connections_opt_out: bool,
+    /// Hides your Discord connections.
+    pub has_discord_friends_opt_out: bool,
+    pub tags: Vec<String>,
     /// User IDs of every friend.
     pub friends: Vec<String>,
     pub online_friends: Vec<String>,

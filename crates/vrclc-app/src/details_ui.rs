@@ -584,6 +584,51 @@ pub fn connect(ui: &MainWindow) {
             send(cmd);
         }
     });
+    // Your own profile
+    d.on_own_toggle(|which, on| {
+        let (key, value) = match which {
+            0 => ("allowAvatarCopying", on),
+            1 => ("isBoopingEnabled", on),
+            2 => ("hasSharedConnectionsOptOut", !on),
+            _ => ("hasDiscordFriendsOptOut", !on),
+        };
+        send(Command::UpdateProfile { changes: serde_json::json!({ key: value }) });
+    });
+    let weak = ui.as_weak();
+    d.on_own_save(move |pronouns, bio, links, languages| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(me) = with_state(|st| st.me.clone()).flatten() else { return };
+        let mut changes = serde_json::Map::new();
+        if pronouns.trim() != me.pronouns {
+            changes.insert("pronouns".into(), pronouns.trim().into());
+        }
+        if bio.as_str() != me.bio {
+            changes.insert("bio".into(), bio.as_str().into());
+        }
+        let links: Vec<String> = links.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        if links != me.bio_links {
+            changes.insert("bioLinks".into(), links.into());
+        }
+        let codes: Vec<String> = languages.split([' ', ',']).map(|c| c.trim().to_lowercase()).filter(|c| c.len() == 3 && c.chars().all(|ch| ch.is_ascii_lowercase())).collect();
+        let current: Vec<String> = me.tags.iter().filter_map(|t| t.strip_prefix("language_").map(str::to_string)).collect();
+        if codes != current {
+            changes.insert("tags".into(), tags_with_languages(&me.tags, &codes).into());
+        }
+        if changes.is_empty() {
+            toast(&ui, "Nothing changed.");
+            return;
+        }
+        send(Command::UpdateProfile { changes: serde_json::Value::Object(changes) });
+    });
+    let weak = ui.as_weak();
+    d.on_own_home_here(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let here = with_state(|st| st.my_location.borrow().clone()).flatten().and_then(|l| Location::parse(&l)).map(|l| l.world_id);
+        match here {
+            Some(world_id) => send(Command::UpdateProfile { changes: serde_json::json!({ "homeLocation": world_id }) }),
+            None => toast(&ui, "VRC-LC doesn't know which world you're in yet."),
+        }
+    });
     // "…" menu and confirmations
     let weak = ui.as_weak();
     d.on_more(move || {
@@ -1292,8 +1337,42 @@ fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> ProfileView {
         daily_avg: daily_avg.into(),
         top_worlds: ModelRc::new(VecModel::from(top_worlds)),
         top_rows,
+        ..own_fields(st, is_me)
+    }
+}
+
+/// Your own profile's editable values (UI-OWN-01).
+fn own_fields(st: &UiState, is_me: bool) -> ProfileView {
+    let Some(me) = st.me.as_ref().filter(|_| is_me) else { return ProfileView::default() };
+    let link = |i: usize| SharedString::from(me.bio_links.get(i).cloned().unwrap_or_default());
+    let langs: Vec<&str> = me.tags.iter().filter_map(|t| t.strip_prefix("language_")).collect();
+    let home = Location::parse(&me.home_location)
+        .map(|l| l.world_id)
+        .or_else(|| me.home_location.starts_with("wrld_").then(|| me.home_location.clone()))
+        .map(|id| st.world_briefs.get(&id).map(|w| w.name.clone()).unwrap_or(id))
+        .unwrap_or_default();
+    ProfileView {
+        own_cloning: me.allow_avatar_copying,
+        own_booping: me.is_booping_enabled,
+        own_mutuals: !me.has_shared_connections_opt_out,
+        own_discord: !me.has_discord_friends_opt_out,
+        edit_pronouns: me.pronouns.clone().into(),
+        edit_bio: me.bio.clone().into(),
+        edit_link1: link(0),
+        edit_link2: link(1),
+        edit_link3: link(2),
+        edit_languages: langs.join(" ").into(),
+        home_world: home.into(),
         ..Default::default()
     }
+}
+
+/// The tags to send when changing your languages: your other own tags kept, system tags
+/// left to VRChat.
+fn tags_with_languages(current: &[String], codes: &[String]) -> Vec<String> {
+    let mut tags: Vec<String> = current.iter().filter(|t| !t.starts_with("system_") && !t.starts_with("admin_") && !t.starts_with("language_")).cloned().collect();
+    tags.extend(codes.iter().map(|c| format!("language_{c}")));
+    tags
 }
 
 fn megabytes(bytes: u64) -> String {
@@ -1649,6 +1728,13 @@ mod tests {
         assert_eq!(span(65), "1 hour, 5 mins");
         assert_eq!(span(60 * 24 * 3 + 120), "3 days, 2 hours");
         assert_eq!(span(525_600 + 43_200 * 9), "1 year, 9 months");
+    }
+
+    #[test]
+    fn language_tags_keep_other_tags() {
+        let current = vec!["system_trust_known".to_string(), "language_eng".to_string(), "show_social_rank".to_string()];
+        let tags = tags_with_languages(&current, &["jpn".to_string(), "deu".to_string()]);
+        assert_eq!(tags, ["show_social_rank", "language_jpn", "language_deu"]);
     }
 
     #[test]

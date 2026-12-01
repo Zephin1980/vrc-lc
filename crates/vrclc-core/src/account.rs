@@ -54,6 +54,8 @@ pub enum Command {
     LoadInstanceInfo { location: String },
     /// Removes a friend (asked for after a confirmation).
     Unfriend { user_id: String },
+    /// Changes your own profile; `changes` uses VRChat's field names.
+    UpdateProfile { changes: serde_json::Value },
     /// Removes several friends, one at a time (after the two-step confirmation).
     BulkUnfriend { user_ids: Vec<String> },
     SearchGroups { query: String },
@@ -739,6 +741,19 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             send(Update::Done(if failed == 0 { format!("Removed {total} friends.") } else { format!("Removed {} friends; {failed} couldn't be removed.", total - failed) }));
             refresh_friends(st, send).await;
+        }
+        Command::UpdateProfile { changes } => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            crate::applog::info(&format!("profile update: {}", changes.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()));
+            match st.api.update_me(&me, &changes).await {
+                Ok(user) => {
+                    let user = Box::new(user);
+                    st.me = Some(user.clone());
+                    send(Update::Me(user));
+                    send(Update::Done("Profile saved.".into()));
+                }
+                Err(e) => report(st, e, "Couldn't save your profile", send).await,
+            }
         }
         Command::SearchGroups { query } => match st.api.search_groups(query.trim(), 50).await {
             Ok(groups) => send(Update::GroupResults { query, groups }),

@@ -216,6 +216,13 @@ impl ApiClient {
         Ok(())
     }
 
+    /// Changes fields of your own profile (UI-OWN-01). `changes` holds only what changes,
+    /// with VRChat's field names (`bio`, `pronouns`, `isBoopingEnabled`…).
+    pub async fn update_me(&self, my_id: &str, changes: &serde_json::Value) -> ApiResult<super::CurrentUser> {
+        let path = format!("users/{}", enc(my_id));
+        decode(self.send(|| self.request(Method::PUT, &path).json(changes)).await?).await
+    }
+
     /// Removes someone from your friends list.
     pub async fn unfriend(&self, user_id: &str) -> ApiResult<()> {
         self.send(|| self.request(Method::DELETE, &format!("auth/user/friends/{}", enc(user_id)))).await?;
