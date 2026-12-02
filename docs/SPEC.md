@@ -123,7 +123,7 @@ VR (wrist panel > Settings) and changes either way are saved and shown in the ot
 - The wrist panel sits on top of the wrist by default (relative to the left controller,
   mirrored for the right) and draws above other apps' overlays (sort order 100).
 - Your other hand presses its buttons: touch the panel (within 1.5 cm) or point at it from
-  up to 35 cm and pull the trigger. Haptic buzz on each press. A beam shows from that hand
+  up to 35 cm and pull the trigger. Haptic buzz on each press. Pointing uses the hand's SteamVR aim ("tip") pose, falling back to the device pose. A beam shows from that hand
   while it aims toward the panel from within 60 cm (dim until it hits, ending where it hits),
   with a dot where it lands. Beam and dot are separate overlays (sort 99 / 101) placed every
   frame, so pointing never re-uploads the panel's picture (that caused flashing).

@@ -42,6 +42,7 @@ pub struct Vr {
 /// Handles for VRC-LC's input actions (see `setup_input`).
 pub struct Actions {
     set: sys::VRActionSetHandle_t,
+    aim: sys::VRActionHandle_t,
     grab: sys::VRActionHandle_t,
     press: sys::VRActionHandle_t,
     haptic: sys::VRActionHandle_t,
@@ -51,7 +52,7 @@ pub struct Actions {
 /// Where a ray met an overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hit {
-    /// From the overlay's top-left, 0..1.
+    /// From the overlay's top-left, 0..1 (OpenVR counts v from the bottom; flipped here).
     pub u: f32,
     pub v: f32,
     /// Metres along the ray.
@@ -141,6 +142,7 @@ impl Vr {
             };
             Ok(Actions {
                 set,
+                aim: action("/actions/main/in/aim")?,
                 grab: action("/actions/main/in/grab")?,
                 press: action("/actions/main/in/press")?,
                 haptic: action("/actions/main/out/haptic")?,
@@ -165,6 +167,18 @@ impl Vr {
             };
             let hand = |i: usize| Buttons { grab: state(actions.grab, actions.hands[i]), press: state(actions.press, actions.hands[i]) };
             [hand(0), hand(1)]
+        }
+    }
+
+    /// Where a hand points from (its "tip" pose: the controller's nose, or the hand's aim when
+    /// hand tracking), in the standing play space. `None` if that hand has no pointing pose.
+    pub fn aim_pose(&self, actions: &Actions, hand: usize) -> Option<Transform> {
+        let f = self.input()?.GetPoseActionDataForNextFrame?;
+        // SAFETY: plain C struct of the size passed.
+        unsafe {
+            let mut d: sys::InputPoseActionData_t = std::mem::zeroed();
+            let err = f(actions.aim, sys::ETrackingUniverseOrigin_TrackingUniverseStanding, &mut d, std::mem::size_of::<sys::InputPoseActionData_t>() as u32, actions.hands[hand]);
+            (err == sys::EVRInputError_VRInputError_None && d.bActive && d.pose.bPoseIsValid).then_some(d.pose.mDeviceToAbsoluteTracking.m)
         }
     }
 
@@ -279,7 +293,7 @@ impl Overlay<'_> {
         // SAFETY: both structs are read/written during the call.
         unsafe { f(self.handle, &mut params, &mut out) }.then_some(Hit {
             u: out.vUVs.v[0],
-            v: out.vUVs.v[1],
+            v: 1.0 - out.vUVs.v[1],
             distance: out.fDistance,
             point: out.vPoint.v,
             normal: out.vNormal.v,

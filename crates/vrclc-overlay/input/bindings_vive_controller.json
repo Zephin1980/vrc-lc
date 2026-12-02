@@ -52,6 +52,16 @@
           "output": "/actions/main/out/haptic",
           "path": "/user/hand/right/output/haptic"
         }
+      ],
+      "poses": [
+        {
+          "output": "/actions/main/in/aim",
+          "path": "/user/hand/left/pose/tip"
+        },
+        {
+          "output": "/actions/main/in/aim",
+          "path": "/user/hand/right/pose/tip"
+        }
       ]
     }
   }

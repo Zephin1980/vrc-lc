@@ -393,6 +393,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let poses = vr.poses();
             let buttons = vr.buttons(actions);
             let hand_pose = |i: usize| vr.hand_device(i == 0).and_then(|d| poses.get(d as usize).copied().flatten());
+            // Pointing uses the hand's aim pose; the raw device pose points off at an angle.
+            let aim_pose = |i: usize| vr.aim_pose(actions, i).or_else(|| hand_pose(i));
             let wrist = attached_to.and_then(|d| poses.get(d as usize).copied().flatten());
             let head = poses.first().copied().flatten();
             let other = if wrist_left { 1 } else { 0 };
@@ -401,7 +403,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // overlays of their own, so pointing never redraws the panel.
             let mut aim: Option<(Transform, Option<vr::Hit>)> = None;
             if held.is_none() {
-                if let (Some(c), Some(w)) = (hand_pose(other), wrist) {
+                if let (Some(c), Some(w)) = (aim_pose(other), wrist) {
                     let (from, dir) = (pose::position(&c), pose::forward(&c));
                     let hit = panel.hit(from, dir).filter(|h| h.distance <= POINT_REACH);
                     // Show the beam when aiming roughly at the panel from nearby, before it hits.
