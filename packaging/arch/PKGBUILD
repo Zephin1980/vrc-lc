@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc="VR Chat Linux Companion: friends, instance history and a SteamVR overlay for VRChat"
 arch=('x86_64')
 url="https://github.com/Zephin1980/vrc-lc"
-license=('LicenseRef-unlicensed')
+license=('GPL-3.0-or-later')
 # The window toolkit loads Wayland/X11, xkbcommon and OpenGL at run time.
 depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'expat' 'zlib' 'bzip2' 'libpng' 'brotli'
          'libxkbcommon' 'wayland' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libglvnd'

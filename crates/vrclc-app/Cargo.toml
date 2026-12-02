@@ -2,6 +2,7 @@
 name = "vrc-lc"
 version = "0.1.0-alpha.1"
 edition = "2024"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
