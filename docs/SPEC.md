@@ -129,12 +129,15 @@ VR (wrist panel > Settings) and changes either way are saved and shown in the ot
   frame, so pointing never re-uploads the panel's picture (that caused flashing).
 - Home view: world, clock, feed, buttons Move and Settings. Settings view: the output and
   type switches, and a 3x3 grid for where pop-ups appear. Move view: instructions + Done.
-- Move mode (from the panel or Settings > VR overlay "Move them in VR"): the panel and a
-  sample pop-up are highlighted; hold the grip with a hand within 12 cm of one, move it, let
-  go. The panel stays attached to the wrist at the new spot (`overlay.panel_pose`); the
-  pop-up stays fixed in your view (`overlay.toast_pose`, spot becomes Custom). "Put the panel
-  back on the wrist" clears the panel pose.
-- Pop-up position: 9 presets (default bottom centre), or Custom; chosen in Settings or VR.
+- Presses: one per 350 ms at most (trigger bounce, or a touch and a pull together, count
+  once), at where you pointed ~90 ms before the press (pulling a trigger tips the controller).
+- Move mode (from the panel or Settings > VR overlay "Move the panel in VR"): the panel is
+  highlighted; hold the grip with your other hand within 12 cm of it, move it, let go. It
+  stays attached to the wrist at the new spot (`overlay.panel_pose`). "Put the panel back on
+  the wrist" clears the panel pose.
+- Pop-up position: 9 presets (default bottom centre), chosen in Settings or VR; picking one
+  in VR shows a sample pop-up there for 3 s. Pop-ups can't be dragged (too far away to
+  reach); an old saved "custom" spot reads as bottom centre.
 - Input uses SteamVR Input with an action manifest (grab = grip, press = trigger, haptic)
   and default bindings for Index, Touch, Vive and HP controllers, written to
   ~/.cache/vrc-lc/openvr-input. The app and overlay talk both ways: app→overlay on stdin

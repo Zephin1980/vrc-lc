@@ -41,6 +41,10 @@ const POKE: f32 = 0.015;
 /// The beam shows while you aim at the panel from this close, and is this long until it hits.
 const AIM_REACH: f32 = 0.6;
 const BEAM_LENGTH: f32 = 0.3;
+/// A press uses where you pointed up to this long before it.
+const PRESS_LOOKBACK: Duration = Duration::from_millis(90);
+/// Presses closer together than this count once.
+const PRESS_GAP: Duration = Duration::from_millis(350);
 /// The wrist panel's default spot, relative to the left controller: lying along the top of
 /// the forearm, tilted toward you, just behind the wrist.
 fn default_panel() -> Transform {
@@ -158,14 +162,8 @@ fn panel_pose(o: &OverlaySettings) -> Transform {
 
 /// Where pop-ups go, relative to the headset.
 fn toast_pose(o: &OverlaySettings) -> Transform {
-    match (o.toast_spot.offset(), o.toast_pose) {
-        (Some((x, y, z)), _) => pose::facing_origin(x, y, z),
-        (None, Some(custom)) => custom,
-        (None, None) => {
-            let (x, y, z) = ToastSpot::Bottom.offset().expect("a preset");
-            pose::facing_origin(x, y, z)
-        }
-    }
+    let (x, y, z) = o.toast_spot.offset();
+    pose::facing_origin(x, y, z)
 }
 
 /// Tells the app something changed here.
@@ -229,12 +227,11 @@ fn dot_pixels() -> (Vec<u8>, (u32, u32)) {
     (px, (n, n))
 }
 
-/// What a hand is holding in move mode.
+/// The panel held in move mode: by which hand, and its pose relative to that controller.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Held {
-    /// The panel, with its pose relative to the grabbing controller.
-    Panel { hand: usize, offset: Transform },
-    Toast { hand: usize, offset: Transform },
+struct Held {
+    hand: usize,
+    offset: Transform,
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -264,7 +261,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     dot.set_width(0.012)?;
     let (mut beam_shown, mut dot_shown) = (false, false);
     let panel_height = PANEL_WIDTH * PANEL.1 as f32 / PANEL.0 as f32;
-    let toast_height = TOAST_WIDTH * TOAST.1 as f32 / TOAST.0 as f32;
 
     // Buttons and grabbing need SteamVR Input; without it the overlay still shows.
     let actions = match write_input_files().map_err(|e| e.to_string()).and_then(|p| vr.setup_input(&p).map_err(|e| e.to_string())) {
@@ -302,20 +298,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Touching the panel last frame (a touch clicks once, when it starts).
     let mut was_touching = false;
 
-    // Placement mode: show the sample pop-up and highlight both.
-    let set_move_mode = |on: bool, state: &mut PanelState, toast_until: &mut Option<Instant>| -> Result<(), vr::VrError> {
+    // Placement mode: the panel is highlighted and can be grabbed.
+    let set_move_mode = |on: bool, state: &mut PanelState, _toast_until: &mut Option<Instant>| -> Result<(), vr::VrError> {
         state.view = if on { View::Move } else { View::Home };
         state.highlight = on;
-        if on {
-            let mut px = renderer.toast("Pop-ups appear here", "Grab me to move me", true);
-            toast.set_pixels(&mut px, TOAST.0, TOAST.1)?;
-            toast.show(true)?;
-            *toast_until = None;
-        } else {
-            toast.show(false)?;
-        }
         Ok(())
     };
+    // Picking a spot shows a sample pop-up there for a moment.
+    let preview_toast = |toast_until: &mut Option<Instant>| -> Result<(), vr::VrError> {
+        let mut px = renderer.toast("Pop-ups appear here", "", false);
+        toast.set_pixels(&mut px, TOAST.0, TOAST.1)?;
+        toast.show(true)?;
+        *toast_until = Some(Instant::now() + Duration::from_secs(3));
+        Ok(())
+    };
+    // Presses: when the last one was (to ignore bounces and touch + trigger together), and
+    // where you pointed lately (pulling a trigger tips the controller, so a press uses where
+    // you were pointing a moment before).
+    let mut last_press = Instant::now() - Duration::from_secs(1);
+    let mut recent_aim: std::collections::VecDeque<(Instant, (f32, f32))> = Default::default();
 
     loop {
         loop {
@@ -414,26 +415,34 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if hit.is_some() || (facing && dist <= AIM_REACH) {
                         aim = Some((c, hit));
                     }
+                    let now = Instant::now();
                     if let Some(h) = hit {
-                        let at = (h.u * PANEL.0 as f32, h.v * PANEL.1 as f32);
-                        let pulled = buttons[other].press && !last_buttons[other].press;
-                        let touching = h.distance <= POKE;
-                        let poked = touching && !was_touching;
-                        was_touching = touching;
-                        if pulled || poked {
+                        recent_aim.push_back((now, (h.u * PANEL.0 as f32, h.v * PANEL.1 as f32)));
+                    }
+                    while recent_aim.front().is_some_and(|(t, _)| now.duration_since(*t) > PRESS_LOOKBACK) {
+                        recent_aim.pop_front();
+                    }
+                    let pulled = buttons[other].press && !last_buttons[other].press;
+                    let touching = hit.is_some_and(|h| h.distance <= POKE);
+                    let poked = touching && !was_touching;
+                    was_touching = touching;
+                    // The oldest spot within the look-back: where you aimed before the pull.
+                    let at = recent_aim.front().map(|(_, at)| *at);
+                    if let (true, Some(at)) = (pulled || poked, at) {
+                        if now.duration_since(last_press) >= PRESS_GAP {
+                            last_press = now;
                             vr.buzz(actions, other);
                             for a in renderer.click(&state, at.0, at.1) {
                                 handle_action(&a, &mut state, &mut overlay, &mut notes, &mut toast_until, &set_move_mode)?;
                                 if a.starts_with("spot:") {
                                     toast_rel = toast_pose(&overlay);
                                     toast.attach(0, toast_rel)?;
+                                    preview_toast(&mut toast_until)?;
                                 }
                             }
                             panel.show(overlay.panel || state.view == View::Move)?;
                             dirty = true;
                         }
-                    } else {
-                        was_touching = false;
                     }
                 }
             }
@@ -496,15 +505,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(w) = wrist {
                                 let abs = pose::mul(&w, &panel_rel);
                                 if near(&abs, panel_height, PANEL_WIDTH) {
-                                    held = Some(Held::Panel { hand: h, offset: pose::mul(&pose::inverse(&c), &abs) });
-                                }
-                            }
-                        }
-                        if held.is_none() {
-                            if let Some(hd) = head {
-                                let abs = pose::mul(&hd, &toast_rel);
-                                if near(&abs, toast_height, TOAST_WIDTH) {
-                                    held = Some(Held::Toast { hand: h, offset: pose::mul(&pose::inverse(&c), &abs) });
+                                    held = Some(Held { hand: h, offset: pose::mul(&pose::inverse(&c), &abs) });
                                 }
                             }
                         }
@@ -514,36 +515,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                if let Some(h) = held {
-                    let (hand, offset) = match h {
-                        Held::Panel { hand, offset } | Held::Toast { hand, offset } => (hand, offset),
-                    };
-                    if let Some(c) = hand_pose(hand) {
-                        let abs = pose::mul(&c, &offset);
-                        match h {
-                            Held::Panel { .. } => {
-                                if let (Some(w), Some(d)) = (wrist, attached_to) {
-                                    panel_rel = pose::mul(&pose::inverse(&w), &abs);
-                                    panel.attach(d, panel_rel)?;
-                                }
-                            }
-                            Held::Toast { .. } => {
-                                if let Some(hd) = head {
-                                    toast_rel = pose::mul(&pose::inverse(&hd), &abs);
-                                    toast.attach(0, toast_rel)?;
-                                }
-                            }
-                        }
+                if let Some(Held { hand, offset }) = held {
+                    if let (Some(c), Some(w), Some(d)) = (hand_pose(hand), wrist, attached_to) {
+                        panel_rel = pose::mul(&pose::inverse(&w), &pose::mul(&c, &offset));
+                        panel.attach(d, panel_rel)?;
                     }
                     if !buttons[hand].grab {
                         // Let go: keep it there.
-                        match h {
-                            Held::Panel { .. } => overlay.panel_pose = Some(if wrist_left { panel_rel } else { pose::mirror_x(&panel_rel) }),
-                            Held::Toast { .. } => {
-                                overlay.toast_pose = Some(toast_rel);
-                                overlay.toast_spot = ToastSpot::Custom;
-                            }
-                        }
+                        overlay.panel_pose = Some(if wrist_left { panel_rel } else { pose::mirror_x(&panel_rel) });
                         held = None;
                         vr.buzz(actions, hand);
                         report(OverlayEvent::Changed { overlay: overlay.clone(), notifications: notes.clone() });
@@ -634,9 +613,6 @@ mod tests {
 
     #[test]
     fn toast_spots() {
-        let custom = pose::rotate_x_then_move(10.0, 0.1, 0.2, -0.7);
-        let o = OverlaySettings { toast_spot: ToastSpot::Custom, toast_pose: Some(custom), ..Default::default() };
-        assert_eq!(toast_pose(&o), custom);
         let bottom = toast_pose(&OverlaySettings::default());
         assert!((bottom[1][3] + 0.25).abs() < 1e-6);
     }

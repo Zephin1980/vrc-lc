@@ -541,7 +541,7 @@ export component SettingsPage inherits VerticalBox {
             spacing: 8px;
             alignment: start;
             Button {
-                text: root.overlay-adjusting ? "Done moving" : "Move them in VR";
+                text: root.overlay-adjusting ? "Done moving" : "Move the panel in VR";
                 enabled: root.overlay-enabled;
                 clicked => {
                     root.overlay-adjust(!root.overlay-adjusting);
@@ -563,7 +563,7 @@ export component SettingsPage inherits VerticalBox {
             }
         }
         Text {
-            text: "To move the wrist panel or the pop-ups, press Move on the panel (or the button above), then hold the grip on your other hand near either one, move it and let go. Press the panel's buttons by touching them with your other hand, or by pointing at them and pulling the trigger.";
+            text: "To move the wrist panel, press Move on the panel (or the button above), then hold the grip on your other hand near it, move it and let go. Pick where pop-ups appear above, or in the panel's settings. Press the panel's buttons by touching them with your other hand, or by pointing at them and pulling the trigger.";
             wrap: word-wrap;
             opacity: 0.7;
             font-size: 12px;

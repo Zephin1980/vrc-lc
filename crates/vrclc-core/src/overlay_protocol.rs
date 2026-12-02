@@ -9,7 +9,8 @@ use crate::settings::NotificationSettings;
 /// A 3x4 row-major pose (rotation and translation in metres), as OpenVR uses.
 pub type Transform = [[f32; 4]; 3];
 
-/// Where pop-ups appear in your view. `Custom` is wherever you dragged one to.
+/// Where pop-ups appear in your view. `Custom` (dragging pop-ups) was dropped; old settings
+/// that still say it are read as Bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToastSpot {
@@ -27,8 +28,8 @@ pub enum ToastSpot {
 }
 
 impl ToastSpot {
-    /// In reading order (a 3x3 grid), then Custom.
-    pub const ALL: [ToastSpot; 10] = [
+    /// In reading order (a 3x3 grid).
+    pub const ALL: [ToastSpot; 9] = [
         ToastSpot::TopLeft,
         ToastSpot::Top,
         ToastSpot::TopRight,
@@ -38,7 +39,6 @@ impl ToastSpot {
         ToastSpot::BottomLeft,
         ToastSpot::Bottom,
         ToastSpot::BottomRight,
-        ToastSpot::Custom,
     ];
 
     pub fn label(self) -> &'static str {
@@ -52,7 +52,7 @@ impl ToastSpot {
             ToastSpot::BottomLeft => "Bottom left",
             ToastSpot::Bottom => "Bottom centre",
             ToastSpot::BottomRight => "Bottom right",
-            ToastSpot::Custom => "Custom (where you dragged it)",
+            ToastSpot::Custom => "Bottom centre",
         }
     }
 
@@ -65,15 +65,12 @@ impl ToastSpot {
     }
 
     /// Where in your view a preset sits, in metres from your eyes (x right, y up, z ahead
-    /// is negative). `None` for Custom.
-    pub fn offset(self) -> Option<(f32, f32, f32)> {
+    /// is negative).
+    pub fn offset(self) -> (f32, f32, f32) {
         let i = self.index();
-        if i >= 9 {
-            return None;
-        }
         let x = [-0.32, 0.0, 0.32][i % 3];
         let y = [0.22, 0.0, -0.25][i / 3];
-        Some((x, y, -0.9))
+        (x, y, -0.9)
     }
 }
 
@@ -150,7 +147,7 @@ pub struct OverlaySettings {
     /// right hand). `None`: the default spot on top of the wrist.
     pub panel_pose: Option<Transform>,
     pub toast_spot: ToastSpot,
-    /// Where you dragged pop-ups to, relative to the headset (used when `toast_spot` is Custom).
+    /// Unused: where pop-ups were dragged to, back when they could be. Kept so old settings load.
     pub toast_pose: Option<Transform>,
 }
 
@@ -192,8 +189,9 @@ mod tests {
         for (i, s) in ToastSpot::ALL.iter().enumerate() {
             assert_eq!(ToastSpot::from_index(i), *s);
         }
-        assert_eq!(ToastSpot::Bottom.offset(), Some((0.0, -0.25, -0.9)));
-        assert_eq!(ToastSpot::Custom.offset(), None);
+        assert_eq!(ToastSpot::Bottom.offset(), (0.0, -0.25, -0.9));
+        assert_eq!(ToastSpot::Custom.offset(), ToastSpot::Bottom.offset());
+        assert_eq!(ToastSpot::Custom.index(), ToastSpot::Bottom.index());
     }
 
     #[test]
