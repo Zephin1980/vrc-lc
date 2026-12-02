@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+resvg = { version = "0.48.1", default-features = false }
 chrono-tz = "0.10"
 ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }

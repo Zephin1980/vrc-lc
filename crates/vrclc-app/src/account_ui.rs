@@ -150,10 +150,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
                 account::run(AccountConfig::default(), store, rx, move |update| {
                     let rules = notify_settings.lock().unwrap().notifications.clone();
                     for notice in notices_for(&update, &rules) {
-                        // Sending talks to D-Bus and can block briefly; keep it off the runtime.
-                        tokio::task::spawn_blocking(move || {
-                            let _ = notify_rust::Notification::new().appname("VRC-LC").summary(&notice.title).body(&notice.body).show();
-                        });
+                        crate::brand::notify(notice.title, notice.body);
                     }
                     let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, update));
                 })
@@ -228,6 +225,16 @@ pub fn update_presence(input: Option<vrclc_core::discord::PresenceInput>) {
     if let Some(settings) = settings {
         send(Command::Presence { input, settings });
     }
+}
+
+/// Your user ID, your friends' IDs and the notification settings, for game-log alerts.
+pub(crate) fn friends_for_alerts() -> Option<(String, std::collections::HashSet<String>, vrclc_core::settings::NotificationSettings)> {
+    with_state(|st| {
+        let me = st.me.as_ref()?.id.clone();
+        let friends = st.friends.iter().map(|f| f.friend.user.id.clone()).collect();
+        Some((me, friends, st.settings.lock().unwrap().notifications.clone()))
+    })
+    .flatten()
 }
 
 pub(crate) fn send(cmd: Command) {

@@ -28,6 +28,10 @@ pub struct NotificationSettings {
     pub friend_online: bool,
     pub friend_offline: bool,
     pub friendship_changes: bool,
+    /// A friend joins or leaves the instance you're in (from the game log). Also shown as
+    /// pop-ups in VR when the overlay's pop-ups are on.
+    pub friend_joined_instance: bool,
+    pub friend_left_instance: bool,
 }
 
 impl Default for NotificationSettings {
@@ -40,6 +44,8 @@ impl Default for NotificationSettings {
             friend_online: false,
             friend_offline: false,
             friendship_changes: true,
+            friend_joined_instance: true,
+            friend_left_instance: true,
         }
     }
 }

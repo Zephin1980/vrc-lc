@@ -26,6 +26,11 @@ export component OverlayView inherits Window {
             spacing: 10px;
             HorizontalLayout {
                 spacing: 16px;
+                Image {
+                    source: @image-url("../../../packaging/vrc-lc.svg");
+                    width: 44px;
+                    height: 44px;
+                }
                 Text {
                     text: root.world;
                     font-size: 32px;
@@ -71,24 +76,33 @@ export component OverlayView inherits Window {
         background: #172440ee;
         border-width: 3px;
         border-color: #6aa0ff;
-        VerticalLayout {
+        HorizontalLayout {
             padding: 24px;
-            spacing: 6px;
-            alignment: center;
-            Text {
-                text: root.toast-title;
-                font-size: 34px;
-                font-weight: 700;
-                color: white;
-                overflow: elide;
-                horizontal-alignment: center;
+            spacing: 20px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("../../../packaging/vrc-lc.svg");
+                    width: 72px;
+                    height: 72px;
+                }
             }
-            if root.toast-body != "": Text {
-                text: root.toast-body;
-                font-size: 26px;
-                color: #ffffffc8;
-                overflow: elide;
-                horizontal-alignment: center;
+            VerticalLayout {
+                spacing: 6px;
+                alignment: center;
+                Text {
+                    text: root.toast-title;
+                    font-size: 34px;
+                    font-weight: 700;
+                    color: white;
+                    overflow: elide;
+                }
+                if root.toast-body != "": Text {
+                    text: root.toast-body;
+                    font-size: 26px;
+                    color: #ffffffc8;
+                    overflow: elide;
+                }
             }
         }
     }

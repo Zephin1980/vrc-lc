@@ -18,6 +18,7 @@ mod pages_ui;
 mod lists;
 mod screenshot;
 mod tray;
+mod brand;
 mod instance;
 mod prefs_ui;
 mod automation_ui;
@@ -169,6 +170,18 @@ impl App {
                     for f in fresh.iter().rev() {
                         overlay_ui::feed(f.time.format("%H:%M").to_string(), describe(&f.event));
                     }
+                    let events: Vec<&Event> = fresh.iter().rev().map(|f| &f.event).collect();
+                    let times: Vec<NaiveDateTime> = fresh.iter().rev().map(|f| f.time).collect();
+                    let world = presence.as_ref().and_then(|p| p.world_name.clone()).unwrap_or_default();
+                    let joined_at = presence.as_ref().map(|p| p.since);
+                    if let Some((me, friends, rules)) = account_ui::friends_for_alerts() {
+                        for (title, body) in friend_alerts(&events, &times, &me, &friends, joined_at, &world, &rules) {
+                            if rules.enabled {
+                                brand::notify(title.clone(), body.clone());
+                            }
+                            overlay_ui::toast(title, body);
+                        }
+                    }
                 }
             }
             *self.overlay_seen.borrow_mut() = Some(key(newest));
@@ -221,6 +234,50 @@ fn short_time(t: NaiveDateTime) -> String {
     } else {
         t.format("%b %-d %H:%M").to_string()
     }
+}
+
+/// How long after you arrive the game is still announcing who was already there.
+const ARRIVAL_WINDOW: chrono::TimeDelta = chrono::TimeDelta::seconds(20);
+
+/// Alerts for friends joining or leaving your instance, from new game-log events (oldest
+/// first, with their times). Friends already there when you arrive come as one "Friends
+/// here" alert; the leave lines the game writes when *you* leave are ignored.
+fn friend_alerts(
+    events: &[&Event],
+    times: &[NaiveDateTime],
+    me: &str,
+    friends: &std::collections::HashSet<String>,
+    joined_at: Option<NaiveDateTime>,
+    world: &str,
+    rules: &vrclc_core::settings::NotificationSettings,
+) -> Vec<(String, String)> {
+    let you_left = events.iter().any(|e| matches!(e, Event::JoiningInstance(_)) || matches!(e, Event::PlayerLeft { user_id, .. } if user_id == me));
+    let mut already_here = Vec::new();
+    let mut alerts = Vec::new();
+    for (event, time) in events.iter().zip(times) {
+        match event {
+            Event::PlayerJoined { name, user_id } if user_id != me && friends.contains(user_id) && rules.friend_joined_instance => {
+                if joined_at.is_some_and(|j| *time <= j + ARRIVAL_WINDOW) {
+                    already_here.push(name.clone());
+                } else {
+                    alerts.push((format!("{name} joined your instance"), world.to_string()));
+                }
+            }
+            Event::PlayerLeft { name, user_id } if user_id != me && friends.contains(user_id) && rules.friend_left_instance && !you_left => {
+                alerts.push((format!("{name} left your instance"), world.to_string()));
+            }
+            _ => {}
+        }
+    }
+    if !already_here.is_empty() {
+        let title = match already_here.len() {
+            1 => format!("{} is here", already_here[0]),
+            n => format!("{n} friends are here"),
+        };
+        let body = if already_here.len() > 1 { already_here.join(", ") } else { world.to_string() };
+        alerts.insert(0, (title, body));
+    }
+    alerts
 }
 
 /// One line of text for the game log.
@@ -329,6 +386,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_notify_friend_online(n.friend_online);
         ui.set_notify_friend_offline(n.friend_offline);
         ui.set_notify_friendship(n.friendship_changes);
+        ui.set_notify_friend_joined(n.friend_joined_instance);
+        ui.set_notify_friend_left(n.friend_left_instance);
     }
     ui.invoke_apply_theme();
     ui.on_theme_changed({
@@ -486,6 +545,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 n.friend_online = ui.get_notify_friend_online();
                 n.friend_offline = ui.get_notify_friend_offline();
                 n.friendship_changes = ui.get_notify_friendship();
+                n.friend_joined_instance = ui.get_notify_friend_joined();
+                n.friend_left_instance = ui.get_notify_friend_left();
             }
             save();
         }
@@ -600,4 +661,58 @@ fn main() -> Result<(), slint::PlatformError> {
     instance::release();
     vrclc_core::applog::info(&format!("VRC-LC stopped ({})", if result.is_ok() { "normally" } else { "event loop error" }));
     result
+}
+
+#[cfg(test)]
+mod friend_alert_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn at(secs: i64) -> NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap().and_hms_opt(20, 0, 0).unwrap() + chrono::TimeDelta::seconds(secs)
+    }
+    fn joined(name: &str, id: &str) -> Event {
+        Event::PlayerJoined { name: name.into(), user_id: id.into() }
+    }
+    fn left(name: &str, id: &str) -> Event {
+        Event::PlayerLeft { name: name.into(), user_id: id.into() }
+    }
+    fn run(events: &[Event], times: &[i64]) -> Vec<(String, String)> {
+        let friends: HashSet<String> = ["usr_a", "usr_b"].iter().map(|s| s.to_string()).collect();
+        let refs: Vec<&Event> = events.iter().collect();
+        let times: Vec<NaiveDateTime> = times.iter().map(|&s| at(s)).collect();
+        friend_alerts(&refs, &times, "usr_me", &friends, Some(at(0)), "Cozy Cabin", &Default::default())
+    }
+
+    #[test]
+    fn friends_joining_and_leaving_later() {
+        let alerts = run(&[joined("Ann", "usr_a"), joined("Stranger", "usr_x"), left("Bea", "usr_b")], &[300, 301, 302]);
+        assert_eq!(
+            alerts,
+            vec![
+                ("Ann joined your instance".to_string(), "Cozy Cabin".to_string()),
+                ("Bea left your instance".to_string(), "Cozy Cabin".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn friends_already_there_come_as_one_alert() {
+        let alerts = run(&[joined("Me", "usr_me"), joined("Ann", "usr_a"), joined("Bea", "usr_b")], &[0, 1, 2]);
+        assert_eq!(alerts, vec![("2 friends are here".to_string(), "Ann, Bea".to_string())]);
+    }
+
+    #[test]
+    fn leaving_yourself_is_quiet() {
+        let alerts = run(&[left("Ann", "usr_a"), left("Me", "usr_me")], &[600, 600]);
+        assert!(alerts.is_empty());
+    }
+
+    #[test]
+    fn settings_turn_them_off() {
+        let friends: HashSet<String> = ["usr_a".to_string()].into();
+        let rules = vrclc_core::settings::NotificationSettings { friend_joined_instance: false, ..Default::default() };
+        let e = joined("Ann", "usr_a");
+        assert!(friend_alerts(&[&e], &[at(300)], "usr_me", &friends, Some(at(0)), "", &rules).is_empty());
+    }
 }

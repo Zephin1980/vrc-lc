@@ -102,6 +102,19 @@ answers VRC-LC; not VRChat's public status page) · Live connection (small activ
 Right side: local time with UTC offset, a second clock (UTC by default; clicking it opens a
 searchable time-zone list, remembered as `window.clock_zone`), zoom level, VRC-LC uptime.
 
+### UI-BAR-05 One icon everywhere
+packaging/vrc-lc.svg (white speech bubble with "LC") is the only app icon: navigation-bar logo,
+window icon, menu entry, tray (pixmaps drawn from the same SVG, built into the program),
+desktop notifications and the VR overlay's wrist panel and pop-ups.
+
+### UI-NOTIFY-02 Friends in your instance
+From the game log while VRChat runs: "<friend> joined your instance" / "<friend> left your
+instance", as desktop notifications (when desktop notifications are on) and VR pop-ups (when
+the overlay's pop-ups are on). Settings: `notifications.friend_joined_instance` /
+`friend_left_instance`, both on by default. Friends already there when you arrive (within
+20 s of your join) come as one "<name> is here" / "N friends are here" alert; the leave lines
+written when you leave or change instance are ignored.
+
 ### UI-BAR-04 One copy at a time
 Settings > Running "Only run one VRC-LC at a time" (on by default; stored inverted as
 `allow_multiple`). The running copy listens on `$XDG_RUNTIME_DIR/vrc-lc.sock`; starting

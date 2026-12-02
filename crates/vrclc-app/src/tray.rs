@@ -25,9 +25,18 @@ impl Tray for AppTray {
         "VRC-LC".into()
     }
 
-    fn icon_name(&self) -> String {
-        // A themed icon every desktop has, until VRC-LC ships its own.
-        "applications-games".into()
+    // No theme icon name: hosts would prefer it, and it may not be installed (AppImage).
+    // The pixmaps are drawn from the same SVG as the app and window icon.
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        [16, 22, 24, 32, 48, 64]
+            .into_iter()
+            .filter_map(|size| {
+                let rgba = crate::brand::rgba(size)?;
+                // The tray wants ARGB32 in network byte order.
+                let data = rgba.chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+                Some(ksni::Icon { width: size as i32, height: size as i32, data })
+            })
+            .collect()
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {

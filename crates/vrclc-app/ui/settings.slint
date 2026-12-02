@@ -45,6 +45,8 @@ export component SettingsPage inherits VerticalBox {
     in-out property <bool> notify-friend-requests;
     in-out property <bool> notify-friend-online;
     in-out property <bool> notify-friend-offline;
+    in-out property <bool> notify-friend-joined;
+    in-out property <bool> notify-friend-left;
     in-out property <bool> notify-friendship;
     callback changed();
     in-out property <int> theme-index;
@@ -503,6 +505,26 @@ export component SettingsPage inherits VerticalBox {
             text: "A friend goes offline";
             enabled: root.notify-enabled;
             checked <=> root.notify-friend-offline;
+            toggled => {
+                root.changed();
+            }
+        }
+        Text {
+            text: "Friends in your instance (also pop up in VR when the overlay's pop-ups are on):";
+            wrap: word-wrap;
+            opacity: 0.7;
+            font-size: 12px;
+        }
+        CheckBox {
+            text: "A friend joins your instance";
+            checked <=> root.notify-friend-joined;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend leaves your instance";
+            checked <=> root.notify-friend-left;
             toggled => {
                 root.changed();
             }

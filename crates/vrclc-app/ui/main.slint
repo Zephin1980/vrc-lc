@@ -182,6 +182,8 @@ export component MainWindow inherits Window {
     in-out property <bool> notify-friend-requests: true;
     in-out property <bool> notify-friend-online;
     in-out property <bool> notify-friend-offline;
+    in-out property <bool> notify-friend-joined: true;
+    in-out property <bool> notify-friend-left: true;
     in-out property <bool> notify-friendship: true;
     callback notifications-changed();
     in-out property <bool> discord-enabled;
@@ -597,6 +599,8 @@ export component MainWindow inherits Window {
                                     notify-friend-requests <=> root.notify-friend-requests;
                                     notify-friend-online <=> root.notify-friend-online;
                                     notify-friend-offline <=> root.notify-friend-offline;
+                                    notify-friend-joined <=> root.notify-friend-joined;
+                                    notify-friend-left <=> root.notify-friend-left;
                                     notify-friendship <=> root.notify-friendship;
                                     changed => {
                                         root.notifications-changed();

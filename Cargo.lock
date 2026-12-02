@@ -6012,6 +6012,7 @@ dependencies = [
  "ksni",
  "notify-rust",
  "png",
+ "resvg",
  "serde_json",
  "slint",
  "slint-build",
