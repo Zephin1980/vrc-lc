@@ -8,6 +8,7 @@ use std::time::Duration;
 use chrono::{Local, NaiveDateTime};
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use vrclc_core::process::vrchat_running;
+use vrclc_core::overlay_protocol::{OverlayEvent, ToastSpot};
 use vrclc_core::{Event, History, InstanceVisit, Recorder, Settings, Theme, find_vrchat};
 
 slint::include_modules!();
@@ -293,6 +294,27 @@ fn describe(event: &Event) -> String {
     }
 }
 
+/// Shows the overlay and notification settings (on start, and after changes made in VR).
+fn show_overlay_settings(ui: &MainWindow, s: &Settings) {
+    let o = &s.overlay;
+    ui.set_overlay_enabled(o.enabled);
+    ui.set_overlay_right_hand(o.hand == vrclc_core::overlay_protocol::Hand::Right);
+    ui.set_overlay_panel(o.panel);
+    ui.set_overlay_toasts(o.toasts);
+    ui.set_overlay_toast_spot(o.toast_spot.index() as i32);
+    ui.set_overlay_panel_moved(o.panel_pose.is_some());
+    let n = &s.notifications;
+    ui.set_notify_enabled(n.enabled);
+    ui.set_notify_invites(n.invites);
+    ui.set_notify_invite_requests(n.invite_requests);
+    ui.set_notify_friend_requests(n.friend_requests);
+    ui.set_notify_friend_online(n.friend_online);
+    ui.set_notify_friend_offline(n.friend_offline);
+    ui.set_notify_friendship(n.friendship_changes);
+    ui.set_notify_friend_joined(n.friend_joined_instance);
+    ui.set_notify_friend_left(n.friend_left_instance);
+}
+
 fn show_automation(ui: &MainWindow, a: &vrclc_core::automation::AutomationSettings) {
     ui.set_restart_after_crash(a.restart_after_crash);
     ui.set_rejoin_after_crash(a.rejoin_after_crash);
@@ -426,15 +448,11 @@ fn main() -> Result<(), slint::PlatformError> {
             account_ui::update_presence(last_presence.borrow().clone());
         }
     });
-    {
-        let o = settings.lock().unwrap().overlay.clone();
-        ui.set_overlay_enabled(o.enabled);
-        ui.set_overlay_right_hand(o.hand == vrclc_core::overlay_protocol::Hand::Right);
-        ui.set_overlay_panel(o.panel);
-        ui.set_overlay_toasts(o.toasts);
-    }
+    let names: Vec<SharedString> = ToastSpot::ALL.iter().map(|s| SharedString::from(s.label())).collect();
+    ui.set_toast_spot_names(ModelRc::new(VecModel::from(names)));
+    show_overlay_settings(&ui, &settings.lock().unwrap());
     ui.on_overlay_test_toast(|| {
-        overlay_ui::toast("Test pop-up".into(), "Invites and friend requests show up here.".into());
+        overlay_ui::toast("Test pop-up".into(), "Notifications show up here.".into());
     });
     ui.on_overlay_changed({
         let settings = settings.clone();
@@ -442,18 +460,68 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            let o = {
-                let o = &mut settings.lock().unwrap().overlay;
+            let (o, n) = {
+                let mut s = settings.lock().unwrap();
+                let o = &mut s.overlay;
                 o.enabled = ui.get_overlay_enabled();
                 o.hand = if ui.get_overlay_right_hand() { vrclc_core::overlay_protocol::Hand::Right } else { vrclc_core::overlay_protocol::Hand::Left };
                 o.panel = ui.get_overlay_panel();
                 o.toasts = ui.get_overlay_toasts();
-                o.clone()
+                o.toast_spot = ToastSpot::from_index(ui.get_overlay_toast_spot().max(0) as usize);
+                (o.clone(), s.notifications.clone())
             };
             save();
-            overlay_ui::configure(o);
+            overlay_ui::configure(o, n);
             overlay_ui::tick();
             ui.set_overlay_status(overlay_ui::status().into());
+        }
+    });
+    ui.on_overlay_adjust({
+        let weak = ui.as_weak();
+        move |on| {
+            overlay_ui::adjust(on);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_overlay_adjusting(on);
+            }
+        }
+    });
+    ui.on_overlay_reset_panel({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        move || {
+            let (o, n) = {
+                let mut s = settings.lock().unwrap();
+                s.overlay.panel_pose = None;
+                (s.overlay.clone(), s.notifications.clone())
+            };
+            save();
+            overlay_ui::configure(o, n);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_overlay_panel_moved(false);
+            }
+        }
+    });
+    // Changes made in VR: save them and show them here.
+    overlay_ui::on_event({
+        let settings = settings.clone();
+        let save = save_settings.clone();
+        let weak = ui.as_weak();
+        move |event| {
+            let Some(ui) = weak.upgrade() else { return };
+            match event {
+                OverlayEvent::Changed { overlay, notifications } => {
+                    {
+                        let mut s = settings.lock().unwrap();
+                        s.overlay = overlay.clone();
+                        s.notifications = notifications.clone();
+                    }
+                    save();
+                    show_overlay_settings(&ui, &settings.lock().unwrap());
+                    overlay_ui::configure(overlay, notifications);
+                }
+                OverlayEvent::Adjusting { on } => ui.set_overlay_adjusting(on),
+            }
         }
     });
     ui.set_annotate_screenshots(settings.lock().unwrap().screenshots.annotate);
@@ -549,6 +617,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 n.friend_left_instance = ui.get_notify_friend_left();
             }
             save();
+            let s = settings.lock().unwrap().clone();
+            overlay_ui::configure(s.overlay, s.notifications);
         }
     });
     ui.set_run_in_tray(settings.lock().unwrap().run_in_tray);
@@ -637,7 +707,10 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     // Start or stop the VR overlay to match SteamVR.
-    overlay_ui::configure(settings.lock().unwrap().overlay.clone());
+    {
+        let s = settings.lock().unwrap();
+        overlay_ui::configure(s.overlay.clone(), s.notifications.clone());
+    }
     let overlay_timer = Timer::default();
     let weak = ui.as_weak();
     let app_for_automation = app.clone();

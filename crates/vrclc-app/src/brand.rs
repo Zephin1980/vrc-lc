@@ -1,28 +1,14 @@
-//! VRC-LC's one icon (packaging/vrc-lc.svg), used everywhere: window, tray, desktop
-//! notifications and the VR overlay, plus the desktop-notification helper.
+//! The app's side of VRC-LC's icon (see `vrclc_core::brand`): its name for the desktop and
+//! the desktop-notification helper.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-/// The icon itself, built into the program so every package shows the same one.
-pub const SVG: &[u8] = include_bytes!("../../../packaging/vrc-lc.svg");
+pub use vrclc_core::brand::{SVG, rgba};
 
 /// The icon's (and desktop file's) name: the Flatpak app ID inside Flatpak, else "vrc-lc".
 pub fn icon_name() -> String {
     std::env::var("FLATPAK_ID").unwrap_or_else(|_| "vrc-lc".into())
-}
-
-/// The icon drawn at `size`×`size`, as straight (not premultiplied) RGBA.
-pub fn rgba(size: u32) -> Option<Vec<u8>> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(SVG, &usvg::Options::default()).ok()?;
-    let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
-    let scale = size as f32 / tree.size().width().max(tree.size().height());
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    Some(pixmap.pixels().iter().flat_map(|p| {
-        let c = p.demultiply();
-        [c.red(), c.green(), c.blue(), c.alpha()]
-    }).collect())
 }
 
 /// What to give the notification server as the icon. Outside Flatpak, a copy of the SVG
@@ -60,17 +46,4 @@ pub fn notify(title: String, body: String) {
             .hint(notify_rust::Hint::DesktopEntry(icon_name()))
             .show();
     });
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn icon_draws() {
-        let px = super::rgba(32).expect("icon renders");
-        assert_eq!(px.len(), 32 * 32 * 4);
-        // The bubble is white in the middle and transparent in the corner.
-        let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
-        assert_eq!(at(0, 31)[3], 0);
-        assert!(at(16, 6).iter().all(|&v| v > 200), "{:?}", at(16, 6));
-    }
 }

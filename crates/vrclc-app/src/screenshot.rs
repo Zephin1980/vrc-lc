@@ -326,6 +326,8 @@ fn fill_sample(ui: &MainWindow) {
     ])));
     ui.set_now_playing("https://www.example.com/stream/sample-dj-set".into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    let spots: Vec<slint::SharedString> = vrclc_core::overlay_protocol::ToastSpot::ALL.iter().map(|s| s.label().into()).collect();
+    ui.set_toast_spot_names(slint::ModelRc::new(slint::VecModel::from(spots)));
     ui.set_local_time("17:59 UTC-8".into());
     ui.set_utc_time("01:59 UTC".into());
     ui.set_uptime("Uptime 00:21:46".into());

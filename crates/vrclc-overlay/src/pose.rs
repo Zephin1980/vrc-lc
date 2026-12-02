@@ -1,0 +1,140 @@
+//! Pose math for placing overlays: OpenVR's 3x4 row-major matrices (rotation + translation).
+
+pub use vrclc_core::overlay_protocol::Transform;
+
+#[cfg(test)]
+pub const IDENTITY: Transform = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+
+/// Rotation about the X axis by `deg`, then a translation.
+pub fn rotate_x_then_move(deg: f32, x: f32, y: f32, z: f32) -> Transform {
+    let (s, c) = deg.to_radians().sin_cos();
+    [[1.0, 0.0, 0.0, x], [0.0, c, -s, y], [0.0, s, c, z]]
+}
+
+/// `a` then `b` applied in `a`'s frame: a * b.
+pub fn mul(a: &Transform, b: &Transform) -> Transform {
+    let mut out = [[0.0; 4]; 3];
+    for r in 0..3 {
+        for c in 0..4 {
+            let mut v = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+            if c == 3 {
+                v += a[r][3];
+            }
+            out[r][c] = v;
+        }
+    }
+    out
+}
+
+/// The inverse of a rigid transform (rotation + translation).
+pub fn inverse(m: &Transform) -> Transform {
+    let mut out = [[0.0; 4]; 3];
+    for r in 0..3 {
+        for c in 0..3 {
+            out[r][c] = m[c][r];
+        }
+        out[r][3] = -(out[r][0] * m[0][3] + out[r][1] * m[1][3] + out[r][2] * m[2][3]);
+    }
+    out
+}
+
+/// The same placement on the other hand: mirrored left-right (S * m * S, S = diag(-1, 1, 1)).
+pub fn mirror_x(m: &Transform) -> Transform {
+    let mut out = *m;
+    for r in 0..3 {
+        for c in 0..4 {
+            let sign = if (r == 0) != (c == 0) { -1.0 } else { 1.0 };
+            // Translation's x flips; rotation entries flip when exactly one index is x.
+            out[r][c] = m[r][c] * if c == 3 { if r == 0 { -1.0 } else { 1.0 } } else { sign };
+        }
+    }
+    out
+}
+
+/// A pose at `(x, y, z)` relative to the eyes, turned to face them (an overlay shows its
+/// front toward +Z, so +Z points back at the head).
+pub fn facing_origin(x: f32, y: f32, z: f32) -> Transform {
+    let len = (x * x + y * y + z * z).sqrt().max(1e-6);
+    let zaxis = [-x / len, -y / len, -z / len];
+    // x = up × z, then y = z × x.
+    let up = [0.0, 1.0, 0.0];
+    let mut xaxis = cross(up, zaxis);
+    let xl = (xaxis[0] * xaxis[0] + xaxis[1] * xaxis[1] + xaxis[2] * xaxis[2]).sqrt().max(1e-6);
+    xaxis = [xaxis[0] / xl, xaxis[1] / xl, xaxis[2] / xl];
+    let yaxis = cross(zaxis, xaxis);
+    [[xaxis[0], yaxis[0], zaxis[0], x], [xaxis[1], yaxis[1], zaxis[1], y], [xaxis[2], yaxis[2], zaxis[2], z]]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+pub fn position(m: &Transform) -> [f32; 3] {
+    [m[0][3], m[1][3], m[2][3]]
+}
+
+/// A point in `m`'s own frame (m⁻¹ · p).
+pub fn to_local(m: &Transform, p: [f32; 3]) -> [f32; 3] {
+    let d = [p[0] - m[0][3], p[1] - m[1][3], p[2] - m[2][3]];
+    [
+        m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2],
+        m[0][1] * d[0] + m[1][1] * d[1] + m[2][1] * d[2],
+        m[0][2] * d[0] + m[1][2] * d[1] + m[2][2] * d[2],
+    ]
+}
+
+/// The direction a controller points (its -Z axis), in the space its pose is in.
+pub fn forward(m: &Transform) -> [f32; 3] {
+    [-m[0][2], -m[1][2], -m[2][2]]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: &Transform, b: &Transform) -> bool {
+        a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    #[test]
+    fn inverse_undoes() {
+        let m = mul(&rotate_x_then_move(-60.0, 0.1, 0.03, 0.12), &rotate_x_then_move(25.0, -0.2, 0.0, 0.4));
+        assert!(close(&mul(&m, &inverse(&m)), &IDENTITY));
+        assert!(close(&mul(&inverse(&m), &m), &IDENTITY));
+    }
+
+    #[test]
+    fn mirroring() {
+        let m = rotate_x_then_move(-60.0, 0.05, 0.03, 0.12);
+        let mm = mirror_x(&m);
+        assert!((mm[0][3] + 0.05).abs() < 1e-6, "x flips");
+        assert!(close(&mirror_x(&mm), &m), "twice is the same");
+        // A rotation about X is unchanged by a left-right mirror.
+        assert!(close(&[[m[0][0], m[0][1], m[0][2], 0.0], [m[1][0], m[1][1], m[1][2], 0.0], [m[2][0], m[2][1], m[2][2], 0.0]], &[[mm[0][0], mm[0][1], mm[0][2], 0.0], [mm[1][0], mm[1][1], mm[1][2], 0.0], [mm[2][0], mm[2][1], mm[2][2], 0.0]]));
+    }
+
+    #[test]
+    fn facing() {
+        // Straight ahead: no rotation.
+        assert!(close(&facing_origin(0.0, 0.0, -1.0), &[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -1.0]]));
+        // Off to the right: its front (+Z) points back at the eyes.
+        let m = facing_origin(0.5, -0.2, -0.9);
+        let front = [m[0][2], m[1][2], m[2][2]];
+        let p = position(&m);
+        let dot = -(front[0] * p[0] + front[1] * p[1] + front[2] * p[2]);
+        let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        assert!((dot - len).abs() < 1e-4);
+    }
+
+    #[test]
+    fn local_points() {
+        let m = rotate_x_then_move(90.0, 1.0, 2.0, 3.0);
+        let local = [0.1, 0.2, 0.3];
+        let world = {
+            let t = mul(&m, &[[1.0, 0.0, 0.0, local[0]], [0.0, 1.0, 0.0, local[1]], [0.0, 0.0, 1.0, local[2]]]);
+            position(&t)
+        };
+        let back = to_local(&m, world);
+        assert!(back.iter().zip(local).all(|(a, b)| (a - b).abs() < 1e-5));
+    }
+}

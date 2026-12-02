@@ -148,11 +148,21 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
                 }
                 let store = SecretStore::detect().await;
                 account::run(AccountConfig::default(), store, rx, move |update| {
+                    // One list of types for both places: the desktop (if on) and VR pop-ups
+                    // (the overlay shows them if its pop-ups are on).
                     let rules = notify_settings.lock().unwrap().notifications.clone();
-                    for notice in notices_for(&update, &rules) {
-                        crate::brand::notify(notice.title, notice.body);
+                    let notices = notices_for(&update, &rules);
+                    if rules.enabled {
+                        for notice in &notices {
+                            crate::brand::notify(notice.title.clone(), notice.body.clone());
+                        }
                     }
-                    let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, update));
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        for notice in notices {
+                            crate::overlay_ui::toast(notice.title, notice.body);
+                        }
+                        apply(&ui, update)
+                    });
                 })
                 .await;
             });
@@ -892,14 +902,6 @@ fn apply_update(ui: &MainWindow, update: Update) {
         Update::Health(h) => crate::shell_ui::set_health(h),
         Update::FriendChange { time, change } => push_feed(ui, time, describe_change(&change)),
         Update::Notification(n) => {
-            let world = n.details.get("worldName").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let (title, body) = match n.kind.as_str() {
-                "invite" => (format!("{} invited you", n.sender_username), if world.is_empty() { String::new() } else { format!("to {world}") }),
-                "requestInvite" => (format!("{} asked for an invite", n.sender_username), n.message.clone()),
-                "friendRequest" => (format!("{} sent a friend request", n.sender_username), String::new()),
-                _ => (describe_notification(&n), String::new()),
-            };
-            crate::overlay_ui::toast(title, body);
             push_feed(ui, Local::now().naive_local(), describe_notification(&n));
             send(Command::LoadNotifications);
         }

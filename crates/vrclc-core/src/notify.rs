@@ -1,4 +1,5 @@
-//! Deciding which events deserve a desktop notification. Sending one is the frontend's job.
+//! Deciding which events deserve a notification. The same types go to the desktop and to
+//! VR pop-ups; whether each of those is on is the frontend's job.
 
 use crate::account::Update;
 use crate::friend_history::FriendLogKind;
@@ -16,11 +17,9 @@ fn notice(title: impl Into<String>, body: impl Into<String>) -> Vec<DesktopNotic
     vec![DesktopNotice { title: title.into(), body: body.into() }]
 }
 
-/// The notifications an update should produce under these settings.
+/// The notifications an update should produce under these settings (types only; the
+/// desktop and VR switches are checked by whoever shows them).
 pub fn notices_for(update: &Update, settings: &NotificationSettings) -> Vec<DesktopNotice> {
-    if !settings.enabled {
-        return Vec::new();
-    }
     match update {
         Update::Notification(n) => {
             let who = &n.sender_username;
@@ -78,7 +77,7 @@ mod tests {
         assert!(notices_for(&online, &s).is_empty());
         let loud = NotificationSettings { friend_online: true, ..s.clone() };
         assert_eq!(notices_for(&online, &loud).len(), 1);
-        let off = NotificationSettings { enabled: false, ..s };
-        assert!(notices_for(&invite(), &off).is_empty());
+        let no_invites = NotificationSettings { invites: false, ..s };
+        assert!(notices_for(&invite(), &no_invites).is_empty());
     }
 }

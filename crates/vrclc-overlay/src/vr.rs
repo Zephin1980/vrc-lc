@@ -29,19 +29,34 @@ fn check(what: &str, err: sys::EVROverlayError) -> Result<(), VrError> {
     if err == sys::EVROverlayError_VROverlayError_None { Ok(()) } else { Err(VrError(format!("{what} failed (overlay error {err})"))) }
 }
 
-/// A 3x4 row-major transform: rotation plus translation, in metres.
-pub type Transform = [[f32; 4]; 3];
-
-/// Rotation about the X axis by `deg`, then a translation.
-pub fn rotate_x_then_move(deg: f32, x: f32, y: f32, z: f32) -> Transform {
-    let (s, c) = deg.to_radians().sin_cos();
-    [[1.0, 0.0, 0.0, x], [0.0, c, -s, y], [0.0, s, c, z]]
-}
+pub use vrclc_core::overlay_protocol::Transform;
 
 /// A connection to SteamVR as an overlay application.
 pub struct Vr {
     overlay: NonNull<sys::VR_IVROverlay_FnTable>,
     system: NonNull<sys::VR_IVRSystem_FnTable>,
+    /// Controller input (SteamVR Input). `None` if SteamVR wouldn't give it to us.
+    input: Option<NonNull<sys::VR_IVRInput_FnTable>>,
+}
+
+/// Handles for VRC-LC's input actions (see `setup_input`).
+pub struct Actions {
+    set: sys::VRActionSetHandle_t,
+    grab: sys::VRActionHandle_t,
+    press: sys::VRActionHandle_t,
+    haptic: sys::VRActionHandle_t,
+    hands: [sys::VRInputValueHandle_t; 2],
+}
+
+/// One hand's buttons this frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Buttons {
+    pub grab: bool,
+    pub press: bool,
+}
+
+fn input_ok(what: &str, err: sys::EVRInputError) -> Result<(), VrError> {
+    if err == sys::EVRInputError_VRInputError_None { Ok(()) } else { Err(VrError(format!("{what} failed (input error {err})"))) }
 }
 
 impl Vr {
@@ -72,7 +87,8 @@ impl Vr {
                 sys::VR_ShutdownInternal();
                 e
             })?;
-            Ok(Vr { overlay: overlay.cast(), system: system.cast() })
+            let input = table(sys::IVRInput_Version).ok().map(|p| p.cast());
+            Ok(Vr { overlay: overlay.cast(), system: system.cast(), input })
         }
     }
 
@@ -84,6 +100,79 @@ impl Vr {
     fn sys(&self) -> &sys::VR_IVRSystem_FnTable {
         // SAFETY: as above.
         unsafe { self.system.as_ref() }
+    }
+
+    fn input(&self) -> Option<&sys::VR_IVRInput_FnTable> {
+        // SAFETY: as above.
+        self.input.map(|p| unsafe { p.as_ref() })
+    }
+
+    /// Registers VRC-LC's actions from the manifest at `manifest` (an absolute path).
+    pub fn setup_input(&self, manifest: &std::path::Path) -> Result<Actions, VrError> {
+        let input = self.input().ok_or_else(|| VrError("no SteamVR Input".into()))?;
+        let c = |s: &str| CString::new(s).expect("no NUL");
+        let path = c(&manifest.to_string_lossy());
+        // SAFETY: OpenVR reads the strings during each call and writes the handles.
+        unsafe {
+            input_ok("SetActionManifestPath", input.SetActionManifestPath.ok_or_else(|| VrError("missing".into()))?(path.as_ptr() as *mut _))?;
+            let mut set = 0;
+            input_ok("GetActionSetHandle", input.GetActionSetHandle.ok_or_else(|| VrError("missing".into()))?(c("/actions/main").as_ptr() as *mut _, &mut set))?;
+            let action = |name: &str| -> Result<u64, VrError> {
+                let mut h = 0;
+                input_ok("GetActionHandle", input.GetActionHandle.ok_or_else(|| VrError("missing".into()))?(c(name).as_ptr() as *mut _, &mut h))?;
+                Ok(h)
+            };
+            let source = |name: &str| -> Result<u64, VrError> {
+                let mut h = 0;
+                input_ok("GetInputSourceHandle", input.GetInputSourceHandle.ok_or_else(|| VrError("missing".into()))?(c(name).as_ptr() as *mut _, &mut h))?;
+                Ok(h)
+            };
+            Ok(Actions {
+                set,
+                grab: action("/actions/main/in/grab")?,
+                press: action("/actions/main/in/press")?,
+                haptic: action("/actions/main/out/haptic")?,
+                hands: [source("/user/hand/left")?, source("/user/hand/right")?],
+            })
+        }
+    }
+
+    /// Both hands' buttons, [left, right]. All up if input isn't available.
+    pub fn buttons(&self, actions: &Actions) -> [Buttons; 2] {
+        let Some(input) = self.input() else { return [Buttons::default(); 2] };
+        let (Some(update), Some(digital)) = (input.UpdateActionState, input.GetDigitalActionData) else { return [Buttons::default(); 2] };
+        let mut active = sys::VRActiveActionSet_t { ulActionSet: actions.set, ulRestrictedToDevice: 0, ulSecondaryActionSet: 0, unPadding: 0, nPriority: 0 };
+        // SAFETY: structs are plain C data of the sizes passed.
+        unsafe {
+            if update(&mut active, std::mem::size_of::<sys::VRActiveActionSet_t>() as u32, 1) != sys::EVRInputError_VRInputError_None {
+                return [Buttons::default(); 2];
+            }
+            let state = |action: u64, hand: u64| -> bool {
+                let mut d: sys::InputDigitalActionData_t = std::mem::zeroed();
+                digital(action, &mut d, std::mem::size_of::<sys::InputDigitalActionData_t>() as u32, hand) == sys::EVRInputError_VRInputError_None && d.bActive && d.bState
+            };
+            let hand = |i: usize| Buttons { grab: state(actions.grab, actions.hands[i]), press: state(actions.press, actions.hands[i]) };
+            [hand(0), hand(1)]
+        }
+    }
+
+    /// A short buzz on one hand (0 left, 1 right).
+    pub fn buzz(&self, actions: &Actions, hand: usize) {
+        let Some(f) = self.input().and_then(|i| i.TriggerHapticVibrationAction) else { return };
+        // SAFETY: plain call.
+        unsafe { f(actions.haptic, 0.0, 0.04, 120.0, 0.4, actions.hands[hand]) };
+    }
+
+    /// Every device's pose in the standing play space; `None` where not tracked.
+    pub fn poses(&self) -> Vec<Option<Transform>> {
+        let n = sys::k_unMaxTrackedDeviceCount as usize;
+        let Some(f) = self.sys().GetDeviceToAbsoluteTrackingPose else { return vec![None; n] };
+        // SAFETY: the array has room for `n` poses.
+        unsafe {
+            let mut poses: Vec<sys::TrackedDevicePose_t> = vec![std::mem::zeroed(); n];
+            f(sys::ETrackingUniverseOrigin_TrackingUniverseStanding, 0.0, poses.as_mut_ptr(), n as u32);
+            poses.iter().map(|p| p.bPoseIsValid.then_some(p.mDeviceToAbsoluteTracking.m)).collect()
+        }
     }
 
     pub fn create_overlay(&self, key: &str, name: &str) -> Result<Overlay<'_>, VrError> {
@@ -166,6 +255,27 @@ impl Overlay<'_> {
         check("SetOverlayRaw", unsafe { f(self.handle, rgba.as_mut_ptr().cast(), width, height, 4) })
     }
 
+    /// Where a ray (standing space) hits the overlay: (u, v) from the top-left, and how far
+    /// along the ray.
+    pub fn hit(&self, from: [f32; 3], dir: [f32; 3]) -> Option<(f32, f32, f32)> {
+        let f = self.vr.ov().ComputeOverlayIntersection?;
+        let mut params = sys::VROverlayIntersectionParams_t {
+            vSource: sys::HmdVector3_t { v: from },
+            vDirection: sys::HmdVector3_t { v: dir },
+            eOrigin: sys::ETrackingUniverseOrigin_TrackingUniverseStanding,
+        };
+        let mut out = sys::VROverlayIntersectionResults_t::default();
+        // SAFETY: both structs are read/written during the call.
+        unsafe { f(self.handle, &mut params, &mut out) }.then_some((out.vUVs.v[0], out.vUVs.v[1], out.fDistance))
+    }
+
+    /// Draw above overlays with a lower number (other apps usually use 0).
+    pub fn set_sort_order(&self, order: u32) -> Result<(), VrError> {
+        let f = self.vr.ov().SetOverlaySortOrder.ok_or_else(|| VrError("SetOverlaySortOrder missing".into()))?;
+        // SAFETY: plain call.
+        check("SetOverlaySortOrder", unsafe { f(self.handle, order) })
+    }
+
     pub fn show(&self, visible: bool) -> Result<(), VrError> {
         let f = if visible { self.vr.ov().ShowOverlay } else { self.vr.ov().HideOverlay };
         let f = f.ok_or_else(|| VrError("Show/HideOverlay missing".into()))?;
@@ -180,19 +290,5 @@ impl Drop for Overlay<'_> {
             // SAFETY: the handle came from CreateOverlay and is destroyed once.
             unsafe { f(self.handle) };
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn transforms() {
-        let t = rotate_x_then_move(0.0, 0.1, 0.2, 0.3);
-        assert_eq!(t[0][3], 0.1);
-        assert_eq!(t[1][1], 1.0);
-        let t = rotate_x_then_move(90.0, 0.0, 0.0, 0.0);
-        assert!((t[1][2] + 1.0).abs() < 1e-6 && (t[2][1] - 1.0).abs() < 1e-6);
     }
 }

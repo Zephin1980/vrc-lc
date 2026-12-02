@@ -1,5 +1,6 @@
 //! Runs the VR overlay program (`vrc-lc-overlay`) while SteamVR is running and keeps it
-//! fed with where you are, recent events and pop-ups.
+//! fed with where you are, recent events and pop-ups. Changes made in VR (moving things,
+//! its settings view) come back on the overlay's output and go to `on_event`'s handler.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -7,7 +8,8 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use vrclc_core::overlay_protocol::{OverlayMessage, OverlaySettings};
+use vrclc_core::overlay_protocol::{OverlayEvent, OverlayMessage, OverlaySettings};
+use vrclc_core::settings::NotificationSettings;
 use vrclc_core::process::steamvr_running;
 
 /// Lines kept to replay when the overlay (re)starts.
@@ -28,6 +30,9 @@ struct Running {
 #[derive(Default)]
 struct Manager {
     settings: OverlaySettings,
+    notifications: NotificationSettings,
+    /// Placement mode is on (re-sent if the overlay restarts).
+    adjusting: bool,
     running: Option<Running>,
     /// Earliest time to try starting again after a failure.
     retry_at: Option<Instant>,
@@ -42,6 +47,38 @@ struct Manager {
 
 thread_local! {
     static MANAGER: RefCell<Manager> = RefCell::new(Manager::default());
+    static ON_EVENT: RefCell<Option<Box<dyn Fn(OverlayEvent)>>> = RefCell::new(None);
+}
+
+/// What to do with changes made in VR (runs on the UI thread).
+pub fn on_event(f: impl Fn(OverlayEvent) + 'static) {
+    ON_EVENT.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+}
+
+fn deliver(event: OverlayEvent) {
+    if let OverlayEvent::Adjusting { on } = event {
+        MANAGER.with(|m| m.borrow_mut().adjusting = on);
+    }
+    // Take the handler out while it runs, so it can call back into this module.
+    let handler = ON_EVENT.with(|h| h.borrow_mut().take());
+    if let Some(f) = handler {
+        f(event);
+        ON_EVENT.with(|h| {
+            let mut slot = h.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(f);
+            }
+        });
+    }
+}
+
+/// Starts or stops placement mode in VR.
+pub fn adjust(on: bool) {
+    MANAGER.with(|m| {
+        let mut m = m.borrow_mut();
+        m.adjusting = on;
+        m.write(&OverlayMessage::Adjust { on });
+    });
 }
 
 /// The overlay program: next to this one (a build or an install).
@@ -51,10 +88,11 @@ fn overlay_program() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-pub fn configure(settings: OverlaySettings) {
+pub fn configure(settings: OverlaySettings, notifications: NotificationSettings) {
     MANAGER.with(|m| {
         let mut m = m.borrow_mut();
         m.settings = settings.clone();
+        m.notifications = notifications;
         if !settings.enabled {
             m.stop();
         } else {
@@ -103,7 +141,7 @@ pub fn tick() {
 
 impl Manager {
     fn settings_message(&self) -> OverlayMessage {
-        OverlayMessage::Settings { hand: self.settings.hand, toasts: self.settings.toasts, panel: self.settings.panel }
+        OverlayMessage::Settings { overlay: self.settings.clone(), notifications: self.notifications.clone() }
     }
 
     fn tick(&mut self) {
@@ -153,9 +191,20 @@ impl Manager {
             self.status = "The overlay program isn't installed next to VRC-LC (build it with `cargo build --release`)".into();
             return;
         };
-        match Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
+        match Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             Ok(mut child) => {
                 let stdin = child.stdin.take().expect("piped stdin");
+                // Changes made in VR.
+                if let Some(stdout) = child.stdout.take() {
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                            if let Some(event) = OverlayEvent::from_line(&line) {
+                                let _ = slint::invoke_from_event_loop(move || deliver(event));
+                            }
+                        }
+                    });
+                }
                 // The overlay reports problems on stderr; keep them in the app log.
                 if let Some(stderr) = child.stderr.take() {
                     std::thread::spawn(move || {
@@ -177,6 +226,9 @@ impl Manager {
                 }
                 // Bring the new overlay up to date.
                 let mut catch_up = vec![self.settings_message()];
+                if self.adjusting {
+                    catch_up.push(OverlayMessage::Adjust { on: true });
+                }
                 catch_up.extend(self.last_where.clone());
                 catch_up.extend(self.recent.clone());
                 for msg in catch_up {

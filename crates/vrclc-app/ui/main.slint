@@ -198,6 +198,12 @@ export component MainWindow inherits Window {
     in property <string> overlay-status;
     callback overlay-changed();
     callback overlay-test-toast();
+    in property <[string]> toast-spot-names;
+    in-out property <int> overlay-toast-spot: 7;
+    in property <bool> overlay-adjusting;
+    in property <bool> overlay-panel-moved;
+    callback overlay-adjust(bool);
+    callback overlay-reset-panel();
 
     // Which tab is showing.
     in-out property <int> current-tab: 0;
@@ -572,6 +578,16 @@ export component MainWindow inherits Window {
                                     }
                                     overlay-test-toast => {
                                         root.overlay-test-toast();
+                                    }
+                                    toast-spot-names: root.toast-spot-names;
+                                    overlay-toast-spot <=> root.overlay-toast-spot;
+                                    overlay-adjusting: root.overlay-adjusting;
+                                    overlay-panel-moved: root.overlay-panel-moved;
+                                    overlay-adjust(on) => {
+                                        root.overlay-adjust(on);
+                                    }
+                                    overlay-reset-panel => {
+                                        root.overlay-reset-panel();
                                     }
                                     discord-enabled <=> root.discord-enabled;
                                     discord-app-id <=> root.discord-app-id;

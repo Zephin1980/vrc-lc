@@ -28,6 +28,12 @@ export component SettingsPage inherits VerticalBox {
     in property <string> overlay-status;
     callback overlay-changed();
     callback overlay-test-toast();
+    in property <[string]> toast-spot-names;
+    in-out property <int> overlay-toast-spot: 7;
+    in property <bool> overlay-adjusting;
+    in property <bool> overlay-panel-moved;
+    callback overlay-adjust(bool);
+    callback overlay-reset-panel();
     in-out property <bool> discord-enabled;
     in-out property <string> discord-app-id;
     in-out property <bool> discord-show-private;
@@ -379,6 +385,106 @@ export component SettingsPage inherits VerticalBox {
         height: 8px;
     }
     Text {
+        text: "Notifications";
+        font-size: 18px;
+        font-weight: 600;
+    }
+    HorizontalLayout {
+        spacing: 20px;
+        alignment: start;
+        CheckBox {
+            text: "On the desktop";
+            checked <=> root.notify-enabled;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "In VR, as pop-ups";
+            checked <=> root.overlay-toasts;
+            toggled => {
+                root.overlay-changed();
+            }
+        }
+    }
+    Text {
+        text: "Which ones (the same for the desktop and VR; also in VR under Settings on the wrist panel):";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    VerticalLayout {
+        padding-left: 24px;
+        spacing: 6px;
+        CheckBox {
+            text: "Invites";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-invites;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "Requests for an invite";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-invite-requests;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "Friend requests";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-friend-requests;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "New friends and unfriends";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-friendship;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend comes online";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-friend-online;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend goes offline";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-friend-offline;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend joins your instance";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-friend-joined;
+            toggled => {
+                root.changed();
+            }
+        }
+        CheckBox {
+            text: "A friend leaves your instance";
+            enabled: root.notify-enabled || root.overlay-toasts;
+            checked <=> root.notify-friend-left;
+            toggled => {
+                root.changed();
+            }
+        }
+    }
+    Rectangle {
+        height: 8px;
+    }
+    Text {
         text: "VR overlay";
         font-size: 18px;
         font-weight: 600;
@@ -417,17 +523,37 @@ export component SettingsPage inherits VerticalBox {
                     root.overlay-changed();
                 }
             }
-        }
-        CheckBox {
-            text: "Pop-ups in front of you for invites and friend requests";
-            enabled: root.overlay-enabled;
-            checked <=> root.overlay-toasts;
-            toggled => {
-                root.overlay-changed();
+            Text {
+                text: "Pop-ups appear";
+                vertical-alignment: center;
+            }
+            ComboBox {
+                model: root.toast-spot-names;
+                enabled: root.overlay-enabled && root.overlay-toasts;
+                current-index: root.overlay-toast-spot;
+                selected => {
+                    root.overlay-toast-spot = self.current-index;
+                    root.overlay-changed();
+                }
             }
         }
         HorizontalLayout {
+            spacing: 8px;
             alignment: start;
+            Button {
+                text: root.overlay-adjusting ? "Done moving" : "Move them in VR";
+                enabled: root.overlay-enabled;
+                clicked => {
+                    root.overlay-adjust(!root.overlay-adjusting);
+                }
+            }
+            Button {
+                text: "Put the panel back on the wrist";
+                enabled: root.overlay-enabled && root.overlay-panel-moved;
+                clicked => {
+                    root.overlay-reset-panel();
+                }
+            }
             Button {
                 text: "Send a test pop-up";
                 enabled: root.overlay-enabled && root.overlay-toasts;
@@ -437,97 +563,16 @@ export component SettingsPage inherits VerticalBox {
             }
         }
         Text {
+            text: "To move the wrist panel or the pop-ups, press Move on the panel (or the button above), then hold the grip on your other hand near either one, move it and let go. Press the panel's buttons by touching them with your other hand, or by pointing at them and pulling the trigger.";
+            wrap: word-wrap;
+            opacity: 0.7;
+            font-size: 12px;
+        }
+        Text {
             text: "Status: " + root.overlay-status;
             wrap: word-wrap;
             opacity: 0.7;
             font-size: 12px;
-        }
-    }
-    Rectangle {
-        height: 8px;
-    }
-    Text {
-        text: "Desktop notifications";
-        font-size: 18px;
-        font-weight: 600;
-    }
-    CheckBox {
-        text: "Show desktop notifications";
-        checked <=> root.notify-enabled;
-        toggled => {
-            root.changed();
-        }
-    }
-    VerticalLayout {
-        padding-left: 24px;
-        spacing: 6px;
-        CheckBox {
-            text: "Invites";
-            enabled: root.notify-enabled;
-            checked <=> root.notify-invites;
-            toggled => {
-                root.changed();
-            }
-        }
-        CheckBox {
-            text: "Requests for an invite";
-            enabled: root.notify-enabled;
-            checked <=> root.notify-invite-requests;
-            toggled => {
-                root.changed();
-            }
-        }
-        CheckBox {
-            text: "Friend requests";
-            enabled: root.notify-enabled;
-            checked <=> root.notify-friend-requests;
-            toggled => {
-                root.changed();
-            }
-        }
-        CheckBox {
-            text: "New friends and unfriends";
-            enabled: root.notify-enabled;
-            checked <=> root.notify-friendship;
-            toggled => {
-                root.changed();
-            }
-        }
-        CheckBox {
-            text: "A friend comes online";
-            enabled: root.notify-enabled;
-            checked <=> root.notify-friend-online;
-            toggled => {
-                root.changed();
-            }
-        }
-        CheckBox {
-            text: "A friend goes offline";
-            enabled: root.notify-enabled;
-            checked <=> root.notify-friend-offline;
-            toggled => {
-                root.changed();
-            }
-        }
-        Text {
-            text: "Friends in your instance (also pop up in VR when the overlay's pop-ups are on):";
-            wrap: word-wrap;
-            opacity: 0.7;
-            font-size: 12px;
-        }
-        CheckBox {
-            text: "A friend joins your instance";
-            checked <=> root.notify-friend-joined;
-            toggled => {
-                root.changed();
-            }
-        }
-        CheckBox {
-            text: "A friend leaves your instance";
-            checked <=> root.notify-friend-left;
-            toggled => {
-                root.changed();
-            }
         }
     }
     Rectangle {

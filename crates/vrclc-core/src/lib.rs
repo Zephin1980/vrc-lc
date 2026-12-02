@@ -4,6 +4,7 @@
 //! the player is and who is with them. Frontends (the desktop app, the VR overlay, a
 //! CLI) build on this crate.
 
+pub mod brand;
 pub mod account;
 pub mod api;
 pub mod automation;

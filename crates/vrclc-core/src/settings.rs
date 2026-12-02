@@ -20,6 +20,8 @@ pub enum Theme {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationSettings {
+    /// Show them on the desktop. (VR pop-ups are `overlay.toasts`.) The types below apply
+    /// to both.
     pub enabled: bool,
     pub invites: bool,
     pub invite_requests: bool,
@@ -28,8 +30,7 @@ pub struct NotificationSettings {
     pub friend_online: bool,
     pub friend_offline: bool,
     pub friendship_changes: bool,
-    /// A friend joins or leaves the instance you're in (from the game log). Also shown as
-    /// pop-ups in VR when the overlay's pop-ups are on.
+    /// A friend joins or leaves the instance you're in (from the game log).
     pub friend_joined_instance: bool,
     pub friend_left_instance: bool,
 }

@@ -1,19 +1,71 @@
-// What the VR overlays show. Drawn offscreen and handed to SteamVR as pictures.
+// What the VR overlays show. Drawn offscreen and handed to SteamVR as pictures; touches and
+// trigger presses from your other hand arrive as clicks (see main.rs).
 
 export struct FeedLine {
     time: string,
     text: string,
 }
 
+// A switch in the VR settings view.
+export struct Toggle {
+    key: string,
+    label: string,
+    on: bool,
+}
+
+// The app icon, drawn by the program (this build has no image decoders).
+export global Brand {
+    in property <image> logo;
+}
+
+component Logo inherits Image {
+    source: Brand.logo;
+}
+
+component VButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 56px;
+    border-radius: 14px;
+    background: root.selected ? #6aa0ff : #ffffff22;
+    border-width: 2px;
+    border-color: root.selected ? #9cc0ff : #ffffff40;
+    Text {
+        text: root.text;
+        color: white;
+        font-size: 24px;
+        font-weight: 600;
+    }
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component OverlayView inherits Window {
     // 0 = the wrist panel, 1 = a pop-up.
     in property <int> mode;
+    // Wrist panel view: 0 home, 1 settings, 2 placement (move) mode.
+    in property <int> view;
     in property <string> world: "Not in a world";
     in property <string> details;
     in property <string> clock;
     in property <[FeedLine]> feed;
     in property <string> toast-title;
     in property <string> toast-body;
+    // Settings view.
+    in property <[Toggle]> toggles;
+    in property <int> spot: 7;
+    // Highlight while it can be grabbed (placement mode).
+    in property <bool> highlight;
+    // Where your other hand points, in pixels.
+    in property <bool> cursor-shown;
+    in property <length> cursor-x;
+    in property <length> cursor-y;
+    // "move", "settings", "back", "done", "toggle:<key>", "spot:<index>".
+    callback action(string);
 
     background: transparent;
     default-font-size: 22px;
@@ -21,13 +73,15 @@ export component OverlayView inherits Window {
     if root.mode == 0: Rectangle {
         border-radius: 28px;
         background: #11161ce8;
-        VerticalLayout {
+        border-width: root.highlight ? 5px : 0;
+        border-color: #6aa0ff;
+
+        if root.view == 0: VerticalLayout {
             padding: 26px;
             spacing: 10px;
             HorizontalLayout {
                 spacing: 16px;
-                Image {
-                    source: @image-url("../../../packaging/vrc-lc.svg");
+                Logo {
                     width: 44px;
                     height: 44px;
                 }
@@ -68,21 +122,174 @@ export component OverlayView inherits Window {
                 }
             }
             Rectangle { }
+            HorizontalLayout {
+                spacing: 14px;
+                VButton {
+                    text: "Move";
+                    clicked => {
+                        root.action("move");
+                    }
+                }
+                VButton {
+                    text: "Settings";
+                    clicked => {
+                        root.action("settings");
+                    }
+                }
+            }
+        }
+
+        if root.view == 1: HorizontalLayout {
+            padding: 20px;
+            spacing: 18px;
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Notifications";
+                    font-size: 26px;
+                    font-weight: 700;
+                    color: white;
+                }
+                for t in root.toggles: Rectangle {
+                    height: 38px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Rectangle {
+                            width: 50px;
+                            height: 28px;
+                            y: 5px;
+                            border-radius: 14px;
+                            background: t.on ? #6aa0ff : #ffffff30;
+                            Rectangle {
+                                x: t.on ? parent.width - self.width - 3px : 3px;
+                                y: 3px;
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: white;
+                            }
+                        }
+                        Text {
+                            text: t.label;
+                            color: white;
+                            font-size: 20px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    TouchArea {
+                        clicked => {
+                            root.action("toggle:" + t.key);
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: 200px;
+                spacing: 8px;
+                Text {
+                    text: "Pop-ups appear";
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: white;
+                }
+                for row in 3: HorizontalLayout {
+                    spacing: 8px;
+                    for col in 3: Rectangle {
+                        height: 52px;
+                        border-radius: 10px;
+                        background: root.spot == row * 3 + col ? #6aa0ff : #ffffff22;
+                        border-width: 2px;
+                        border-color: #ffffff40;
+                        Rectangle {
+                            width: 14px;
+                            height: 10px;
+                            x: col * (parent.width - self.width - 12px) / 2 + 6px;
+                            y: row * (parent.height - self.height - 12px) / 2 + 6px;
+                            border-radius: 3px;
+                            background: white;
+                        }
+                        TouchArea {
+                            clicked => {
+                                root.action("spot:" + (row * 3 + col));
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: root.spot == 9 ? "Custom spot (dragged)" : "";
+                    color: #ffffffb0;
+                    font-size: 16px;
+                }
+                Rectangle { }
+                VButton {
+                    text: "Back";
+                    clicked => {
+                        root.action("back");
+                    }
+                }
+            }
+        }
+
+        if root.view == 2: VerticalLayout {
+            padding: 30px;
+            spacing: 16px;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: center;
+                Logo {
+                    width: 52px;
+                    height: 52px;
+                }
+                Text {
+                    text: "Move mode";
+                    font-size: 36px;
+                    font-weight: 700;
+                    color: white;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: "Hold the grip with your other hand near this panel or the sample pop-up, move it, and let go.";
+                wrap: word-wrap;
+                color: #ffffffd0;
+                horizontal-alignment: center;
+            }
+            Rectangle { }
+            VButton {
+                text: "Done";
+                selected: true;
+                clicked => {
+                    root.action("done");
+                }
+            }
+        }
+
+        if root.cursor-shown: Rectangle {
+            x: root.cursor-x - 9px;
+            y: root.cursor-y - 9px;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: white;
+            border-width: 3px;
+            border-color: #6aa0ff;
         }
     }
 
     if root.mode == 1: Rectangle {
         border-radius: 28px;
         background: #172440ee;
-        border-width: 3px;
-        border-color: #6aa0ff;
+        border-width: root.highlight ? 6px : 3px;
+        border-color: root.highlight ? #9cc0ff : #6aa0ff;
         HorizontalLayout {
             padding: 24px;
             spacing: 20px;
             VerticalLayout {
                 alignment: center;
-                Image {
-                    source: @image-url("../../../packaging/vrc-lc.svg");
+                Logo {
                     width: 72px;
                     height: 72px;
                 }

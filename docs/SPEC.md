@@ -109,11 +109,33 @@ desktop notifications and the VR overlay's wrist panel and pop-ups.
 
 ### UI-NOTIFY-02 Friends in your instance
 From the game log while VRChat runs: "<friend> joined your instance" / "<friend> left your
-instance", as desktop notifications (when desktop notifications are on) and VR pop-ups (when
-the overlay's pop-ups are on). Settings: `notifications.friend_joined_instance` /
+instance", to the desktop and VR like every other type (UI-NOTIFY-03). Settings: `notifications.friend_joined_instance` /
 `friend_left_instance`, both on by default. Friends already there when you arrive (within
 20 s of your join) come as one "<name> is here" / "N friends are here" alert; the leave lines
 written when you leave or change instance are ignored.
+
+### UI-NOTIFY-03 One list of notification types, two outputs
+Settings > Notifications: "On the desktop" (`notifications.enabled`) and "In VR, as pop-ups"
+(`overlay.toasts`), then one list of types that applies to both. The same switches appear in
+VR (wrist panel > Settings) and changes either way are saved and shown in the other.
+
+### UI-VR-01 Wrist panel interaction and placement
+- The wrist panel sits on top of the wrist by default (relative to the left controller,
+  mirrored for the right) and draws above other apps' overlays (sort order 100).
+- Your other hand presses its buttons: touch the panel (within 1.5 cm) or point at it from
+  up to 35 cm and pull the trigger; a dot shows where you point. Haptic buzz on each press.
+- Home view: world, clock, feed, buttons Move and Settings. Settings view: the output and
+  type switches, and a 3x3 grid for where pop-ups appear. Move view: instructions + Done.
+- Move mode (from the panel or Settings > VR overlay "Move them in VR"): the panel and a
+  sample pop-up are highlighted; hold the grip with a hand within 12 cm of one, move it, let
+  go. The panel stays attached to the wrist at the new spot (`overlay.panel_pose`); the
+  pop-up stays fixed in your view (`overlay.toast_pose`, spot becomes Custom). "Put the panel
+  back on the wrist" clears the panel pose.
+- Pop-up position: 9 presets (default bottom centre), or Custom; chosen in Settings or VR.
+- Input uses SteamVR Input with an action manifest (grab = grip, press = trigger, haptic)
+  and default bindings for Index, Touch, Vive and HP controllers, written to
+  ~/.cache/vrc-lc/openvr-input. The app and overlay talk both ways: app→overlay on stdin
+  (`OverlayMessage`), overlay→app on stdout (`OverlayEvent`).
 
 ### UI-BAR-04 One copy at a time
 Settings > Running "Only run one VRC-LC at a time" (on by default; stored inverted as
