@@ -69,6 +69,33 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+/// A flat beam from `start` along unit `dir` for `len` metres, turned about its own axis to
+/// face `eye` (an overlay quad's X axis runs along the beam, its front toward the eye).
+pub fn beam(start: [f32; 3], dir: [f32; 3], len: f32, eye: [f32; 3]) -> Transform {
+    let mid = [start[0] + dir[0] * len / 2.0, start[1] + dir[1] * len / 2.0, start[2] + dir[2] * len / 2.0];
+    let to_eye = [eye[0] - mid[0], eye[1] - mid[1], eye[2] - mid[2]];
+    let along = to_eye[0] * dir[0] + to_eye[1] * dir[1] + to_eye[2] * dir[2];
+    let mut n = [to_eye[0] - along * dir[0], to_eye[1] - along * dir[1], to_eye[2] - along * dir[2]];
+    let nl = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if nl < 1e-5 {
+        // Looking straight down the beam: any side will do.
+        n = cross(dir, if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] });
+    } else {
+        n = [n[0] / nl, n[1] / nl, n[2] / nl];
+    }
+    let y = cross(n, dir);
+    [[dir[0], y[0], n[0], mid[0]], [dir[1], y[1], n[1], mid[1]], [dir[2], y[2], n[2], mid[2]]]
+}
+
+/// `m`'s rotation with its position moved to `p`.
+pub fn moved_to(m: &Transform, p: [f32; 3]) -> Transform {
+    let mut out = *m;
+    for (r, v) in p.iter().enumerate() {
+        out[r][3] = *v;
+    }
+    out
+}
+
 pub fn position(m: &Transform) -> [f32; 3] {
     [m[0][3], m[1][3], m[2][3]]
 }
@@ -124,6 +151,14 @@ mod tests {
         let dot = -(front[0] * p[0] + front[1] * p[1] + front[2] * p[2]);
         let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
         assert!((dot - len).abs() < 1e-4);
+    }
+
+    #[test]
+    fn beams_run_along_and_face_the_eye() {
+        let b = beam([0.0, 1.0, 0.0], [0.0, 0.0, -1.0], 0.4, [0.0, 1.5, 0.0]);
+        assert!(close(&[[b[0][0], 0.0, 0.0, 0.0], [b[1][0], 0.0, 0.0, 0.0], [b[2][0], 0.0, 0.0, 0.0]], &[[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]]), "x along the beam");
+        assert!((b[2][3] + 0.2).abs() < 1e-6, "centred halfway");
+        assert!((b[1][2] - 1.0).abs() < 1e-6, "front faces up toward the eye");
     }
 
     #[test]

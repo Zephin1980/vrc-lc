@@ -38,6 +38,9 @@ const GRAB_REACH: f32 = 0.12;
 /// Pointing works from this close; touching (closer than POKE) clicks.
 const POINT_REACH: f32 = 0.35;
 const POKE: f32 = 0.015;
+/// The beam shows while you aim at the panel from this close, and is this long until it hits.
+const AIM_REACH: f32 = 0.6;
+const BEAM_LENGTH: f32 = 0.3;
 /// The wrist panel's default spot, relative to the left controller: lying along the top of
 /// the forearm, tilted toward you, just behind the wrist.
 fn default_panel() -> Transform {
@@ -192,6 +195,40 @@ fn write_input_files() -> std::io::Result<std::path::PathBuf> {
     Ok(dir.join("actions.json"))
 }
 
+/// The beam's picture: a thin bright core with soft blue edges, fading out toward its far end.
+/// 512x6, so it's about len/85 thick.
+fn beam_pixels() -> (Vec<u8>, (u32, u32)) {
+    let (w, h) = (512u32, 6u32);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let edge = (y as f32 + 0.5 - h as f32 / 2.0).abs() / (h as f32 / 2.0);
+        for x in 0..w {
+            let along = x as f32 / (w - 1) as f32;
+            let fade = (1.0 - along * 0.6).clamp(0.0, 1.0);
+            let core = 1.0 - edge;
+            let a = (core.powf(0.6) * fade * 255.0) as u8;
+            let white = (core * 255.0) as u8;
+            px.extend_from_slice(&[white.max(110), white.max(170), 255, a]);
+        }
+    }
+    (px, (w, h))
+}
+
+/// The dot where the beam lands: white with a blue ring.
+fn dot_pixels() -> (Vec<u8>, (u32, u32)) {
+    let n = 32u32;
+    let mut px = Vec::with_capacity((n * n * 4) as usize);
+    let c = (n as f32 - 1.0) / 2.0;
+    for y in 0..n {
+        for x in 0..n {
+            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt() / c;
+            let (rgb, a) = if d <= 0.62 { ([255, 255, 255], 255) } else if d <= 1.0 { ([106, 160, 255], 255) } else { ([0, 0, 0], 0) };
+            px.extend_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
+        }
+    }
+    (px, (n, n))
+}
+
 /// What a hand is holding in move mode.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Held {
@@ -214,6 +251,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Above other apps' overlays (and so above anything else on your wrist).
     let _ = panel.set_sort_order(100);
     let _ = toast.set_sort_order(100);
+    // The pointing beam (under the panel, so the part past it is hidden) and the dot
+    // where it lands (over the panel).
+    let beam = vr.create_overlay("vrc-lc.beam", "VRC-LC pointer")?;
+    let dot = vr.create_overlay("vrc-lc.dot", "VRC-LC pointer dot")?;
+    let _ = beam.set_sort_order(99);
+    let _ = dot.set_sort_order(101);
+    let (mut beam_px, beam_size) = beam_pixels();
+    beam.set_pixels(&mut beam_px, beam_size.0, beam_size.1)?;
+    let (mut dot_px, dot_size) = dot_pixels();
+    dot.set_pixels(&mut dot_px, dot_size.0, dot_size.1)?;
+    dot.set_width(0.012)?;
+    let (mut beam_shown, mut dot_shown) = (false, false);
     let panel_height = PANEL_WIDTH * PANEL.1 as f32 / PANEL.0 as f32;
     let toast_height = TOAST_WIDTH * TOAST.1 as f32 / TOAST.0 as f32;
 
@@ -348,42 +397,84 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let head = poses.first().copied().flatten();
             let other = if wrist_left { 1 } else { 0 };
 
-            // Pointing at / touching the panel with the other hand.
-            let mut cursor = None;
-            if state.view != View::Move || held.is_none() {
-                if let Some(c) = hand_pose(other) {
-                    if let Some((u, v, dist)) = panel.hit(pose::position(&c), pose::forward(&c)) {
-                        if dist <= POINT_REACH {
-                            let at = (u * PANEL.0 as f32, v * PANEL.1 as f32);
-                            cursor = Some(at);
-                            let pulled = buttons[other].press && !last_buttons[other].press;
-                            let touching = dist <= POKE;
-                            let poked = touching && !was_touching;
-                            was_touching = touching;
-                            if pulled || poked {
-                                vr.buzz(actions, other);
-                                for a in renderer.click(&state, at.0, at.1) {
-                                    handle_action(&a, &mut state, &mut overlay, &mut notes, &mut toast_until, &set_move_mode)?;
-                                    if a == "spot" || a.starts_with("spot:") {
-                                        toast_rel = toast_pose(&overlay);
-                                        toast.attach(0, toast_rel)?;
-                                    }
+            // Pointing at / touching the panel with the other hand. The beam and dot are
+            // overlays of their own, so pointing never redraws the panel.
+            let mut aim: Option<(Transform, Option<vr::Hit>)> = None;
+            if held.is_none() {
+                if let (Some(c), Some(w)) = (hand_pose(other), wrist) {
+                    let (from, dir) = (pose::position(&c), pose::forward(&c));
+                    let hit = panel.hit(from, dir).filter(|h| h.distance <= POINT_REACH);
+                    // Show the beam when aiming roughly at the panel from nearby, before it hits.
+                    let centre = pose::position(&pose::mul(&w, &panel_rel));
+                    let to = [centre[0] - from[0], centre[1] - from[1], centre[2] - from[2]];
+                    let dist = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+                    let facing = dist > 1e-4 && (to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2]) / dist > 0.75;
+                    if hit.is_some() || (facing && dist <= AIM_REACH) {
+                        aim = Some((c, hit));
+                    }
+                    if let Some(h) = hit {
+                        let at = (h.u * PANEL.0 as f32, h.v * PANEL.1 as f32);
+                        let pulled = buttons[other].press && !last_buttons[other].press;
+                        let touching = h.distance <= POKE;
+                        let poked = touching && !was_touching;
+                        was_touching = touching;
+                        if pulled || poked {
+                            vr.buzz(actions, other);
+                            for a in renderer.click(&state, at.0, at.1) {
+                                handle_action(&a, &mut state, &mut overlay, &mut notes, &mut toast_until, &set_move_mode)?;
+                                if a.starts_with("spot:") {
+                                    toast_rel = toast_pose(&overlay);
+                                    toast.attach(0, toast_rel)?;
                                 }
-                                panel.show(overlay.panel || state.view == View::Move)?;
-                                dirty = true;
                             }
+                            panel.show(overlay.panel || state.view == View::Move)?;
+                            dirty = true;
                         }
+                    } else {
+                        was_touching = false;
                     }
                 }
             }
-            if cursor.is_none() {
-                was_touching = false;
+            match (aim, head) {
+                (Some((c, hit)), Some(hd)) => {
+                    let len = hit.map(|h| h.distance).unwrap_or(BEAM_LENGTH).max(0.01);
+                    beam.set_width(len)?;
+                    beam.place(pose::beam(pose::position(&c), pose::forward(&c), len, pose::position(&hd)))?;
+                    beam.set_alpha(if hit.is_some() { 1.0 } else { 0.45 })?;
+                    match (hit, wrist) {
+                        (Some(h), Some(w)) => {
+                            let lift = 0.002;
+                            let at = [h.point[0] + h.normal[0] * lift, h.point[1] + h.normal[1] * lift, h.point[2] + h.normal[2] * lift];
+                            dot.place(pose::moved_to(&pose::mul(&w, &panel_rel), at))?;
+                            if !dot_shown {
+                                dot.show(true)?;
+                                dot_shown = true;
+                            }
+                        }
+                        _ => {
+                            if dot_shown {
+                                dot.show(false)?;
+                                dot_shown = false;
+                            }
+                        }
+                    }
+                    if !beam_shown {
+                        beam.show(true)?;
+                        beam_shown = true;
+                    }
+                    busy = true;
+                }
+                _ => {
+                    if beam_shown {
+                        beam.show(false)?;
+                        beam_shown = false;
+                    }
+                    if dot_shown {
+                        dot.show(false)?;
+                        dot_shown = false;
+                    }
+                }
             }
-            if cursor != state.cursor {
-                state.cursor = cursor;
-                dirty = true;
-            }
-            busy |= cursor.is_some();
 
             // Grabbing in move mode.
             if state.view == View::Move {

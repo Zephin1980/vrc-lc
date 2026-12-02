@@ -48,6 +48,18 @@ pub struct Actions {
     hands: [sys::VRInputValueHandle_t; 2],
 }
 
+/// Where a ray met an overlay.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    /// From the overlay's top-left, 0..1.
+    pub u: f32,
+    pub v: f32,
+    /// Metres along the ray.
+    pub distance: f32,
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+}
+
 /// One hand's buttons this frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Buttons {
@@ -255,9 +267,8 @@ impl Overlay<'_> {
         check("SetOverlayRaw", unsafe { f(self.handle, rgba.as_mut_ptr().cast(), width, height, 4) })
     }
 
-    /// Where a ray (standing space) hits the overlay: (u, v) from the top-left, and how far
-    /// along the ray.
-    pub fn hit(&self, from: [f32; 3], dir: [f32; 3]) -> Option<(f32, f32, f32)> {
+    /// Where a ray (standing space) hits the overlay, if it does.
+    pub fn hit(&self, from: [f32; 3], dir: [f32; 3]) -> Option<Hit> {
         let f = self.vr.ov().ComputeOverlayIntersection?;
         let mut params = sys::VROverlayIntersectionParams_t {
             vSource: sys::HmdVector3_t { v: from },
@@ -266,7 +277,28 @@ impl Overlay<'_> {
         };
         let mut out = sys::VROverlayIntersectionResults_t::default();
         // SAFETY: both structs are read/written during the call.
-        unsafe { f(self.handle, &mut params, &mut out) }.then_some((out.vUVs.v[0], out.vUVs.v[1], out.fDistance))
+        unsafe { f(self.handle, &mut params, &mut out) }.then_some(Hit {
+            u: out.vUVs.v[0],
+            v: out.vUVs.v[1],
+            distance: out.fDistance,
+            point: out.vPoint.v,
+            normal: out.vNormal.v,
+        })
+    }
+
+    /// Places the overlay in the standing play space (not attached to anything).
+    pub fn place(&self, transform: Transform) -> Result<(), VrError> {
+        let f = self.vr.ov().SetOverlayTransformAbsolute.ok_or_else(|| VrError("SetOverlayTransformAbsolute missing".into()))?;
+        let mut m = sys::HmdMatrix34_t { m: transform };
+        // SAFETY: OpenVR reads the matrix during the call.
+        check("SetOverlayTransformAbsolute", unsafe { f(self.handle, sys::ETrackingUniverseOrigin_TrackingUniverseStanding, &mut m) })
+    }
+
+    /// 0 (invisible) to 1 (opaque).
+    pub fn set_alpha(&self, alpha: f32) -> Result<(), VrError> {
+        let f = self.vr.ov().SetOverlayAlpha.ok_or_else(|| VrError("SetOverlayAlpha missing".into()))?;
+        // SAFETY: plain call.
+        check("SetOverlayAlpha", unsafe { f(self.handle, alpha) })
     }
 
     /// Draw above overlays with a lower number (other apps usually use 0).
