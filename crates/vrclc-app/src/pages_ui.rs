@@ -233,6 +233,15 @@ struct Col {
     right: bool,
 }
 
+/// Columns this narrow keep their width when a table shrinks to fit.
+const SMALL_COLUMN: f32 = 60.0;
+
+/// A column of icon buttons (no title, narrow). Those at the end of a table are pinned to its
+/// right edge.
+fn is_button_column(c: &Col) -> bool {
+    c.title.is_empty() && !c.stretch && c.width <= SMALL_COLUMN
+}
+
 const fn col(title: &'static str, width: f32, sortable: bool) -> Col {
     Col { title, width, stretch: false, sortable, right: false }
 }
@@ -272,9 +281,13 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
         with_p(|p| p.tables.insert(tname.to_string(), loaded));
     }
     let mut st = with_p(|p| p.tables.get(tname).cloned()).unwrap_or_default();
-    let order = column_order(&st.order, cols.len());
+    // Button columns (no title, narrow) stay pinned at the right edge, always in view;
+    // the rest can be moved, resized, shrunk and scrolled sideways.
+    let first_pinned = cols.iter().rposition(|c| !is_button_column(c)).map_or(0, |i| i + 1);
+    let pinned: Vec<usize> = (first_pinned..cols.len()).collect();
+    let order: Vec<usize> = column_order(&st.order, cols.len()).into_iter().filter(|i| !pinned.contains(i)).collect();
     let width_of = |i: usize| st.widths.get(&i).copied().unwrap_or(cols[i].width);
-    st.shown = order.clone();
+    st.shown = order.iter().chain(&pinned).copied().collect();
     st.shown_widths = order.iter().map(|&i| (width_of(i), cols[i].stretch)).collect();
     let sc = st.sort.max(0) as usize;
     if cols.get(sc).is_some_and(|c| c.sortable) {
@@ -301,17 +314,27 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
                 })
                 .collect::<Vec<_>>(),
         )),
+        pinned_columns: ModelRc::new(VecModel::from(
+            pinned.iter().map(|&i| TableColumn { title: "".into(), width: cols[i].width, stretch: false, sortable: false, align_right: false }).collect::<Vec<_>>(),
+        )),
+        pinned_width: pinned.iter().map(|&i| cols[i].width + 10.0).sum::<f32>() + if pinned.is_empty() { 0.0 } else { 10.0 },
         rows: ModelRc::new(VecModel::from(
             shown
                 .into_iter()
                 .map(|r| {
                     // Cells in the columns' order.
-                    let cells: Vec<TableCell> = if r.cells.len() == cols.len() { order.iter().map(|&i| r.cells[i].clone()).collect() } else { r.cells };
-                    TableRow { cells: ModelRc::new(VecModel::from(cells)), dim: r.dim, header: false, collapsed: false }
+                    let (cells, pins): (Vec<TableCell>, Vec<TableCell>) = if r.cells.len() == cols.len() {
+                        (order.iter().map(|&i| r.cells[i].clone()).collect(), pinned.iter().map(|&i| r.cells[i].clone()).collect())
+                    } else {
+                        (r.cells, Vec::new())
+                    };
+                    TableRow { cells: ModelRc::new(VecModel::from(cells)), pinned: ModelRc::new(VecModel::from(pins)), dim: r.dim, header: false, collapsed: false }
                 })
                 .collect::<Vec<_>>(),
         )),
         content_width: order.iter().map(|&i| width_of(i) + 10.0).sum::<f32>() + 20.0,
+        // The part that doesn't shrink: small columns, spacing and padding.
+        fixed_width: order.iter().map(|&i| if width_of(i) <= SMALL_COLUMN { width_of(i) + 10.0 } else { 10.0 }).sum::<f32>() + 20.0,
         sort_column: order.iter().position(|&i| i as i32 == st.sort).map(|p| p as i32).unwrap_or(-1),
         sort_ascending: st.asc,
         page: st.page as i32,
@@ -1228,7 +1251,7 @@ fn notifications(ui: &MainWindow) {
     let filter = ui.global::<Pages>().get_notifications_filter();
     let q = query("notifications");
     let icons = ui.global::<Icons>();
-    let (accept, decline, trash) = (icons.get_check(), icons.get_close(), icons.get_trash());
+    let (accept, decline, trash, eye, mail) = (icons.get_check(), icons.get_close(), icons.get_trash(), icons.get_eye(), icons.get_mail());
     let rows = with_state(|st| {
         let list = st.history.as_ref().and_then(|h| h.notifications(2000).ok()).unwrap_or_default();
         list.into_iter()
@@ -1256,10 +1279,11 @@ fn notifications(ui: &MainWindow) {
                     return None;
                 }
                 let done = n_.state == "done";
+                let read = n_.state == "read";
                 let can_answer = !done && (matches!(n_.kind.as_str(), "invite" | "requestInvite" | "friendRequest") || offers("accept"));
                 let can_decline = !done && (!full.is_v2() || offers("decline"));
                 Some(Row {
-                    keys: vec![time_key(n_.time), t(label), t(&n_.sender), t(&group), t(&message), n(0), n(0), n(0)],
+                    keys: vec![time_key(n_.time), t(label), t(&n_.sender), t(&group), t(&message), n(0), n(0), n(0), n(0)],
                     cells: vec![
                         text(fmt_dt(n_.time)),
                         pill(label),
@@ -1267,10 +1291,17 @@ fn notifications(ui: &MainWindow) {
                         name(group),
                         text(message),
                         if can_answer { button(accept.clone(), "Accept / reply") } else { text("") },
-                        if can_decline { button(decline.clone(), "Decline") } else if done { dim("Done") } else { text("") },
+                        if can_decline { button(decline.clone(), "Decline") } else { text("") },
+                        if done {
+                            dim("Done")
+                        } else if read {
+                            button(mail.clone(), "Mark unread")
+                        } else {
+                            button(eye.clone(), "Mark read")
+                        },
                         button(trash.clone(), "Delete"),
                     ],
-                    dim: done,
+                    dim: done || read,
                     payload: Payload::Notification(n_.id.clone()),
                 })
             })
@@ -1280,7 +1311,7 @@ fn notifications(ui: &MainWindow) {
     show_table(
         ui,
         "notifications",
-        &[col("Date", 120.0, true), col("Type", 120.0, true), col("User", 160.0, true), col("Group", 140.0, true), stretch("Message", 240.0, true), col("", 36.0, false), col("", 50.0, false), col("", 36.0, false)],
+        &[col("Date", 120.0, true), col("Type", 120.0, true), col("User", 160.0, true), col("Group", 140.0, true), stretch("Message", 240.0, true), col("", 30.0, false), col("", 30.0, false), col("", 40.0, false), col("", 30.0, false)],
         rows,
         0,
     );
@@ -1557,6 +1588,13 @@ pub fn start(ui: &MainWindow) {
         }
     });
     let weak = ui.as_weak();
+    let weak = ui.as_weak();
+    g.on_mark_all_read(move || {
+        if let Some(ui) = weak.upgrade() {
+            mark_all_notifications_read(&ui);
+        }
+    });
+    let weak = ui.as_weak();
     g.on_refresh(move |what| {
         match what.as_str() {
             "moderation" => send(Command::LoadModerations),
@@ -1715,7 +1753,20 @@ fn cell_clicked(ui: &MainWindow, table: &str, c: i32, p: Payload) {
     }
 }
 
-fn notification_action(ui: &MainWindow, id: &str, c: i32) {
+/// Marks every new notification read (page button and the bell's list).
+pub(crate) fn mark_all_notifications_read(ui: &MainWindow) {
+    with_state(|st| {
+        if let Some(h) = st.history.as_mut() {
+            let _ = h.mark_all_notifications_read();
+        }
+    });
+    refresh(ui);
+    crate::account_ui::show_notices(ui);
+}
+
+/// Does what a notification's column asks: 5 accept, 6 decline, 7 read/unread, 8 delete;
+/// other columns open the sender or group. Also used by the bell's list.
+pub(crate) fn notification_action(ui: &MainWindow, id: &str, c: i32) {
     let Some(n_) = with_state(|st| st.history.as_ref().and_then(|h| h.notifications(5000).ok()).and_then(|v| v.into_iter().find(|x| x.id == id))).flatten() else { return };
     let set_state = |state: &str| {
         with_state(|st| {
@@ -1724,6 +1775,14 @@ fn notification_action(ui: &MainWindow, id: &str, c: i32) {
             }
         });
     };
+    if c == 7 {
+        if n_.state != "done" {
+            set_state(if n_.state == "read" { "new" } else { "read" });
+        }
+        refresh(ui);
+        crate::account_ui::show_notices(ui);
+        return;
+    }
     let full = as_notification(&n_);
     if full.is_v2() {
         let answer = |t: &str| full.responses().into_iter().find(|(k, _)| k == t);
@@ -1733,7 +1792,7 @@ fn notification_action(ui: &MainWindow, id: &str, c: i32) {
                 send(Command::RespondNotification { notification_id: n_.id.clone(), response_type: kind, data });
                 set_state("done");
             }
-            7 => {
+            8 => {
                 send(Command::DeleteNotification { notification_id: n_.id.clone() });
                 set_state("removed");
             }
@@ -1753,6 +1812,7 @@ fn notification_action(ui: &MainWindow, id: &str, c: i32) {
             }
         }
         refresh(ui);
+        crate::account_ui::show_notices(ui);
         return;
     }
     match c {
@@ -1783,7 +1843,7 @@ fn notification_action(ui: &MainWindow, id: &str, c: i32) {
             send(Command::HideNotification { notification_id: n_.id.clone() });
             set_state("done");
         }
-        7 => {
+        8 => {
             send(Command::HideNotification { notification_id: n_.id.clone() });
             set_state("removed");
         }
@@ -1795,6 +1855,7 @@ fn notification_action(ui: &MainWindow, id: &str, c: i32) {
         }
     }
     refresh(ui);
+    crate::account_ui::show_notices(ui);
 }
 
 fn connect_social(ui: &MainWindow) {

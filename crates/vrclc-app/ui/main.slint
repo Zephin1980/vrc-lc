@@ -148,6 +148,8 @@ export component MainWindow inherits Window {
     in property <[NoticeRow]> notices;
     callback accept-notice(int);
     callback dismiss-notice(int);
+    callback read-notice(int);
+    callback read-all-notices();
 
     // Account tab
     in property <int> account-state: 3;
@@ -682,6 +684,19 @@ export component MainWindow inherits Window {
                         groups: root.my-groups;
                         groups-tab-title: root.groups-tab-title;
                         unread: root.unread;
+                        notices: root.notices;
+                        accept-notice(i) => {
+                            root.accept-notice(i);
+                        }
+                        read-notice(i) => {
+                            root.read-notice(i);
+                        }
+                        dismiss-notice(i) => {
+                            root.dismiss-notice(i);
+                        }
+                        read-all-notices => {
+                            root.read-all-notices();
+                        }
                         tab <=> root.panel-tab;
                         query <=> root.quick-query;
                         group-favorites <=> root.friends-group-favorites;

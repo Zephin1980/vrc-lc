@@ -466,16 +466,32 @@ fn fill_pages(ui: &MainWindow) {
     let rank = |text: &str, col_: u32| TableCell { kind: 7, text: text.into(), color: slint::Color::from_rgb_u8((col_ >> 16) as u8, (col_ >> 8) as u8, col_ as u8), ..Default::default() };
     let face = |hue: u8| TableCell { kind: 4, has_image: hue > 0, image: if hue > 0 { round_sample(hue) } else { Default::default() }, ..Default::default() };
     let icon = |img: slint::Image| TableCell { kind: 5, icon: img, ..Default::default() };
-    let rows = |v: Vec<Vec<TableCell>>| ModelRc::new(VecModel::from(v.into_iter().map(|cells| TableRow { cells: ModelRc::new(VecModel::from(cells)), ..Default::default() }).collect::<Vec<_>>()));
-    let view = |cols: Vec<TableColumn>, r: ModelRc<TableRow>, pages: i32| TableView {
+    let rows = |v: Vec<Vec<TableCell>>| v;
+    // Like the real tables: trailing button columns (no title, narrow) are pinned right.
+    let view = |mut cols: Vec<TableColumn>, mut r: Vec<Vec<TableCell>>, pages: i32| {
+        let split = cols.iter().rposition(|c| !(c.title.is_empty() && !c.stretch && c.width <= 60.0)).map_or(0, |i| i + 1);
+        let pinned = cols.split_off(split);
+        let rows: Vec<TableRow> = r
+            .iter_mut()
+            .map(|cells| {
+                let pins = if cells.len() > split { cells.split_off(split) } else { Vec::new() };
+                TableRow { cells: ModelRc::new(VecModel::from(cells.clone())), pinned: ModelRc::new(VecModel::from(pins)), ..Default::default() }
+            })
+            .collect();
+        TableView {
+        content_width: cols.iter().map(|c| c.width + 10.0).sum::<f32>() + 20.0,
+        fixed_width: cols.iter().map(|c| if c.width <= 60.0 { c.width + 10.0 } else { 10.0 }).sum::<f32>() + 20.0,
+        pinned_width: pinned.iter().map(|c| c.width + 10.0).sum::<f32>() + if pinned.is_empty() { 0.0 } else { 10.0 },
+        pinned_columns: ModelRc::new(VecModel::from(pinned)),
         columns: ModelRc::new(VecModel::from(cols)),
-        rows: r,
+        rows: ModelRc::new(VecModel::from(rows)),
         sort_column: 0,
         page: 1,
         pages,
         buttons: ModelRc::new(VecModel::from(if pages > 5 { vec![1, 2, 3, 0, pages] } else { (1..=pages).collect() })),
         per_page_index: 1,
         ..Default::default()
+        }
     };
     g.set_feed(view(
         vec![col("Date", 120.0, false, true), col("Type", 90.0, false, true), col("User", 200.0, false, true), col("Detail", 200.0, true, false)],

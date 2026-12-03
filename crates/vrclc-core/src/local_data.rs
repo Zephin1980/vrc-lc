@@ -170,6 +170,19 @@ impl History {
         Ok(())
     }
 
+    /// Every stored notification's state (new, read, done, removed), by ID.
+    pub fn notification_states(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self.conn.prepare("SELECT id, state FROM notifications")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// Marks every new notification read.
+    pub fn mark_all_notifications_read(&mut self) -> Result<()> {
+        self.conn.execute("UPDATE notifications SET state = 'read' WHERE state = 'new'", [])?;
+        Ok(())
+    }
+
     /// Stored notifications, newest first (removed ones left out).
     pub fn notifications(&self, limit: usize) -> Result<Vec<StoredNotification>> {
         let mut stmt = self.conn.prepare(
@@ -287,5 +300,22 @@ mod tests {
         assert_eq!(all[0].details["worldName"], "Cabin");
         h.set_notification_state("not_1", "removed").unwrap();
         assert!(h.notifications(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn mark_all_read_leaves_answered_ones() {
+        let mut h = History::open_in_memory().unwrap();
+        let n = |id: &str| StoredNotification { id: id.into(), time: Some(t("2026-11-01 10:00:00")), kind: "invite".into(), state: "new".into(), ..notification_stub() };
+        h.store_notification(&n("a")).unwrap();
+        h.store_notification(&n("b")).unwrap();
+        h.set_notification_state("b", "done").unwrap();
+        h.mark_all_notifications_read().unwrap();
+        let states = h.notification_states().unwrap();
+        assert_eq!(states["a"], "read");
+        assert_eq!(states["b"], "done");
+    }
+
+    fn notification_stub() -> StoredNotification {
+        StoredNotification { id: String::new(), time: None, kind: String::new(), sender_id: String::new(), sender: String::new(), message: String::new(), details: serde_json::Value::Null, state: String::new() }
     }
 }

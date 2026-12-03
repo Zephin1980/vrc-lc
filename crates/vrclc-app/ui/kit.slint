@@ -531,6 +531,8 @@ export struct TableCell {
 
 export struct TableRow {
     cells: [TableCell],
+    // Cells of the pinned button columns, at the right edge.
+    pinned: [TableCell],
     // Shown fainter (e.g. someone who left).
     dim: bool,
     // A group header spanning the row (Game Log instances).
@@ -643,20 +645,25 @@ component Cell inherits Rectangle {
 
 export component Table inherits Rectangle {
     in property <[TableColumn]> columns;
+    // Button columns kept at the right edge, outside the sideways scrolling.
+    in property <[TableColumn]> pinned-columns;
+    in property <length> pinned-width;
     in property <[TableRow]> rows;
     in property <int> sort-column: -1;
     in property <bool> sort-ascending;
     in property <length> row-height: 30px;
     callback sort(int);
     callback row-clicked(int);
+    // Row and column; pinned columns come after the others.
     callback cell-clicked(int, int);
     // A column dragged to a new width; -1px puts it back to its usual width.
     callback resize-column(int, length);
-    // A column dragged to x (in the scrolled content); the table's width for working out
-    // where the spare width went.
+    // A column dragged to x (at its usual widths); that area's width, likewise.
     callback move-column(int, length, length);
-    // Every column's width added up, so wide tables scroll sideways.
+    // The scrolling columns' widths added up, and the part of that which doesn't shrink
+    // (small columns, spacing, padding).
     in property <length> content-width;
+    in property <length> fixed-width;
     // While dragging a column edge: which column and how far.
     property <int> drag-col: -1;
     property <length> drag-delta;
@@ -664,8 +671,25 @@ export component Table inherits Rectangle {
     property <int> moving-col: -1;
     property <length> move-x;
     property <bool> swallow-click;
+    // The scrolling area's width, and how far it's scrolled sideways.
+    property <length> area-width: max(0px, root.width - 2px - root.pinned-width - root.bar-width);
+    // Room kept for the vertical scrollbar, so the pinned buttons never sit under it.
+    property <length> bar-width: 12px;
+    property <length> hx;
+    // Wide columns shrink to fit (down to 55%); past that the area scrolls sideways.
+    property <length> shrinkable: max(1px, root.content-width - root.fixed-width);
+    property <float> fit: clamp((root.area-width - root.fixed-width) / root.shrinkable, 0.55, 1);
+    property <length> fitted-width: root.fixed-width + root.shrinkable * root.fit;
+    property <length> max-hx: max(0px, root.fitted-width - root.area-width);
+    property <length> shift: min(root.hx, root.max-hx);
+    pure function base-w(j: int) -> length {
+        return root.columns[j].width > 60px ? root.columns[j].width * root.fit : root.columns[j].width;
+    }
     pure function col-w(j: int) -> length {
-        return j == root.drag-col ? max(30px, root.columns[j].width + root.drag-delta) : root.columns[j].width;
+        return j == root.drag-col ? max(30px, root.base-w(j) + root.drag-delta) : root.base-w(j);
+    }
+    pure function unfit(j: int, w: length) -> length {
+        return root.columns[j].width > 60px ? w / root.fit : w;
     }
     background: Theme.card;
     border-radius: Theme.radius;
@@ -673,142 +697,215 @@ export component Table inherits Rectangle {
     border-color: Theme.border;
     clip: true;
     min-width: 0;
-    sideways := Flickable {
-        viewport-width: max(root.width, root.content-width);
-        viewport-height: self.height;
     VerticalLayout {
-        width: sideways.viewport-width;
-        height: sideways.height;
         padding: 1px;
-        header := HorizontalLayout {
+        HorizontalLayout {
             height: 34px;
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 10px;
-            for c[j] in root.columns: hc := Rectangle {
-                min-width: root.col-w(j);
-                max-width: c.stretch ? 100000px : root.col-w(j);
-                horizontal-stretch: c.stretch ? 1 : 0;
-                background: root.moving-col == j ? Theme.accent-bg : transparent;
-                HorizontalLayout {
-                    spacing: 4px;
-                    alignment: c.align-right ? end : start;
-                    Text {
-                        text: c.title;
-                        color: Theme.text;
-                        font-size: 12px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    if c.sortable: VerticalLayout {
-                        alignment: center;
-                        Icon {
-                            icon: Icons.sort;
-                            size: 12px;
-                            tint: j == root.sort-column ? Theme.accent-text : Theme.text-faint;
-                        }
-                    }
-                }
-                // Click to sort; drag sideways to move the column.
-                TouchArea {
-                    mouse-cursor: root.moving-col == j ? MouseCursor.grabbing : c.sortable ? MouseCursor.pointer : MouseCursor.default;
-                    moved => {
-                        if self.pressed && (root.moving-col == j || abs(self.mouse-x - self.pressed-x) > 6px) {
-                            root.moving-col = j;
-                            root.move-x = hc.x + self.mouse-x;
-                        }
-                    }
-                    pointer-event(e) => {
-                        if e.kind == PointerEventKind.up && root.moving-col == j {
-                            root.move-column(j, hc.x + self.mouse-x, sideways.viewport-width);
-                            root.moving-col = -1;
-                            root.swallow-click = true;
-                        }
-                    }
-                    clicked => {
-                        if root.swallow-click {
-                            root.swallow-click = false;
-                        } else if c.sortable {
-                            root.sort(j);
-                        }
-                    }
-                }
-                // Drag the right edge to resize; double-click it for the usual width.
-                Rectangle {
-                    x: parent.width + 1px;
-                    width: 8px;
-                    TouchArea {
-                        mouse-cursor: col-resize;
-                        moved => {
-                            if self.pressed {
-                                root.drag-col = j;
-                                root.drag-delta = self.mouse-x - self.pressed-x;
+            Rectangle {
+                clip: true;
+                horizontal-stretch: 1;
+                header := HorizontalLayout {
+                    x: -root.shift;
+                    width: max(parent.width, root.fitted-width);
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    for c[j] in root.columns: hc := Rectangle {
+                        min-width: root.col-w(j);
+                        max-width: c.stretch ? 100000px : root.col-w(j);
+                        horizontal-stretch: c.stretch ? 1 : 0;
+                        background: root.moving-col == j ? Theme.accent-bg : transparent;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: c.align-right ? end : start;
+                            Text {
+                                text: c.title;
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if c.sortable: VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    icon: Icons.sort;
+                                    size: 12px;
+                                    tint: j == root.sort-column ? Theme.accent-text : Theme.text-faint;
+                                }
                             }
                         }
-                        pointer-event(e) => {
-                            if e.kind == PointerEventKind.up && root.drag-col == j {
-                                root.resize-column(j, max(30px, c.width + root.drag-delta));
-                                root.drag-col = -1;
-                                root.drag-delta = 0;
+                        // Click to sort; drag sideways to move the column.
+                        TouchArea {
+                            mouse-cursor: root.moving-col == j ? MouseCursor.grabbing : c.sortable ? MouseCursor.pointer : MouseCursor.default;
+                            moved => {
+                                if self.pressed && (root.moving-col == j || abs(self.mouse-x - self.pressed-x) > 6px) {
+                                    root.moving-col = j;
+                                    root.move-x = hc.x + self.mouse-x;
+                                }
+                            }
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.up && root.moving-col == j {
+                                    root.move-column(j, (hc.x + self.mouse-x) / root.fit, header.width / root.fit);
+                                    root.moving-col = -1;
+                                    root.swallow-click = true;
+                                }
+                            }
+                            clicked => {
+                                if root.swallow-click {
+                                    root.swallow-click = false;
+                                } else if c.sortable {
+                                    root.sort(j);
+                                }
                             }
                         }
-                        double-clicked => {
-                            root.resize-column(j, -1px);
+                        // Drag the right edge to resize; double-click it for the usual width.
+                        Rectangle {
+                            x: parent.width + 1px;
+                            width: 8px;
+                            TouchArea {
+                                mouse-cursor: col-resize;
+                                moved => {
+                                    if self.pressed {
+                                        root.drag-col = j;
+                                        root.drag-delta = self.mouse-x - self.pressed-x;
+                                    }
+                                }
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.up && root.drag-col == j {
+                                        root.resize-column(j, max(30px, root.unfit(j, root.base-w(j) + root.drag-delta)));
+                                        root.drag-col = -1;
+                                        root.drag-delta = 0;
+                                    }
+                                }
+                                double-clicked => {
+                                    root.resize-column(j, -1px);
+                                }
+                            }
+                            Rectangle {
+                                x: 3px;
+                                width: 1px;
+                                y: 8px;
+                                height: parent.height - 16px;
+                                background: Theme.border;
+                            }
                         }
                     }
-                    Rectangle {
-                        x: 3px;
-                        width: 1px;
-                        y: 8px;
-                        height: parent.height - 16px;
-                        background: Theme.border;
-                    }
                 }
+            }
+            if root.pinned-width > 0: Rectangle {
+                width: root.pinned-width;
+                background: Theme.card;
+            }
+            Rectangle {
+                width: root.bar-width;
             }
         }
         Rectangle {
             height: 1px;
             background: Theme.border;
         }
-        ListView {
+        body := ScrollView {
             vertical-stretch: 1;
-            max-height: 100000px;
-            for r[i] in root.rows: Rectangle {
-                height: root.row-height;
-                background: r.header ? Theme.raised : t.has-hover ? Theme.card-hover : transparent;
-                t := TouchArea {
-                    clicked => {
-                        root.row-clicked(i);
+            content-width: root.width - 2px;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: root.width - 2px;
+                alignment: start;
+                for r[i] in root.rows: Rectangle {
+                    height: root.row-height;
+                    background: r.header ? Theme.raised : t.has-hover ? Theme.card-hover : Theme.card;
+                    t := TouchArea {
+                        clicked => {
+                            root.row-clicked(i);
+                        }
+                    }
+                    HorizontalLayout {
+                        Rectangle {
+                            clip: true;
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                x: -root.shift;
+                                width: max(parent.width, root.fitted-width);
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                for c[j] in r.cells: Cell {
+                                    min-width: r.header ? 0 : root.col-w(j);
+                                    max-width: r.header ? 100000px : root.columns[j].stretch ? 100000px : root.col-w(j);
+                                    horizontal-stretch: r.header || root.columns[j].stretch ? 1 : 0;
+                                    cell: c;
+                                    dim: r.dim;
+                                    clicked => {
+                                        root.cell-clicked(i, j);
+                                    }
+                                }
+                            }
+                        }
+                        if root.pinned-width > 0: HorizontalLayout {
+                            width: root.pinned-width + root.bar-width;
+                            padding-right: 10px + root.bar-width;
+                            padding-left: 10px;
+                            spacing: 10px;
+                            for c[k] in r.pinned: Cell {
+                                width: k < root.pinned-columns.length ? root.pinned-columns[k].width : 0;
+                                cell: c;
+                                dim: r.dim;
+                                clicked => {
+                                    root.cell-clicked(i, root.columns.length + k);
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.border.with-alpha(0.5);
                     }
                 }
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 10px;
-                    for c[j] in r.cells: Cell {
-                        min-width: r.header ? 0 : root.col-w(j);
-                        max-width: r.header ? 100000px : root.columns[j].stretch ? 100000px : root.col-w(j);
-                        horizontal-stretch: r.header || root.columns[j].stretch ? 1 : 0;
-                        cell: c;
-                        dim: r.dim;
-                        clicked => {
-                            root.cell-clicked(i, j);
+            }
+        }
+        // A sideways scrollbar under the scrolling columns, when they don't fit.
+        if root.max-hx > 0: Rectangle {
+            height: 12px;
+            HorizontalLayout {
+                track := Rectangle {
+                    horizontal-stretch: 1;
+                    property <length> thumb: max(30px, self.width * root.area-width / root.fitted-width);
+                    Rectangle {
+                        x: (track.width - track.thumb) * root.shift / root.max-hx;
+                        y: 3px;
+                        width: track.thumb;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: bar.pressed || bar.has-hover ? Theme.text-dim : Theme.text-faint;
+                    }
+                    property <length> start-hx;
+                    bar := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                // Clicking the track jumps there; then drag.
+                                root.hx = clamp((self.mouse-x - track.thumb / 2) / max(1px, track.width - track.thumb) * root.max-hx, 0px, root.max-hx);
+                                track.start-hx = root.hx;
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.hx = clamp(track.start-hx + (self.mouse-x - self.pressed-x) / max(1px, track.width - track.thumb) * root.max-hx, 0px, root.max-hx);
+                            }
                         }
                     }
                 }
                 Rectangle {
-                    y: parent.height - 1px;
-                    height: 1px;
-                    background: Theme.border.with-alpha(0.5);
+                    width: root.pinned-width + root.bar-width;
                 }
             }
         }
     }
-    }
     // Where a moved column will land.
     if root.moving-col >= 0: Rectangle {
-        x: root.move-x + sideways.viewport-x;
+        x: root.move-x - root.shift;
         y: 4px;
         width: 2px;
         height: 30px;

@@ -52,6 +52,8 @@ pub(crate) struct UiState {
     pub(crate) settings: Arc<Mutex<Settings>>,
     /// The instance the game log says you're in, shared with the Instance tab.
     pub(crate) my_location: Rc<RefCell<Option<String>>>,
+    /// Your current world's name, from the game log (for the ME row).
+    pub(crate) my_world: Option<String>,
     pub(crate) history: Option<History>,
     pub(crate) two_factor_methods: Vec<TwoFactorMethod>,
     pub(crate) me: Option<Box<CurrentUser>>,
@@ -69,6 +71,8 @@ pub(crate) struct UiState {
     /// Whether the last page of members was full, so there may be more.
     pub(crate) more_members: bool,
     pub(crate) notices: Vec<Notification>,
+    /// The IDs of the notifications in the bell's list, in its order.
+    pub(crate) notice_ids: Vec<String>,
     pub(crate) profile: Option<ProfileSubject>,
     /// Newest first.
     pub(crate) feed: Vec<EventRow>,
@@ -174,6 +178,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         tx: tx.clone(),
         settings,
         my_location,
+        my_world: None,
         history,
         two_factor_methods: Vec::new(),
         me: None,
@@ -189,6 +194,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         group: None,
         more_members: false,
         notices: Vec::new(),
+        notice_ids: Vec::new(),
         profile: None,
         feed: Vec::new(),
         friend_log: Vec::new(),
@@ -234,6 +240,18 @@ pub fn update_presence(input: Option<vrclc_core::discord::PresenceInput>) {
     let settings = with_state(|st| st.settings.lock().unwrap().discord.clone());
     if let Some(settings) = settings {
         send(Command::Presence { input, settings });
+    }
+}
+
+/// Your current world's name from the game log; redraws the ME row when it changes.
+pub(crate) fn set_my_world(ui: &MainWindow, name: Option<String>) {
+    let changed = with_state(|st| {
+        let changed = st.my_world != name;
+        st.my_world = name;
+        changed
+    });
+    if changed == Some(true) {
+        show_friends(ui);
     }
 }
 
@@ -442,14 +460,23 @@ fn connect_callbacks(ui: &MainWindow) {
             send(Command::ImportFavorites { kind, ids });
         }
     });
-    ui.on_accept_notice(|i| {
-        if let Some(Some(id)) = with_state(|st| st.notices.get(i.max(0) as usize).map(|n| n.id.clone())) {
-            send(Command::AcceptFriendRequest { notification_id: id });
+    // The bell's list: same actions as the Notifications page's buttons.
+    let notice = |column: i32| {
+        let weak = ui.as_weak();
+        move |i: i32| {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Some(Some(id)) = with_state(|st| st.notice_ids.get(i.max(0) as usize).cloned()) {
+                crate::pages_ui::notification_action(&ui, &id, column);
+            }
         }
-    });
-    ui.on_dismiss_notice(|i| {
-        if let Some(Some(id)) = with_state(|st| st.notices.get(i.max(0) as usize).map(|n| n.id.clone())) {
-            send(Command::HideNotification { notification_id: id });
+    };
+    ui.on_accept_notice(notice(5));
+    ui.on_read_notice(notice(7));
+    ui.on_dismiss_notice(notice(8));
+    let weak = ui.as_weak();
+    ui.on_read_all_notices(move || {
+        if let Some(ui) = weak.upgrade() {
+            crate::pages_ui::mark_all_notifications_read(&ui);
         }
     });
 }
@@ -906,14 +933,8 @@ fn apply_update(ui: &MainWindow, update: Update) {
             send(Command::LoadNotifications);
         }
         Update::Notifications(list) => {
-            let rows: Vec<NoticeRow> = list
-                .iter()
-                .filter(|n| unseen(n))
-                .map(|n| NoticeRow { time: notice_time(&n.created_at).into(), text: describe_notification(n).into(), can_accept: n.kind == "friendRequest" })
-                .collect();
-            ui.set_unread(list.iter().filter(|n| unseen(n)).count() as i32);
-            ui.set_notices(ModelRc::new(VecModel::from(rows)));
             with_state(|st| st.notices = list);
+            show_notices(ui);
         }
         Update::SearchResults { query, users, worlds } => {
             let friends: std::collections::HashSet<String> = with_state(|st| st.friends.iter().map(|v| v.friend.user.id.clone()).collect()).unwrap_or_default();
@@ -1233,6 +1254,26 @@ fn describe_notification(n: &Notification) -> String {
 }
 
 /// Whether a notification still needs looking at (the newer kind say when they're seen).
+/// The bell: its count and list are VRChat's unseen notifications that you haven't marked
+/// read, answered or deleted here.
+pub(crate) fn show_notices(ui: &MainWindow) {
+    let Some((rows, ids)) = with_state(|st| {
+        let states = st.history.as_ref().and_then(|h| h.notification_states().ok()).unwrap_or_default();
+        let open: Vec<&Notification> = st.notices.iter().filter(|n| unseen(n) && states.get(&n.id).is_none_or(|s| s == "new")).collect();
+        let rows: Vec<NoticeRow> = open
+            .iter()
+            .map(|n| NoticeRow { time: notice_time(&n.created_at).into(), text: describe_notification(n).into(), can_accept: n.kind == "friendRequest" })
+            .collect();
+        let ids: Vec<String> = open.iter().map(|n| n.id.clone()).collect();
+        st.notice_ids = ids.clone();
+        (rows, ids)
+    }) else {
+        return;
+    };
+    ui.set_unread(ids.len() as i32);
+    ui.set_notices(ModelRc::new(VecModel::from(rows)));
+}
+
 fn unseen(n: &Notification) -> bool {
     !n.is_v2() || !n.details.get("seen").and_then(|v| v.as_bool()).unwrap_or(false)
 }
@@ -1382,7 +1423,10 @@ pub(crate) fn show_friends(ui: &MainWindow) {
                     }
                 }
                 let place = match st.my_location.borrow().as_deref() {
-                    Some(loc) => place_text(loc, None),
+                    Some(loc) => {
+                        let known = Location::parse(loc).and_then(|l| st.world_briefs.get(&l.world_id).map(|w| w.name.clone()));
+                        place_text(loc, st.my_world.clone().or(known).as_deref())
+                    }
                     None => "Not in VRChat".to_string(),
                 };
                 rows.push(FriendRow {

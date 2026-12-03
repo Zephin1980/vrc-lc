@@ -247,6 +247,17 @@ Toolbar: filter by type, search, refresh. Table: Date, Type pill (Invite, Reques
 request, Group change, Group announcement…), User, Group, Photo (group icon), Message (invites:
 flag + world · access (group)), Actions: reply, decline, delete. Paging.
 - Data: notifications endpoints (existing + group notifications — verify).
+- Read state is local (history `notifications.state`: new, read, done, removed): a Mark read /
+  Mark unread button per row, read rows dimmed, "Mark all read" in the toolbar. Nothing is sent
+  to VRChat for read.
+- The bell (top right) opens a list of unread ones (VRChat's unseen, not read/answered/deleted
+  here) with accept (friend requests), mark read and delete, "Mark all read" and a link to this
+  page. Its badge counts the same list.
+
+### UI-TABLE-01 Tables
+Columns shrink to fit (wide ones down to 55% of their width; columns of 60px or less keep
+theirs); past that the columns scroll sideways with a visible scrollbar. Trailing button
+columns (no title, narrow) are pinned at the right edge and never scroll out of view.
 
 ### UI-PAGE-AVATARS-01 My Avatars
 Toolbar: grid/list toggle, filter, search, settings, refresh. Grid: picture, name, platform dots

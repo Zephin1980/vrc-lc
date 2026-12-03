@@ -112,6 +112,7 @@ impl App {
             players: rec.history.players(inst.id, true).map(|p| p.len()).unwrap_or(0),
             since: inst.joined_at,
         });
+        account_ui::set_my_world(ui, presence.as_ref().and_then(|p| p.world_name.clone()));
         if *self.last_presence.borrow() != presence {
             account_ui::update_presence(presence.clone());
             *self.last_presence.borrow_mut() = presence.clone();

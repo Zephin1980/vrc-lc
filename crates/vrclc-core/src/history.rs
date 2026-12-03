@@ -242,7 +242,7 @@ impl History {
                     sender    TEXT NOT NULL DEFAULT '',
                     message   TEXT NOT NULL DEFAULT '',
                     details   TEXT NOT NULL DEFAULT '{}',
-                    state     TEXT NOT NULL DEFAULT 'new'  -- new, done, removed
+                    state     TEXT NOT NULL DEFAULT 'new'  -- new, read, done, removed
                 );
                 CREATE INDEX IF NOT EXISTS notifications_by_time ON notifications(time);
                 "#,

@@ -11,8 +11,12 @@ import { TileGrid } from "detail.slint";
 // One table and its paging.
 export struct TableView {
     columns: [TableColumn],
-    // All columns side by side (for sideways scrolling).
+    // All columns side by side (for sideways scrolling), and the part that doesn't shrink.
     content-width: length,
+    fixed-width: length,
+    // Button columns pinned at the right edge, and their total width.
+    pinned-columns: [TableColumn],
+    pinned-width: length,
     rows: [TableRow],
     sort-column: int,
     sort-ascending: bool,
@@ -179,6 +183,7 @@ export global Pages {
     callback load-mutuals();
     callback load-missing();
     callback refresh(string);
+    callback mark-all-read();
     // My Avatars
     in-out property <[PictureCard]> avatar-cards;
     in-out property <bool> avatar-list;
@@ -199,6 +204,9 @@ export component DataTable inherits VerticalLayout {
         sort-column: root.view.sort-column;
         sort-ascending: root.view.sort-ascending;
         content-width: root.view.content-width;
+        fixed-width: root.view.fixed-width;
+        pinned-columns: root.view.pinned-columns;
+        pinned-width: root.view.pinned-width;
         sort(c) => {
             Pages.table-sort(root.name, c);
         }
@@ -1223,6 +1231,12 @@ export component NotificationsPage inherits VerticalLayout {
         }
         Search {
             page: "notifications";
+        }
+        KButton {
+            text: "Mark all read";
+            clicked => {
+                Pages.mark-all-read();
+            }
         }
         IconButton {
             icon: Icons.refresh;
