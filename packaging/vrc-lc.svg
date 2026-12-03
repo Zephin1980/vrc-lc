@@ -1,8 +1,8 @@
-<!-- VRC-LC icon, made for this project: a plain speech bubble with "LC" (letters drawn as
-     strokes so they don't depend on installed fonts). Not VRChat's logo. -->
+<!-- VRC-LC icon, made for this project: a plain speech bubble with "LC", all square corners
+     (letters drawn as strokes so they don't depend on installed fonts). Not VRChat's logo. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <path d="M36 16 H92 A26 26 0 0 1 118 42 V70 A26 26 0 0 1 92 96 H50 L24 114 L28 94.7 A26 26 0 0 1 10 70 V42 A26 26 0 0 1 36 16 Z"
-        fill="#ffffff" stroke="#b4b4c0" stroke-width="2" stroke-linejoin="round"/>
-    <path d="M28 34 V76 H52" fill="none" stroke="#17171b" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M98.9 39.7 A20 20 0 1 0 98.9 70.3" fill="none" stroke="#17171b" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M10 16 H118 V96 H54 L24 116 L30 96 H10 Z"
+        fill="#ffffff" stroke="#b4b4c0" stroke-width="2" stroke-linejoin="miter"/>
+  <path d="M32.5 30 V75.5 H58" fill="none" stroke="#17171b" stroke-width="13" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <path d="M102 36.5 H72.5 V75.5 H102" fill="none" stroke="#17171b" stroke-width="13" stroke-linecap="butt" stroke-linejoin="miter"/>
 </svg>
