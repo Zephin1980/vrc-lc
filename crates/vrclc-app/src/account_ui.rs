@@ -89,6 +89,8 @@ pub(crate) struct UiState {
     pub(crate) lists: Lists,
     /// The avatar the details popup shows.
     pub(crate) avatar: Option<Avatar>,
+    /// The picture the viewer is showing (or waiting for), at full size.
+    pub(crate) viewer_url: Option<String>,
     /// Folded sections of the Favorites and Avatars lists, as "list/key".
     pub(crate) collapsed: std::collections::HashSet<String>,
     /// Raw API data for the details views, by ID.
@@ -203,6 +205,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         friend_rows: Rc::new(VecModel::default()),
         icon_rows: HashMap::new(),
         lists: Lists::default(),
+        viewer_url: None,
         avatar: None,
         collapsed: Default::default(),
         json: HashMap::new(),
@@ -1518,8 +1521,13 @@ pub(crate) fn show_friends(ui: &MainWindow) {
 
 /// A picture arrived: put it on every row and popup showing it.
 fn show_picture(ui: &MainWindow, result: PictureResult) {
-    let Some(pic) = result.picture else { return };
     let size = result.request.size;
+    if size == crate::details_ui::VIEW_PX {
+        // Full-size pictures only ever go to the viewer; they're too big to keep around.
+        crate::details_ui::viewer_picture(ui, &result.request.url, result.picture.as_deref());
+        return;
+    }
+    let Some(pic) = result.picture else { return };
     let image = if size == ICON_PX {
         round_icon(&pic.rgba, pic.width, pic.height)
     } else {

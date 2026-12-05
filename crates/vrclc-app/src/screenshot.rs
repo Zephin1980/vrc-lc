@@ -157,6 +157,12 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         });
     }
+    if args.iter().any(|a| a == "--viewer") {
+        g.set_viewer_title("Example Friend · banner".into());
+        g.set_viewer_image(sample_picture(1200, 675, 150));
+        g.set_viewer_has_image(true);
+        g.set_viewer_open(true);
+    }
     if with_profile {
         g.set_kind(1);
         g.set_crumbs(ModelRc::new(VecModel::from(vec![SharedString::from("Example Friend")])));

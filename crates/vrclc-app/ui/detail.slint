@@ -73,6 +73,9 @@ component Banner inherits Rectangle {
     in property <bool> round-icon: true;
     in property <string> initial;
     in property <length> banner-height: 130px;
+    // Clicking the picture or the round icon opens it in the picture viewer.
+    callback banner-clicked();
+    callback icon-clicked();
     height: root.has-icon ? root.banner-height + 34px : root.banner-height;
     Rectangle {
         y: 0;
@@ -85,6 +88,12 @@ component Banner inherits Rectangle {
             width: parent.width;
             height: parent.height;
             image-fit: cover;
+        }
+        if root.has-banner: TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.banner-clicked();
+            }
         }
     }
     if root.has-icon || root.initial != "": Rectangle {
@@ -108,6 +117,12 @@ component Banner inherits Rectangle {
             color: Theme.text;
             font-size: 30px;
             font-weight: 700;
+        }
+        if root.has-icon: TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.icon-clicked();
+            }
         }
     }
 }
@@ -373,6 +388,12 @@ component PersonLeft inherits VerticalLayout {
             spacing: 8px;
             padding-bottom: 12px;
             Banner {
+                banner-clicked => {
+                    Details.view-picture("banner");
+                }
+                icon-clicked => {
+                    Details.view-picture("icon");
+                }
                 banner: root.p.banner;
                 has-banner: root.p.has-banner;
                 icon: root.p.icon;
@@ -1016,6 +1037,12 @@ component WorldLeft inherits VerticalLayout {
             spacing: 8px;
             padding-bottom: 12px;
             Banner {
+                banner-clicked => {
+                    Details.view-picture("banner");
+                }
+                icon-clicked => {
+                    Details.view-picture("icon");
+                }
                 banner: root.w.picture;
                 has-banner: root.w.has-picture;
                 banner-height: 170px;
@@ -1256,6 +1283,12 @@ component GroupLeft inherits VerticalLayout {
             spacing: 8px;
             padding-bottom: 12px;
             Banner {
+                banner-clicked => {
+                    Details.view-picture("banner");
+                }
+                icon-clicked => {
+                    Details.view-picture("icon");
+                }
                 banner: root.g.banner;
                 has-banner: root.g.has-banner;
                 icon: root.g.icon;
@@ -1330,6 +1363,14 @@ component GroupLeft inherits VerticalLayout {
 
 // Everything the details views show and do, set from Rust.
 export global Details {
+    // The picture viewer over the details panel: "banner" or "icon" of what's open.
+    callback view-picture(string);
+    callback close-picture();
+    in-out property <bool> viewer-open;
+    in-out property <string> viewer-title;
+    in-out property <image> viewer-image;
+    in-out property <bool> viewer-has-image;
+    in-out property <bool> viewer-loading;
     in-out property <int> kind;
     in-out property <[string]> crumbs;
     in-out property <[string]> tab-names;
@@ -1524,6 +1565,9 @@ export component DetailContent inherits Rectangle {
                                 spacing: 8px;
                                 padding-bottom: 12px;
                                 Banner {
+                                    banner-clicked => {
+                                        Details.view-picture("banner");
+                                    }
                                     banner: Details.avatar.picture;
                                     has-banner: Details.avatar.has-picture;
                                     banner-height: 220px;
@@ -1980,6 +2024,66 @@ export component DetailContent inherits Rectangle {
                     save => {
                         Details.json-save();
                     }
+                }
+            }
+        }
+    }
+
+    // The picture viewer: the picture as large as fits, over a dark backdrop.
+    if Details.viewer-open: Rectangle {
+        background: #000000e0;
+        TouchArea {
+            clicked => {
+                Details.close-picture();
+            }
+        }
+        FocusScope {
+            init => {
+                self.focus();
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    Details.close-picture();
+                    return accept;
+                }
+                reject
+            }
+        }
+        if Details.viewer-has-image: Image {
+            source: Details.viewer-image;
+            image-fit: contain;
+            // Never more than twice its real size (small pictures stay crisp enough).
+            width: min(parent.width - 48px, self.source.width * 2px);
+            height: min(parent.height - 110px, self.source.height * 2px);
+            x: (parent.width - self.width) / 2;
+            y: 60px + (parent.height - 110px - self.height) / 2;
+        }
+        if !Details.viewer-has-image: Text {
+            text: "Loading…";
+            color: #ffffffb0;
+            font-size: 14px;
+        }
+        HorizontalLayout {
+            y: 12px;
+            x: 16px;
+            width: parent.width - 32px;
+            height: 36px;
+            spacing: 8px;
+            Text {
+                text: Details.viewer-title + (Details.viewer-loading && Details.viewer-has-image ? "  ·  loading full size…" : "");
+                color: #fff;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.close;
+                tint: #fff;
+                y: 3px;
+                clicked => {
+                    Details.close-picture();
                 }
             }
         }

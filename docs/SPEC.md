@@ -260,6 +260,13 @@ pinged every 30 s; if nothing comes back for 75 s (sleep, network change, a drop
 replaced, and every reconnect reloads the friends list. The list is also reloaded quietly every
 10 minutes as a safety net. Connects and drops are logged.
 
+### UI-DETAIL-PIC-01 Picture viewer
+On a person, world, avatar or group page, clicking the banner (or big picture) or the round
+icon opens it over the details panel: as large as fits (at most twice its real size), title
+"<name> · banner / profile picture / icon", close with ×, Esc or a click outside. The copy
+already on screen shows at once; a full-size one (up to 2048 px) is fetched and swapped in.
+Full-size pictures are cached on disk like the others, but not kept in memory.
+
 ### UI-TABLE-01 Tables
 Columns shrink to fit (wide ones down to 55% of their width; columns of 60px or less keep
 theirs); past that the columns scroll sideways with a visible scrollbar. Trailing button

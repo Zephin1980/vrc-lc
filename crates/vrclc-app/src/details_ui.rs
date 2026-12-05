@@ -97,8 +97,87 @@ pub fn open(ui: &MainWindow, nav: Nav, push: bool) {
     load(ui, &nav);
 }
 
+/// Pictures in the viewer are fetched at up to this size (longest side).
+pub(crate) const VIEW_PX: u32 = 2048;
+
+/// Opens the viewer on the open page's banner (or big picture) or its icon: the copy already
+/// on screen straight away, then the full-size one when it arrives.
+fn view_picture(ui: &MainWindow, which: &str) {
+    let icon = which == "icon";
+    // (title, the copy already on screen, url)
+    let found = with_state(|st| -> Option<(String, Option<slint::Image>, String)> {
+        let cached = |url: &str, size: u32| st.pictures.get(&picture_key(url, size)).cloned();
+        if let Some(p) = &st.profile {
+            let u = &p.user;
+            if icon {
+                let url = u.icon_url().to_string();
+                return Some((format!("{} · profile picture", u.display_name), cached(&url, ICON_PX), url));
+            }
+            let url = if u.banner_url.is_empty() { u.picture_url().to_string() } else { u.banner_url.clone() };
+            return Some((format!("{} · banner", u.display_name), cached(&url, PICTURE_PX), url));
+        }
+        if let Some(w) = &st.world {
+            let url = if w.image_url.is_empty() { w.thumbnail_image_url.clone() } else { w.image_url.clone() };
+            return Some((w.name.clone(), cached(&url, PICTURE_PX).or_else(|| cached(&w.thumbnail_image_url, THUMB_PX)), url));
+        }
+        if let Some(a) = &st.avatar {
+            let url = if a.image_url.is_empty() { a.thumbnail_image_url.clone() } else { a.image_url.clone() };
+            return Some((a.name.clone(), cached(&url, PICTURE_PX).or_else(|| cached(&a.thumbnail_image_url, THUMB_PX)), url));
+        }
+        if let Some(d) = &st.group {
+            let g = &d.group;
+            let mine = st.my_groups.iter().find(|m| m.group_id == g.id);
+            let pick = |own: &str, theirs: Option<&str>| if own.is_empty() { theirs.unwrap_or_default().to_string() } else { own.to_string() };
+            if icon {
+                let url = pick(&g.icon_url, mine.map(|m| m.icon_url.as_str()));
+                return Some((format!("{} · icon", g.name), cached(&url, ICON_PX), url));
+            }
+            let url = pick(&g.banner_url, mine.map(|m| m.banner_url.as_str()));
+            return Some((format!("{} · banner", g.name), cached(&url, PICTURE_PX), url));
+        }
+        None
+    })
+    .flatten();
+    let Some((title, shown, url)) = found else { return };
+    if url.is_empty() {
+        return;
+    }
+    with_state(|st| st.viewer_url = Some(url.clone()));
+    let d = ui.global::<Details>();
+    d.set_viewer_title(title.into());
+    d.set_viewer_has_image(shown.is_some());
+    d.set_viewer_image(shown.unwrap_or_default());
+    d.set_viewer_loading(true);
+    d.set_viewer_open(true);
+    send(Command::LoadPictures { requests: vec![PictureRequest { url, size: VIEW_PX }], urgent: true });
+}
+
+/// A full-size picture arrived; shown if the viewer still wants it.
+pub(crate) fn viewer_picture(ui: &MainWindow, url: &str, pic: Option<&vrclc_core::images::Picture>) {
+    if with_state(|st| st.viewer_url.as_deref() == Some(url)) != Some(true) {
+        return;
+    }
+    let d = ui.global::<Details>();
+    d.set_viewer_loading(false);
+    if let Some(p) = pic {
+        d.set_viewer_image(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&p.rgba, p.width, p.height)));
+        d.set_viewer_has_image(true);
+    } else if !d.get_viewer_has_image() {
+        d.set_viewer_title(format!("{} (couldn't load it)", d.get_viewer_title()).into());
+    }
+}
+
+fn close_picture(ui: &MainWindow) {
+    with_state(|st| st.viewer_url = None);
+    let d = ui.global::<Details>();
+    d.set_viewer_open(false);
+    d.set_viewer_image(Default::default());
+    d.set_viewer_has_image(false);
+}
+
 /// Shows the given entry (already on the stack) and asks for its details.
 fn load(ui: &MainWindow, nav: &Nav) {
+    close_picture(ui);
     with_state(|st| {
         st.profile = None;
         st.world = None;
@@ -265,6 +344,18 @@ fn back(ui: &MainWindow) {
 
 pub fn connect(ui: &MainWindow) {
     let d = ui.global::<Details>();
+    let weak = ui.as_weak();
+    d.on_view_picture(move |which| {
+        if let Some(ui) = weak.upgrade() {
+            view_picture(&ui, &which);
+        }
+    });
+    let weak = ui.as_weak();
+    d.on_close_picture(move || {
+        if let Some(ui) = weak.upgrade() {
+            close_picture(&ui);
+        }
+    });
     let weak = ui.as_weak();
     d.on_close(move || {
         if let Some(ui) = weak.upgrade() {
