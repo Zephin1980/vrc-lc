@@ -254,6 +254,12 @@ flag + world · access (group)), Actions: reply, decline, delete. Paging.
   here) with accept (friend requests), mark read and delete, "Mark all read" and a link to this
   page. Its badge counts the same list.
 
+### DATA-LIVE-01 Staying current
+The friends list loads at sign-in, then follows VRChat's live connection. That connection is
+pinged every 30 s; if nothing comes back for 75 s (sleep, network change, a dropped link) it's
+replaced, and every reconnect reloads the friends list. The list is also reloaded quietly every
+10 minutes as a safety net. Connects and drops are logged.
+
 ### UI-TABLE-01 Tables
 Columns shrink to fit (wide ones down to 55% of their width; columns of 60px or less keep
 theirs); past that the columns scroll sideways with a visible scrollbar. Trailing button

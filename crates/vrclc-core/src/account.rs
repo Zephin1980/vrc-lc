@@ -333,6 +333,11 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
 
     restore(&mut st, &send).await;
 
+    // A safety net under the live connection: reload the friends list now and then, in
+    // case events were missed.
+    let mut resync = tokio::time::interval_at(tokio::time::Instant::now() + RESYNC_EVERY, RESYNC_EVERY);
+    resync.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
     loop {
         if let Some(cmd) = st.deferred.pop_front() {
             handle_command(&mut st, cmd, &send).await;
@@ -351,6 +356,11 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
                 None => break,
             },
             Some(done) = pictures_done.recv() => send(Update::Picture(done)),
+            _ = resync.tick() => {
+                if st.me.is_some() && st.pipeline.is_some() {
+                    load_friends(&mut st, &send, true).await;
+                }
+            }
             ev = event => match ev {
                 Some(ev) => handle_pipeline(&mut st, ev, &send).await,
                 None => pipeline_stopped(&mut st, &send).await,
@@ -1060,8 +1070,17 @@ async fn signed_in(st: &mut State, user: Box<CurrentUser>, send: &impl Fn(Update
     start_pipeline(st);
 }
 
+/// How often the friends list is reloaded in the background (see the main loop).
+const RESYNC_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 async fn refresh_friends(st: &mut State, send: &impl Fn(Update)) {
     send(Update::Busy("Loading friends…".into()));
+    load_friends(st, send, false).await;
+}
+
+/// Loads the whole friends list. `quiet`: a background re-sync, so problems only go to the
+/// log (a short outage shouldn't pop up an error every few minutes).
+async fn load_friends(st: &mut State, send: &impl Fn(Update), quiet: bool) {
     let online = st.api.friends(false).await;
     let offline = st.api.friends(true).await;
     match (online, offline) {
@@ -1083,6 +1102,7 @@ async fn refresh_friends(st: &mut State, send: &impl Fn(Update)) {
             send(Update::Friends(views(st)));
         }
         (Err(ApiError::Unauthorized(_)), _) | (_, Err(ApiError::Unauthorized(_))) => session_expired(st, send).await,
+        (Err(e), _) | (_, Err(e)) if quiet => crate::applog::warn(&format!("friends re-sync: {e}")),
         (Err(e), _) | (_, Err(e)) => send(Update::Problem(format!("Couldn't load friends: {e}"))),
     }
 }
@@ -1157,11 +1177,13 @@ async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Updat
     st.health.live_events += 1;
     match &ev {
         PipelineEvent::Connected => {
+            crate::applog::info(if st.pipeline_was_connected { "live updates: reconnected" } else { "live updates: connected" });
             st.health.live = true;
             st.health.live_since = Some(Local::now().naive_local());
             st.health.live_detail.clear();
         }
         PipelineEvent::Disconnected { reason } => {
+            crate::applog::warn(&format!("live updates: disconnected ({reason}); reconnecting"));
             st.health.live = false;
             st.health.live_since = Some(Local::now().naive_local());
             st.health.live_detail = reason.clone();

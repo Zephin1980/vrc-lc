@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -190,6 +190,10 @@ pub struct PipelineConfig {
     /// First wait before reconnecting; doubles up to `max_backoff`.
     pub min_backoff: Duration,
     pub max_backoff: Duration,
+    /// How often to ping VRChat, and how long a silent connection is trusted: one that
+    /// goes quiet for longer (after sleep, a network change, a dropped link) is replaced.
+    pub ping_every: Duration,
+    pub silence_limit: Duration,
 }
 
 impl Default for PipelineConfig {
@@ -199,6 +203,8 @@ impl Default for PipelineConfig {
             user_agent: crate::api::default_user_agent(),
             min_backoff: Duration::from_secs(5),
             max_backoff: Duration::from_secs(120),
+            ping_every: Duration::from_secs(30),
+            silence_limit: Duration::from_secs(75),
         }
     }
 }
@@ -210,11 +216,11 @@ pub async fn run(config: PipelineConfig, auth_token: String, events: mpsc::Sende
     loop {
         let reason = match connect_and_read(&config, &auth_token, &events).await {
             Ok(Session::ReceiverGone) => return PipelineStop::Closed,
-            Ok(Session::Ended { got_messages }) => {
+            Ok(Session::Ended { got_messages, reason }) => {
                 if got_messages {
                     backoff = config.min_backoff;
                 }
-                "the connection closed".to_string()
+                reason
             }
             Err(WsError::Http(resp)) if resp.status() == 401 || resp.status() == 403 => return PipelineStop::Unauthorized,
             Err(e) => e.to_string(),
@@ -229,7 +235,7 @@ pub async fn run(config: PipelineConfig, auth_token: String, events: mpsc::Sende
 
 enum Session {
     ReceiverGone,
-    Ended { got_messages: bool },
+    Ended { got_messages: bool, reason: String },
 }
 
 async fn connect_and_read(config: &PipelineConfig, auth_token: &str, events: &mpsc::Sender<PipelineEvent>) -> Result<Session, WsError> {
@@ -239,23 +245,40 @@ async fn connect_and_read(config: &PipelineConfig, auth_token: &str, events: &mp
     if let Ok(ua) = HeaderValue::from_str(&config.user_agent) {
         request.headers_mut().insert("User-Agent", ua);
     }
-    let (mut socket, _) = tokio_tungstenite::connect_async(request).await?;
+    let (mut socket, _) = match tokio::time::timeout(config.silence_limit, tokio_tungstenite::connect_async(request)).await {
+        Ok(r) => r?,
+        Err(_) => return Ok(Session::Ended { got_messages: false, reason: "connecting timed out".into() }),
+    };
     if events.send(PipelineEvent::Connected).await.is_err() {
         return Ok(Session::ReceiverGone);
     }
     let mut got_messages = false;
+    let mut pings = tokio::time::interval_at(tokio::time::Instant::now() + config.ping_every, config.ping_every);
+    pings.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Anything from VRChat (an event, a pong, its own ping) shows the link is alive.
+    let mut last_heard = tokio::time::Instant::now();
     loop {
         // Stop promptly when the app stops listening, even on a quiet connection.
         let msg = tokio::select! {
             msg = socket.next() => msg,
             _ = events.closed() => return Ok(Session::ReceiverGone),
+            _ = pings.tick() => {
+                if last_heard.elapsed() >= config.silence_limit {
+                    return Ok(Session::Ended { got_messages, reason: format!("no reply from VRChat for {} s", last_heard.elapsed().as_secs()) });
+                }
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    return Ok(Session::Ended { got_messages, reason: "couldn't reach VRChat".into() });
+                }
+                continue;
+            }
         };
-        let Some(msg) = msg else { break };
+        let Some(msg) = msg else { return Ok(Session::Ended { got_messages, reason: "the connection closed".into() }) };
+        last_heard = tokio::time::Instant::now();
         let text = match msg {
             Ok(Message::Text(t)) => t,
-            Ok(Message::Close(_)) => break,
-            Ok(_) => continue, // pings are answered by the library
-            Err(_) => break,
+            Ok(Message::Close(_)) => return Ok(Session::Ended { got_messages, reason: "VRChat closed the connection".into() }),
+            Ok(_) => continue, // pings are answered by the library; pongs just count as heard
+            Err(e) => return Ok(Session::Ended { got_messages, reason: e.to_string() }),
         };
         got_messages = true;
         if let Some(ev) = parse_message(&text) {
@@ -264,13 +287,11 @@ async fn connect_and_read(config: &PipelineConfig, auth_token: &str, events: &mp
             }
         }
     }
-    Ok(Session::Ended { got_messages })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures_util::SinkExt;
     use tokio::net::TcpListener;
 
     #[test]
@@ -356,5 +377,40 @@ mod tests {
         assert_eq!(rx.recv().await, Some(PipelineEvent::FriendOffline { user_id: "usr_1".into() }));
         drop(rx);
         assert_eq!(tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap(), PipelineStop::Closed);
+    }
+
+    #[tokio::test]
+    async fn replaces_a_connection_that_goes_silent() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                let (tcp, _) = listener.accept().await.unwrap();
+                // Accept, then never read or answer pings: a dead link that looks open.
+                held.push(tokio_tungstenite::accept_async(tcp).await.unwrap());
+            }
+        });
+        let (tx, mut rx) = mpsc::channel(16);
+        let config = PipelineConfig {
+            url: format!("ws://{addr}/"),
+            min_backoff: Duration::from_millis(10),
+            max_backoff: Duration::from_millis(10),
+            ping_every: Duration::from_millis(50),
+            silence_limit: Duration::from_millis(150),
+            ..PipelineConfig::default()
+        };
+        let task = tokio::spawn(run(config, "tok".into(), tx));
+        async fn next(rx: &mut mpsc::Receiver<PipelineEvent>) -> Option<PipelineEvent> {
+            tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("in time")
+        }
+        assert_eq!(next(&mut rx).await, Some(PipelineEvent::Connected));
+        match next(&mut rx).await {
+            Some(PipelineEvent::Disconnected { reason }) => assert!(reason.contains("no reply"), "{reason}"),
+            other => panic!("expected a disconnect, got {other:?}"),
+        }
+        assert_eq!(next(&mut rx).await, Some(PipelineEvent::Connected), "reconnects");
+        drop(rx);
+        task.abort();
     }
 }
