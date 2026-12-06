@@ -4,7 +4,7 @@
 import { ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Check, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, Switch, TextField, Tooltip } from "kit.slint";
+import { Card, Check, Clip, CopyText, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, Switch, TextField, Tooltip } from "kit.slint";
 import { StatusEditor } from "status.slint";
 import { AvatarView, Chip, GroupView, InfoPair, InstanceRow, JsonRow, ProfileView, RichList, RichRow, StatusDot, Tile, WorldView } from "common.slint";
 
@@ -267,7 +267,8 @@ export component JsonView inherits VerticalLayout {
                         font-size: 12px;
                         vertical-alignment: center;
                     }
-                    Text {
+                    // Values you can select; fold rows keep their click.
+                    if !r.foldable: CopyText {
                         text: r.value + (r.comma ? "," : "");
                         color: r.kind == 0 ? (Theme.dark ? #4ade80 : #15803d) : r.kind == 1 || r.kind == 2 ? (Theme.dark ? #60a5fa : #1d4ed8) : Theme.text-dim;
                         font-family: "monospace";
@@ -275,6 +276,25 @@ export component JsonView inherits VerticalLayout {
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;
+                    }
+                    if r.foldable: Text {
+                        text: r.value + (r.comma ? "," : "");
+                        color: Theme.text-dim;
+                        font-family: "monospace";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                if r.foldable && r.key != "": ContextMenuArea {
+                    Menu {
+                        MenuItem {
+                            title: "Copy key";
+                            activated => {
+                                Clip.copy(r.key);
+                            }
+                        }
                     }
                 }
             }
@@ -410,14 +430,14 @@ component PersonLeft inherits VerticalLayout {
                     spacing: 6px;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        Text {
+                        CopyText {
                             text: root.p.name;
                             color: Theme.text;
                             font-size: 19px;
                             font-weight: 700;
                             overflow: elide;
                         }
-                        if root.p.pronouns != "": Text {
+                        if root.p.pronouns != "": CopyText {
                             text: root.p.pronouns;
                             color: Theme.text-dim;
                             font-size: 12px;
@@ -459,7 +479,16 @@ component PersonLeft inherits VerticalLayout {
                                 status: root.p.status;
                             }
                         }
-                        Text {
+                        // Yours opens the editor on click; anyone else's can be selected.
+                        if root.p.is-me: Text {
+                            text: root.p.status-note == "" ? root.p.status-label : root.p.status-note;
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if !root.p.is-me: CopyText {
                             text: root.p.status-note == "" ? root.p.status-label : root.p.status-note;
                             color: Theme.text;
                             font-size: 13px;
@@ -555,13 +584,13 @@ component PersonLeft inherits VerticalLayout {
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                Text {
+                CopyText {
                     text: root.p.avatar-name == "" ? "—" : root.p.avatar-name;
                     color: Theme.text;
                     font-size: 13px;
                     overflow: elide;
                 }
-                if root.p.avatar-detail != "": Text {
+                if root.p.avatar-detail != "": CopyText {
                     text: root.p.avatar-detail;
                     color: Theme.text-dim;
                     font-size: 12px;
@@ -853,7 +882,7 @@ component PersonInfo inherits VerticalLayout {
                 color: Theme.text-dim;
                 vertical-alignment: center;
             }
-            Text {
+            CopyText {
                 text: root.p.home-world == "" ? "—" : root.p.home-world;
                 color: Theme.text;
                 vertical-alignment: center;
@@ -896,7 +925,7 @@ component PersonInfo inherits VerticalLayout {
             alignment: start;
             Card {
                 title: "BIO";
-                Text {
+                CopyText {
                     text: root.p.bio == "" ? "—" : root.p.bio;
                     color: root.p.bio == "" ? Theme.text-faint : Theme.text;
                     font-size: 13px;
@@ -1082,7 +1111,7 @@ component WorldLeft inherits VerticalLayout {
                 spacing: 6px;
                 HorizontalLayout {
                     spacing: 6px;
-                    Text {
+                    CopyText {
                         text: root.w.name;
                         color: Theme.text;
                         font-size: 18px;
@@ -1138,7 +1167,7 @@ component WorldLeft inherits VerticalLayout {
         Pairs {
             pairs: root.w.info;
         }
-        if root.w.tags != "": Text {
+        if root.w.tags != "": CopyText {
             text: root.w.tags;
             color: Theme.text-dim;
             font-size: 12px;
@@ -1220,7 +1249,7 @@ component WorldInstances inherits VerticalLayout {
                     text: inst.region;
                     fg: Theme.text-dim;
                 }
-                Text {
+                CopyText {
                     text: inst.title;
                     color: Theme.text;
                     font-size: 13px;
@@ -1283,7 +1312,7 @@ component WorldInstances inherits VerticalLayout {
     }
     Card {
         title: "DESCRIPTION";
-        Text {
+        CopyText {
             text: root.w.description == "" ? "—" : root.w.description;
             color: Theme.text;
             font-size: 13px;
@@ -1338,7 +1367,7 @@ component GroupLeft inherits VerticalLayout {
                             size: 15px;
                         }
                     }
-                    Text {
+                    CopyText {
                         text: root.g.name;
                         color: Theme.text;
                         font-size: 18px;
@@ -1347,7 +1376,7 @@ component GroupLeft inherits VerticalLayout {
                         horizontal-stretch: 1;
                     }
                 }
-                if root.g.owner != "": Text {
+                if root.g.owner != "": CopyText {
                     text: root.g.owner;
                     color: Theme.text-dim;
                     font-size: 12px;
@@ -1607,7 +1636,7 @@ export component DetailContent inherits Rectangle {
                                     spacing: 6px;
                                     HorizontalLayout {
                                         spacing: 6px;
-                                        Text {
+                                        CopyText {
                                             text: Details.avatar.name;
                                             color: Theme.text;
                                             font-size: 18px;
@@ -1721,7 +1750,7 @@ export component DetailContent inherits Rectangle {
                         color: Theme.text-dim;
                         font-size: 13px;
                     }
-                    if Details.profile.tab-message != "": Text {
+                    if Details.profile.tab-message != "": CopyText {
                         text: Details.profile.tab-message;
                         color: Theme.text-faint;
                         font-size: 13px;
@@ -1817,7 +1846,7 @@ export component DetailContent inherits Rectangle {
                         spacing: 10px;
                         Card {
                             title: "INFO";
-                            Text {
+                            CopyText {
                                 text: Details.group.description == "" ? "—" : Details.group.description;
                                 color: Theme.text;
                                 font-size: 13px;
@@ -1841,7 +1870,7 @@ export component DetailContent inherits Rectangle {
                         }
                         Card {
                             title: "ANNOUNCEMENT";
-                            Text {
+                            CopyText {
                                 text: Details.group.announcement == "" ? "—" : Details.group.announcement;
                                 color: Details.group.announcement == "" ? Theme.text-faint : Theme.text;
                                 font-size: 13px;
@@ -1850,7 +1879,7 @@ export component DetailContent inherits Rectangle {
                         }
                         Card {
                             title: "RULES";
-                            Text {
+                            CopyText {
                                 text: Details.group.rules == "" ? "—" : Details.group.rules;
                                 color: Details.group.rules == "" ? Theme.text-faint : Theme.text;
                                 font-size: 13px;
@@ -1872,7 +1901,7 @@ export component DetailContent inherits Rectangle {
                         }
                         for post in Details.group.posts: Card {
                             title: post.title;
-                            Text {
+                            CopyText {
                                 text: post.detail;
                                 color: Theme.text;
                                 font-size: 13px;
@@ -2015,7 +2044,7 @@ export component DetailContent inherits Rectangle {
                         spacing: 10px;
                         Card {
                             title: "DESCRIPTION";
-                            Text {
+                            CopyText {
                                 text: Details.avatar.description == "" ? "—" : Details.avatar.description;
                                 color: Theme.text;
                                 font-size: 13px;
@@ -2024,7 +2053,7 @@ export component DetailContent inherits Rectangle {
                         }
                         Card {
                             title: "PLATFORMS";
-                            Text {
+                            CopyText {
                                 text: Details.avatar.platforms == "" ? "—" : Details.avatar.platforms;
                                 color: Theme.text;
                                 font-size: 13px;
@@ -2032,7 +2061,7 @@ export component DetailContent inherits Rectangle {
                         }
                         if Details.avatar.tags != "": Card {
                             title: "TAGS";
-                            Text {
+                            CopyText {
                                 text: Details.avatar.tags;
                                 color: Theme.text-dim;
                                 font-size: 13px;

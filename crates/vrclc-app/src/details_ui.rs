@@ -17,7 +17,7 @@ use crate::account_ui::{
     picked_slot, platform_words, send, set_list, short_date, thousands, toast, with_state,
 };
 use crate::lists::{ICON_PX, PICTURE_PX, THUMB_PX, initial, picture_key};
-use crate::{AvatarView, Chip, Details, GroupView, InfoPair, InstanceRow, JsonRow, MainWindow, ProfileView, ResultRow, Tile, WorldView};
+use crate::{AvatarView, Chip, Clip, Details, GroupView, InfoPair, InstanceRow, JsonRow, MainWindow, ProfileView, ResultRow, Tile, WorldView};
 
 /// Something the details view can show.
 #[derive(Debug, Clone, PartialEq)]
@@ -343,6 +343,13 @@ fn back(ui: &MainWindow) {
 // ------------------------------------------------------------------ callbacks
 
 pub fn connect(ui: &MainWindow) {
+    // Right-click Copy anywhere in the app (UI-SHELL-COPY-01).
+    let weak = ui.as_weak();
+    ui.global::<Clip>().on_copy(move |text| {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_copy_text(text);
+        }
+    });
     let d = ui.global::<Details>();
     let weak = ui.as_weak();
     d.on_view_picture(move |which| {

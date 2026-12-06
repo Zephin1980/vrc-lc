@@ -1,6 +1,7 @@
 // Types and small widgets shared by the tabs.
 
 import { Button, ComboBox, ListView } from "std-widgets.slint";
+import { Clip, CopyText } from "kit.slint";
 
 export struct PlayerRow {
     name: string,
@@ -423,6 +424,23 @@ export component RichList inherits ListView {
         Rectangle {
             background: parent.has-hover ? #8882 : transparent;
             border-radius: 4px;
+        }
+        // Right-click: copy the title or the line under it (UI-SHELL-COPY-01).
+        if !r.header: ContextMenuArea {
+            Menu {
+                MenuItem {
+                    title: "Copy";
+                    activated => {
+                        Clip.copy(r.title);
+                    }
+                }
+                if r.detail != "": MenuItem {
+                    title: "Copy details";
+                    activated => {
+                        Clip.copy(r.detail);
+                    }
+                }
+            }
         }
         if r.header: HorizontalLayout {
             padding-left: 6px;

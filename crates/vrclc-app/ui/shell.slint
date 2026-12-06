@@ -3,7 +3,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Icon, IconButton, Switch, TextField, Tooltip } from "kit.slint";
+import { Clip, CopyText, Icon, IconButton, Switch, TextField, Tooltip } from "kit.slint";
 import { StatusEditor } from "status.slint";
 import { Avatar, FriendRow, StatusDot, NoticeRow, RichRow, RichList } from "common.slint";
 
@@ -416,6 +416,29 @@ component FriendLine inherits Rectangle {
             }
         }
     }
+    // Right-click: copy the name, place or status message (UI-SHELL-COPY-01).
+    if !root.f.header: ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Copy name";
+                activated => {
+                    Clip.copy(root.f.name);
+                }
+            }
+            if root.f.place != "": MenuItem {
+                title: "Copy location";
+                activated => {
+                    Clip.copy(root.f.place);
+                }
+            }
+            if root.f.note != "": MenuItem {
+                title: "Copy status message";
+                activated => {
+                    Clip.copy(root.f.note);
+                }
+            }
+        }
+    }
     if root.f.header: HorizontalLayout {
         padding-left: 4px;
         spacing: 6px;
@@ -789,7 +812,7 @@ export component RightPanel inherits Rectangle {
                                 alignment: center;
                                 horizontal-stretch: 1;
                                 spacing: 2px;
-                                Text {
+                                CopyText {
                                     text: n.text;
                                     color: Theme.text;
                                     font-size: 12px;

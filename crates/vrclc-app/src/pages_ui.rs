@@ -328,7 +328,9 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
                     } else {
                         (r.cells, Vec::new())
                     };
-                    TableRow { cells: ModelRc::new(VecModel::from(cells)), pinned: ModelRc::new(VecModel::from(pins)), dim: r.dim, header: false, collapsed: false }
+                    // The row's text cells, tab-separated, for right-click > Copy row.
+                    let copy = cells.iter().filter(|c| matches!(c.kind, 0..=3 | 6..=8) && !c.text.is_empty()).map(|c| c.text.as_str()).collect::<Vec<_>>().join("\t");
+                    TableRow { cells: ModelRc::new(VecModel::from(cells)), pinned: ModelRc::new(VecModel::from(pins)), dim: r.dim, header: false, collapsed: false, copy: copy.into() }
                 })
                 .collect::<Vec<_>>(),
         )),

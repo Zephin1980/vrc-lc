@@ -4,7 +4,7 @@
 import { DatePickerPopup, ListView, ScrollView, Date } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Check, EmptyState, Icon, IconButton, InfoLine, KButton, Pager, Pill, SectionTitle, Segmented, Select, Switch, Table, TableColumn, TableRow, TextField, Toolbar, Tooltip } from "kit.slint";
+import { Card, Check, Clip, CopyText, EmptyState, Icon, IconButton, InfoLine, KButton, Pager, Pill, SectionTitle, Segmented, Select, Switch, Table, TableColumn, TableRow, TextField, Toolbar, Tooltip } from "kit.slint";
 import { Chip, InfoPair, Tile } from "common.slint";
 import { TileGrid } from "detail.slint";
 
@@ -392,6 +392,28 @@ export component LocationsPage inherits VerticalLayout {
                         Pages.loc-clicked(i);
                     }
                 }
+                ContextMenuArea {
+                    Menu {
+                        MenuItem {
+                            title: "Copy name";
+                            activated => {
+                                Clip.copy(c.name);
+                            }
+                        }
+                        if c.place != "": MenuItem {
+                            title: "Copy location";
+                            activated => {
+                                Clip.copy(c.place);
+                            }
+                        }
+                        if c.note != "": MenuItem {
+                            title: "Copy status message";
+                            activated => {
+                                Clip.copy(c.note);
+                            }
+                        }
+                    }
+                }
                 VerticalLayout {
                     padding: 12px;
                     spacing: 6px;
@@ -518,6 +540,28 @@ export component GameLogPage inherits VerticalLayout {
                         Pages.game-clicked(i);
                     }
                 }
+                ContextMenuArea {
+                    Menu {
+                        if l.header: MenuItem {
+                            title: "Copy world";
+                            activated => {
+                                Clip.copy(l.title);
+                            }
+                        }
+                        if !l.header && l.name != "": MenuItem {
+                            title: "Copy name";
+                            activated => {
+                                Clip.copy(l.name);
+                            }
+                        }
+                        if !l.header && l.title != "": MenuItem {
+                            title: "Copy line";
+                            activated => {
+                                Clip.copy(l.title);
+                            }
+                        }
+                    }
+                }
                 if l.header: HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 12px;
@@ -630,6 +674,16 @@ export component PlayersPage inherits VerticalLayout {
                     clicked => {
                         Pages.players-world-clicked();
                     }
+                    ContextMenuArea {
+                        Menu {
+                            MenuItem {
+                                title: "Copy world name";
+                                activated => {
+                                    Clip.copy(Pages.players-world);
+                                }
+                            }
+                        }
+                    }
                     wt := Text {
                         x: 0;
                         width: parent.width;
@@ -640,7 +694,7 @@ export component PlayersPage inherits VerticalLayout {
                         overflow: elide;
                     }
                 }
-                Text {
+                CopyText {
                     text: Pages.players-author;
                     color: Theme.text-dim;
                     font-size: 12.5px;
@@ -656,7 +710,7 @@ export component PlayersPage inherits VerticalLayout {
                         icon: c.icon == 1 ? Icons.computer : Icons.phone;
                     }
                 }
-                Text {
+                CopyText {
                     text: Pages.players-instance;
                     color: Theme.text;
                     font-size: 14px;
@@ -667,7 +721,7 @@ export component PlayersPage inherits VerticalLayout {
                     font-size: 14px;
                     font-weight: 600;
                 }
-                Text {
+                CopyText {
                     text: Pages.players-description;
                     color: Theme.text-dim;
                     font-size: 12.5px;
@@ -686,7 +740,7 @@ export component PlayersPage inherits VerticalLayout {
                         font-size: 13px;
                         font-weight: 600;
                     }
-                    Text {
+                    CopyText {
                         text: p.value;
                         color: Theme.text-dim;
                         font-size: 12.5px;
@@ -1013,6 +1067,22 @@ export component FavoritesPage2 inherits VerticalLayout {
                             Pages.fav-card-clicked(i);
                         }
                     }
+                    ContextMenuArea {
+                        Menu {
+                            MenuItem {
+                                title: "Copy name";
+                                activated => {
+                                    Clip.copy(c.title);
+                                }
+                            }
+                            if c.detail != "": MenuItem {
+                                title: "Copy details";
+                                activated => {
+                                    Clip.copy(c.detail);
+                                }
+                            }
+                        }
+                    }
                     HorizontalLayout {
                         padding: 8px;
                         spacing: 10px;
@@ -1317,6 +1387,22 @@ export component MyAvatarsPage inherits VerticalLayout {
                     Pages.avatar-clicked(i);
                 }
             }
+            ContextMenuArea {
+                Menu {
+                    MenuItem {
+                        title: "Copy name";
+                        activated => {
+                            Clip.copy(c.title);
+                        }
+                    }
+                    if c.detail != "": MenuItem {
+                        title: "Copy details";
+                        activated => {
+                            Clip.copy(c.detail);
+                        }
+                    }
+                }
+            }
             VerticalLayout {
                 padding: 6px;
                 spacing: 6px;
@@ -1377,6 +1463,22 @@ export component MyAvatarsPage inherits VerticalLayout {
                 mouse-cursor: pointer;
                 clicked => {
                     Pages.avatar-clicked(i);
+                }
+            }
+            ContextMenuArea {
+                Menu {
+                    MenuItem {
+                        title: "Copy name";
+                        activated => {
+                            Clip.copy(c.title);
+                        }
+                    }
+                    if c.detail != "": MenuItem {
+                        title: "Copy details";
+                        activated => {
+                            Clip.copy(c.detail);
+                        }
+                    }
                 }
             }
             HorizontalLayout {

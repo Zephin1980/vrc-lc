@@ -83,6 +83,15 @@ avatars; tiles with a "…" menu. (Builds on the existing picture cache.)
 ### UI-COMP-05 Region flags and instance text
 Instances read "flag World · access (Group name)" and "#instance name" where known.
 
+### UI-SHELL-COPY-01
+Copy and paste. Text boxes: Ctrl+C/X/V/A and a right-click menu (Undo, Redo, Cut, Copy, Paste,
+Select all). Text that isn't clickable (details pages: names, pronouns, status, bio, descriptions,
+tags, owners, info values, JSON values; Player List world info; the bell's messages) can be
+selected with the mouse and copied with Ctrl+C or right-click > Copy (whole text when nothing is
+selected). Clickable rows and cards keep their click and get a right-click menu instead: friends
+(name, location, status message), table cells (Copy, Copy row), lists, location cards, Game Log
+lines, favorite and avatar cards.
+
 ## 3. Status bar (UI-BAR)
 
 ### UI-BAR-01 Lights

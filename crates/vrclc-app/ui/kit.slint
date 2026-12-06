@@ -175,6 +175,151 @@ export component TextField inherits Rectangle {
             }
         }
     }
+    // Right-click: Cut, Copy, Paste, Select all (UI-SHELL-COPY-01).
+    ContextMenuArea {
+        enabled: root.enabled;
+        Menu {
+            MenuItem {
+                title: "Undo";
+                activated => {
+                    input.undo();
+                }
+            }
+            MenuItem {
+                title: "Redo";
+                activated => {
+                    input.redo();
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Cut";
+                enabled: !root.password && input.text != "";
+                activated => {
+                    input.cut();
+                }
+            }
+            MenuItem {
+                title: "Copy";
+                enabled: !root.password && input.text != "";
+                activated => {
+                    input.copy();
+                }
+            }
+            MenuItem {
+                title: "Paste";
+                activated => {
+                    input.paste();
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Select all";
+                activated => {
+                    input.select-all();
+                }
+            }
+        }
+    }
+}
+
+// Copies any text to the clipboard. Rust handles it through MainWindow.copy-text.
+export global Clip {
+    callback copy(string);
+}
+
+// Text you can select with the mouse and copy (Ctrl+C or right-click). Drop-in for Text in
+// places that aren't clickable: single-line text still elides until you click into it.
+export component CopyText {
+    in property <string> text;
+    in property <color> color: Theme.text;
+    in property <length> font-size: 13px;
+    in property <int> font-weight: 400;
+    in property <string> font-family;
+    in property <bool> font-italic;
+    in property <length> letter-spacing;
+    in property <TextWrap> wrap: TextWrap.no-wrap;
+    in property <TextOverflow> overflow: TextOverflow.clip;
+    in property <TextHorizontalAlignment> horizontal-alignment: TextHorizontalAlignment.left;
+    in property <TextVerticalAlignment> vertical-alignment: TextVerticalAlignment.top;
+    // Single line that doesn't fit: show it elided until it's being selected.
+    property <bool> cut: root.wrap == TextWrap.no-wrap && root.overflow == TextOverflow.elide && measure.preferred-width > root.width + 0.5px;
+    preferred-width: measure.preferred-width;
+    min-width: root.overflow == TextOverflow.elide || root.wrap != TextWrap.no-wrap ? 0px : measure.preferred-width;
+    min-height: root.wrap == TextWrap.no-wrap ? measure.preferred-height : input.preferred-height;
+    preferred-height: self.min-height;
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        clip: root.cut;
+        // Measures the unwrapped text; never drawn.
+        measure := Text {
+            visible: false;
+            text: root.text;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            font-family: root.font-family;
+            font-italic: root.font-italic;
+            letter-spacing: root.letter-spacing;
+        }
+        input := TextInput {
+            width: root.width;
+            height: root.height;
+            text: root.text;
+            read-only: true;
+            single-line: root.wrap == TextWrap.no-wrap;
+            wrap: root.wrap;
+            color: root.cut && !self.has-focus ? transparent : root.color;
+            selection-background-color: Theme.accent-bg;
+            selection-foreground-color: root.color;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            font-family: root.font-family;
+            font-italic: root.font-italic;
+            letter-spacing: root.letter-spacing;
+            horizontal-alignment: root.horizontal-alignment;
+            vertical-alignment: root.vertical-alignment;
+            // Read-only still lets you select; keep the text as given if anything tries to edit.
+            edited => {
+                self.text = root.text;
+            }
+        }
+        if root.cut && !input.has-focus: Text {
+            width: root.width;
+            height: root.height;
+            text: root.text;
+            color: root.color;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            font-family: root.font-family;
+            font-italic: root.font-italic;
+            letter-spacing: root.letter-spacing;
+            horizontal-alignment: root.horizontal-alignment;
+            vertical-alignment: root.vertical-alignment;
+            overflow: elide;
+        }
+        ContextMenuArea {
+            Menu {
+                MenuItem {
+                    title: "Copy";
+                    activated => {
+                        if input.anchor-position-byte-offset == input.cursor-position-byte-offset {
+                            Clip.copy(root.text);
+                        } else {
+                            input.copy();
+                        }
+                    }
+                }
+                MenuItem {
+                    title: "Select all";
+                    activated => {
+                        input.focus();
+                        input.select-all();
+                    }
+                }
+            }
+        }
+    }
 }
 
 export component Switch inherits HorizontalLayout {
@@ -460,7 +605,7 @@ export component InfoLine inherits HorizontalLayout {
         font-size: 13px;
         vertical-alignment: center;
     }
-    Text {
+    CopyText {
         text: root.value == "" ? "—" : root.value;
         color: Theme.text;
         font-size: 13px;
@@ -538,13 +683,33 @@ export struct TableRow {
     // A group header spanning the row (Game Log instances).
     header: bool,
     collapsed: bool,
+    // The row's text cells, tab-separated (right-click > Copy row).
+    copy: string,
 }
 
 component Cell inherits Rectangle {
     in property <TableCell> cell;
     in property <bool> dim;
+    in property <string> row-text;
     callback clicked();
     clip: true;
+    // Right-click a text cell: copy it or the whole row (UI-SHELL-COPY-01).
+    if root.cell.text != "" && root.cell.kind != 4 && root.cell.kind != 5 && root.cell.kind != 9 && root.cell.kind != 10: ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Copy";
+                activated => {
+                    Clip.copy(root.cell.text);
+                }
+            }
+            if root.row-text != "": MenuItem {
+                title: "Copy row";
+                activated => {
+                    Clip.copy(root.row-text);
+                }
+            }
+        }
+    }
     if root.cell.kind == 0 || root.cell.kind == 1 || root.cell.kind == 6 || root.cell.kind == 7 || root.cell.kind == 8: Text {
         width: parent.width;
         text: root.cell.text;
@@ -836,6 +1001,7 @@ export component Table inherits Rectangle {
                                     horizontal-stretch: r.header || root.columns[j].stretch ? 1 : 0;
                                     cell: c;
                                     dim: r.dim;
+                                    row-text: r.copy;
                                     clicked => {
                                         root.cell-clicked(i, j);
                                     }
