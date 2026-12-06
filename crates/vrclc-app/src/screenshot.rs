@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{Chip, Details, InfoPair, InstanceRow, JsonRow, Tile, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView};
+use crate::{Chip, Details, MyStatus, InfoPair, InstanceRow, JsonRow, Tile, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -374,7 +374,7 @@ fn fill_sample(ui: &MainWindow) {
     };
     ui.set_friends(ModelRc::new(VecModel::from(vec![
         header("me", "ME", 1, false),
-        friend("Sample User", "active", "Sample World · Friends+", "", true, 90),
+        FriendRow { index: -1, ..friend("Sample User", "active", "Sample World · Friends+", "", true, 90) },
         header("fav:group_0", "BESTIES (1/150)", 1, false),
         friend("Example Friend", "join me", "Sample World (Public)", "come hang out", true, 140),
         header("status:join me", "JOIN ME (1)", 1, false),
@@ -409,9 +409,9 @@ fn fill_sample(ui: &MainWindow) {
         NoticeRow { time: "21:12".into(), text: "Example Stranger sent you a friend request".into(), can_accept: true },
         NoticeRow { time: "21:10".into(), text: "Example Friend invited you to Sample World".into(), can_accept: false },
     ])));
-    ui.set_presets(ModelRc::new(VecModel::from(vec![SharedString::from("Ask Me · editing worlds"), SharedString::from("Join Me")])));
-    ui.set_status_index(2);
-    ui.set_status_text("editing worlds".into());
+    ui.global::<MyStatus>().set_presets(ModelRc::new(VecModel::from(vec![SharedString::from("Ask Me · editing worlds"), SharedString::from("Join Me")])));
+    ui.global::<MyStatus>().set_index(2);
+    ui.global::<MyStatus>().set_text("editing worlds".into());
     let header = |title: &str, count: &str, collapsed: bool| RichRow { header: true, key: title.into(), title: title.into(), count: count.into(), collapsed, ..Default::default() };
     ui.set_fav_friends(ModelRc::new(VecModel::from(vec![
         header("Besties", "2", false),

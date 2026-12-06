@@ -4,6 +4,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Icon, IconButton, Switch, TextField, Tooltip } from "kit.slint";
+import { StatusEditor } from "status.slint";
 import { Avatar, FriendRow, NoticeRow, RichRow, RichList } from "common.slint";
 
 // ------------------------------------------------------------------ left menu
@@ -399,6 +400,8 @@ export component LeftMenu inherits Rectangle {
 component FriendLine inherits Rectangle {
     in property <FriendRow> f;
     callback clicked();
+    // Your own row (index -1): change your status (UI-OWN-02).
+    callback edit-status();
     callback toggle(string);
     height: root.f.header ? 28px : 48px;
     background: !root.f.header && t.has-hover ? Theme.card-hover : transparent;
@@ -462,6 +465,16 @@ component FriendLine inherits Rectangle {
                 color: Theme.text-dim;
                 font-size: 12px;
                 overflow: elide;
+            }
+        }
+        if root.f.index == -1: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.edit;
+                size: 26px;
+                clicked => {
+                    root.edit-status();
+                }
             }
         }
     }
@@ -636,6 +649,9 @@ export component RightPanel inherits Rectangle {
                 toggle(k) => {
                     root.toggle-section(k);
                 }
+                edit-status => {
+                    status-popup.show();
+                }
             }
         }
         if root.tab == 1: RichList {
@@ -643,6 +659,35 @@ export component RightPanel inherits Rectangle {
             rows: root.groups;
             clicked(i) => {
                 root.group-clicked(i);
+            }
+        }
+    }
+    status-popup := PopupWindow {
+        x: 8px;
+        y: 118px;
+        width: root.width - 16px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-small;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #0008;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                Text {
+                    text: "Your status";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                StatusEditor {
+                    done => {
+                        status-popup.close();
+                    }
+                }
             }
         }
     }

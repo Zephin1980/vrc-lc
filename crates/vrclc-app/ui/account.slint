@@ -75,13 +75,6 @@ export component AccountPage inherits VerticalBox {
     callback sign-in(string, string);
     callback verify(int, string);
     callback sign-out();
-    in-out property <int> status-index;
-    in-out property <string> status-text;
-    in property <[string]> presets;
-    callback set-status(int, string);
-    callback save-preset(int, string);
-    callback apply-preset(int);
-    callback remove-preset(int);
     in property <[MessageRow]> invite-messages;
     in property <[MessageRow]> request-messages;
     // kind: 0 invite messages, 1 invite-request messages.
@@ -170,72 +163,6 @@ export component AccountPage inherits VerticalBox {
             text: "Signed in as " + root.signed-in-name;
             font-size: 18px;
             font-weight: 600;
-        }
-        Text {
-            text: "Your status";
-            font-weight: 600;
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            status-box := ComboBox {
-                model: ["Join Me", "Online", "Ask Me", "Do Not Disturb"];
-                current-index <=> root.status-index;
-            }
-            status-text := LineEdit {
-                text <=> root.status-text;
-                placeholder-text: "Status message";
-                horizontal-stretch: 1;
-                accepted => {
-                    root.set-status(status-box.current-index, self.text);
-                }
-            }
-            Button {
-                text: "Set";
-                primary: true;
-                clicked => {
-                    root.set-status(status-box.current-index, status-text.text);
-                }
-            }
-            Button {
-                text: "Save as preset";
-                clicked => {
-                    root.save-preset(status-box.current-index, status-text.text);
-                }
-            }
-        }
-        Text {
-            text: "Changes show right away on the VRChat website and in friends' apps. The game itself keeps showing the status you last set in game, for you and for people in your world.";
-            wrap: word-wrap;
-            opacity: 0.7;
-            font-size: 12px;
-        }
-        if root.presets.length > 0: VerticalLayout {
-            spacing: 4px;
-            Text {
-                text: "Presets";
-                font-weight: 600;
-            }
-            for p[i] in root.presets: HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    text: p;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                Button {
-                    text: "Apply";
-                    clicked => {
-                        root.apply-preset(i);
-                    }
-                }
-                Button {
-                    text: "Remove";
-                    clicked => {
-                        root.remove-preset(i);
-                    }
-                }
-            }
         }
         // Saved messages fold away, closed until opened.
         if root.invite-messages.length > 0: VerticalLayout {

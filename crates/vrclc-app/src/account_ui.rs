@@ -29,7 +29,7 @@ use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
 use crate::lists::{self, ICON_PX, Item, Lists, Target, picture_key};
-use crate::{Details, EventRow, FriendRow, MainWindow, MessageRow, NoticeRow, RichRow};
+use crate::{Details, MyStatus, EventRow, FriendRow, MainWindow, MessageRow, NoticeRow, RichRow};
 
 /// How many friends one favorite group holds (VRChat's limit; shown as "used/total").
 const FRIEND_GROUP_LIMIT: usize = 150;
@@ -298,7 +298,7 @@ fn connect_callbacks(ui: &MainWindow) {
     });
 
     let weak = ui.as_weak();
-    ui.on_set_status(move |index, text| {
+    ui.global::<MyStatus>().on_set(move |index, text| {
         let status = Status::ALL.get(index.max(0) as usize).copied().unwrap_or(Status::Active);
         send(Command::SetStatus { status, description: text.to_string() });
         if let Some(ui) = weak.upgrade() {
@@ -307,7 +307,7 @@ fn connect_callbacks(ui: &MainWindow) {
     });
 
     let weak = ui.as_weak();
-    ui.on_save_preset(move |index, text| {
+    ui.global::<MyStatus>().on_save_preset(move |index, text| {
         let status = Status::ALL.get(index.max(0) as usize).copied().unwrap_or(Status::Active);
         with_state(|st| {
             let mut s = st.settings.lock().unwrap();
@@ -322,18 +322,18 @@ fn connect_callbacks(ui: &MainWindow) {
         }
     });
     let weak = ui.as_weak();
-    ui.on_apply_preset(move |i| {
+    ui.global::<MyStatus>().on_apply_preset(move |i| {
         let preset = with_state(|st| st.settings.lock().unwrap().status_presets.get(i.max(0) as usize).cloned()).flatten();
         if let (Some(p), Some(ui)) = (preset, weak.upgrade()) {
             let status = Status::from_api(&p.status).unwrap_or(Status::Active);
-            ui.set_status_index(Status::ALL.iter().position(|s| *s == status).unwrap_or(1) as i32);
-            ui.set_status_text(p.description.clone().into());
+            ui.global::<MyStatus>().set_index(Status::ALL.iter().position(|s| *s == status).unwrap_or(1) as i32);
+            ui.global::<MyStatus>().set_text(p.description.clone().into());
             send(Command::SetStatus { status, description: p.description });
             toast(&ui, "Setting your status…");
         }
     });
     let weak = ui.as_weak();
-    ui.on_remove_preset(move |i| {
+    ui.global::<MyStatus>().on_remove_preset(move |i| {
         with_state(|st| {
             let mut s = st.settings.lock().unwrap();
             if (i as usize) < s.status_presets.len() {
@@ -909,8 +909,21 @@ fn apply_update(ui: &MainWindow, update: Update) {
         }
         Update::Me(user) => {
             show_me(ui, &user);
+            // An open profile of yourself shows the new status straight away (UI-OWN-02).
+            let own_open = with_state(|st| match st.profile.as_mut().filter(|p| p.user.id == user.id) {
+                Some(p) => {
+                    p.user.status = user.status.clone();
+                    p.user.status_description = user.status_description.clone();
+                    true
+                }
+                None => false,
+            })
+            .unwrap_or(false);
             with_state(|st| st.me = Some(user));
             show_friends(ui);
+            if own_open {
+                crate::details_ui::refresh(ui);
+            }
         }
         Update::Done(text) => toast(ui, &text),
         Update::Friends(list) => {
@@ -1162,9 +1175,9 @@ fn apply_update(ui: &MainWindow, update: Update) {
 
 fn show_me(ui: &MainWindow, me: &CurrentUser) {
     if let Some(status) = Status::from_api(&me.status) {
-        ui.set_status_index(Status::ALL.iter().position(|s| *s == status).unwrap_or(1) as i32);
+        ui.global::<MyStatus>().set_index(Status::ALL.iter().position(|s| *s == status).unwrap_or(1) as i32);
     }
-    ui.set_status_text(me.status_description.clone().into());
+    ui.global::<MyStatus>().set_text(me.status_description.clone().into());
 }
 
 fn show_presets(ui: &MainWindow) {
@@ -1181,7 +1194,7 @@ fn show_presets(ui: &MainWindow) {
             .collect()
     })
     .unwrap_or_default();
-    ui.set_presets(ModelRc::new(VecModel::from(labels)));
+    ui.global::<MyStatus>().set_presets(ModelRc::new(VecModel::from(labels)));
 }
 
 /// Where "Join" would take you for this person, if anywhere.

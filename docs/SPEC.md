@@ -344,6 +344,14 @@ profile picture and banner where the API allows.
   test of each only after asking; the screen says when the game won't show a change until it
   refreshes (as with status today).
 
+### UI-OWN-02
+Change your status and status message from your own profile (click the status line) and from
+the pencil on your row in the right panel. Both open the same editor: the four statuses, the
+message, Set status, Save as preset, and your presets (click to apply, bin to remove). The
+Account page no longer has its own status box.
+- AC: an open profile of yourself and your right-panel row show the new status as soon as
+  VRChat confirms it.
+
 ## 8. Data VRC-LC must add (UI-DATA)
 
 - **UI-DATA-01** Feed records avatar changes and bio changes (pipeline user updates), alongside

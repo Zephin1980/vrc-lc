@@ -1,0 +1,157 @@
+// Changing your own status and status message (UI-OWN-02). One editor, used on your
+// profile's details page and from the ME row in the right panel.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, KButton, TextField } from "kit.slint";
+import { StatusDot } from "common.slint";
+
+// Your status as VRChat last reported it, and your saved presets. The app keeps these up to
+// date; the editors only read them and call back.
+export global MyStatus {
+    // Index into Join Me, Online, Ask Me, Do Not Disturb (Status::ALL).
+    in-out property <int> index: 1;
+    in-out property <string> text;
+    in property <[string]> presets;
+    callback set(int, string);
+    callback apply-preset(int);
+    callback save-preset(int, string);
+    callback remove-preset(int);
+}
+
+component StatusChoice inherits Rectangle {
+    in property <string> status;
+    in property <string> label;
+    in property <bool> picked;
+    callback clicked();
+    height: 28px;
+    horizontal-stretch: 1;
+    min-width: row.preferred-width + 12px;
+    border-radius: Theme.radius-small;
+    border-width: 1px;
+    border-color: root.picked ? Theme.accent : Theme.border;
+    background: root.picked ? Theme.card-hover : t.has-hover ? Theme.card-hover : Theme.card;
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            StatusDot {
+                status: root.status;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.picked ? Theme.text : Theme.text-dim;
+            font-size: 11.5px;
+            font-weight: root.picked ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component StatusEditor inherits VerticalLayout {
+    // Called after a status is sent or the editor is cancelled.
+    callback done();
+    property <int> pick: MyStatus.index;
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 4px;
+        for s[i] in [
+            { status: "join me", label: "Join Me" },
+            { status: "active", label: "Online" },
+            { status: "ask me", label: "Ask Me" },
+            { status: "busy", label: "Busy" },
+        ]: StatusChoice {
+            status: s.status;
+            label: s.label;
+            picked: root.pick == i;
+            clicked => {
+                root.pick = i;
+            }
+        }
+    }
+    message := TextField {
+        text: MyStatus.text;
+        placeholder: "Status message";
+        accepted(t) => {
+            MyStatus.set(root.pick, t);
+            root.done();
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        KButton {
+            text: "Save as preset";
+            clicked => {
+                MyStatus.save-preset(root.pick, message.text);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        KButton {
+            text: "Cancel";
+            clicked => {
+                root.done();
+            }
+        }
+        KButton {
+            text: "Set status";
+            primary: true;
+            clicked => {
+                MyStatus.set(root.pick, message.text);
+                root.done();
+            }
+        }
+    }
+    if MyStatus.presets.length > 0: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: "PRESETS";
+            color: Theme.text-faint;
+            font-size: 10.5px;
+            font-weight: 700;
+        }
+        for p[i] in MyStatus.presets: Rectangle {
+            height: 24px;
+            border-radius: 4px;
+            background: pt.has-hover ? Theme.card-hover : transparent;
+            pt := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    MyStatus.apply-preset(i);
+                    root.done();
+                }
+            }
+            IconButton {
+                x: parent.width - self.width;
+                size: 24px;
+                icon: Icons.trash;
+                clicked => {
+                    MyStatus.remove-preset(i);
+                }
+            }
+            Text {
+                x: 6px;
+                width: parent.width - 36px;
+                text: p;
+                color: Theme.text-dim;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    Text {
+        text: "The game keeps showing the status you last set in game until it refreshes.";
+        color: Theme.text-faint;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+}

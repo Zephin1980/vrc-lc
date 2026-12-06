@@ -17,7 +17,8 @@ import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
 
-export { Theme as UiTheme, NewPages, TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
+import { MyStatus } from "status.slint";
+export { MyStatus, Theme as UiTheme, NewPages, TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -158,16 +159,9 @@ export component MainWindow inherits Window {
     in property <string> signed-in-name;
     in property <string> sign-in-storage;
     in property <[string]> two-factor-options;
-    in-out property <int> status-index: 1;
-    in-out property <string> status-text;
-    in property <[string]> presets;
     callback sign-in(string, string);
     callback verify(int, string);
     callback sign-out();
-    callback set-status(int, string);
-    callback save-preset(int, string);
-    callback apply-preset(int);
-    callback remove-preset(int);
 
     // Settings tab
     in-out property <bool> run-in-tray;
@@ -481,9 +475,6 @@ export component MainWindow inherits Window {
                                     signed-in-name: root.signed-in-name;
                                     storage: root.sign-in-storage;
                                     two-factor-options: root.two-factor-options;
-                                    status-index <=> root.status-index;
-                                    status-text <=> root.status-text;
-                                    presets: root.presets;
                                     sign-in(u, p) => {
                                         root.sign-in(u, p);
                                     }
@@ -492,18 +483,6 @@ export component MainWindow inherits Window {
                                     }
                                     sign-out => {
                                         root.sign-out();
-                                    }
-                                    set-status(i, t) => {
-                                        root.set-status(i, t);
-                                    }
-                                    save-preset(i, t) => {
-                                        root.save-preset(i, t);
-                                    }
-                                    apply-preset(i) => {
-                                        root.apply-preset(i);
-                                    }
-                                    remove-preset(i) => {
-                                        root.remove-preset(i);
                                     }
                                 }
                                 }

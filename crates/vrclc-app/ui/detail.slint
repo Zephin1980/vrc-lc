@@ -5,6 +5,7 @@ import { ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Check, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, Switch, TextField, Tooltip } from "kit.slint";
+import { StatusEditor } from "status.slint";
 import { AvatarView, Chip, GroupView, InfoPair, InstanceRow, JsonRow, ProfileView, RichList, RichRow, StatusDot, Tile, WorldView } from "common.slint";
 
 // ------------------------------------------------------------------ building blocks
@@ -381,6 +382,7 @@ component PersonLeft inherits VerticalLayout {
     callback set-favorite(int);
     callback more();
     callback open-group();
+    property <bool> editing-status;
     spacing: 10px;
     Card {
         pad: 0;
@@ -438,20 +440,47 @@ component PersonLeft inherits VerticalLayout {
                         }
                     }
                 }
-                HorizontalLayout {
-                    spacing: 6px;
-                    VerticalLayout {
-                        alignment: center;
-                        StatusDot {
-                            status: root.p.status;
+                if !(root.editing-status && root.p.is-me): Rectangle {
+                    height: status-line.preferred-height + 6px;
+                    border-radius: 4px;
+                    background: root.p.is-me && st.has-hover ? Theme.card-hover : transparent;
+                    st := TouchArea {
+                        enabled: root.p.is-me;
+                        mouse-cursor: root.p.is-me ? pointer : default;
+                        clicked => {
+                            root.editing-status = true;
                         }
                     }
-                    Text {
-                        text: root.p.status-note == "" ? root.p.status-label : root.p.status-note;
-                        color: Theme.text;
-                        font-size: 13px;
-                        overflow: elide;
-                        horizontal-stretch: 1;
+                    status-line := HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            StatusDot {
+                                status: root.p.status;
+                            }
+                        }
+                        Text {
+                            text: root.p.status-note == "" ? root.p.status-label : root.p.status-note;
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if root.p.is-me: VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                icon: Icons.edit;
+                                size: 13px;
+                                tint: st.has-hover ? Theme.text : Theme.text-faint;
+                            }
+                        }
+                    }
+                }
+                // Your own status: click the line to change it (UI-OWN-02).
+                if root.editing-status && root.p.is-me: StatusEditor {
+                    done => {
+                        root.editing-status = false;
                     }
                 }
                 ChipRow {
