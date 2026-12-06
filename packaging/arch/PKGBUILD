@@ -1,7 +1,7 @@
 # VRC-LC for Arch Linux. Build with packaging/arch/build-pkg.sh, or by hand: put
 # vrc-lc-$pkgver.tar.gz (from `git archive`) next to this file and run `makepkg -si`.
 pkgname=vrc-lc
-pkgver=0.1.0alpha1
+pkgver=0.1.0alpha2
 pkgrel=1
 pkgdesc="VR Chat Linux Companion: friends, instance history and a SteamVR overlay for VRChat"
 arch=('x86_64')
