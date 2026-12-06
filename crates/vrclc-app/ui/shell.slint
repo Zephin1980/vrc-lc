@@ -5,7 +5,7 @@ import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Icon, IconButton, Switch, TextField, Tooltip } from "kit.slint";
 import { StatusEditor } from "status.slint";
-import { Avatar, FriendRow, NoticeRow, RichRow, RichList } from "common.slint";
+import { Avatar, FriendRow, StatusDot, NoticeRow, RichRow, RichList } from "common.slint";
 
 // ------------------------------------------------------------------ left menu
 
@@ -467,13 +467,47 @@ component FriendLine inherits Rectangle {
                 overflow: elide;
             }
         }
+        // Your status as a button: click to change it.
         if root.f.index == -1: VerticalLayout {
             alignment: center;
-            IconButton {
-                icon: Icons.edit;
-                size: 26px;
-                clicked => {
-                    root.edit-status();
+            Rectangle {
+                height: 26px;
+                width: pill.preferred-width + 16px;
+                border-radius: 13px;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: pt.has-hover ? Theme.card-hover : Theme.card;
+                pt := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.edit-status();
+                    }
+                }
+                pill := HorizontalLayout {
+                    alignment: center;
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        StatusDot {
+                            status: root.f.status;
+                        }
+                    }
+                    Text {
+                        text: root.f.status == "join me" ? "Join Me"
+                            : root.f.status == "active" ? "Online"
+                            : root.f.status == "ask me" ? "Ask Me"
+                            : root.f.status == "busy" ? "Busy" : "Status";
+                        color: Theme.text;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            icon: Icons.chevron-down;
+                            size: 11px;
+                        }
+                    }
                 }
             }
         }
@@ -508,6 +542,9 @@ export component RightPanel inherits Rectangle {
     callback options-changed();
     public function focus-search() {
         search.focus-input();
+    }
+    public function open-status() {
+        status-popup.show();
     }
     property <bool> options-open;
     width: 320px;

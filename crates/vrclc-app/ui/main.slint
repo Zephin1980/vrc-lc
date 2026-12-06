@@ -211,6 +211,10 @@ export component MainWindow inherits Window {
     in-out property <int> theme-index: 0;
     callback theme-changed(int);
 
+    // Opens your status editor in the right panel (for --screenshot).
+    public function open-status-editor() {
+        panel.open-status();
+    }
     public function apply-theme() {
         Palette.color-scheme = root.theme-index == 1 ? ColorScheme.light
             : root.theme-index == 2 ? ColorScheme.dark

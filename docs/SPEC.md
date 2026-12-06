@@ -346,7 +346,7 @@ profile picture and banner where the API allows.
 
 ### UI-OWN-02
 Change your status and status message from your own profile (click the status line) and from
-the pencil on your row in the right panel. Both open the same editor: the four statuses, the
+the status button (dot, name, ▾) on your row in the right panel. Both open the same editor: the four statuses, the
 message, Set status, Save as preset, and your presets (click to apply, bin to remove). The
 Account page no longer has its own status box.
 - AC: an open profile of yourself and your right-panel row show the new status as soon as
