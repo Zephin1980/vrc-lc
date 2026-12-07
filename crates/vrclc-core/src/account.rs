@@ -359,6 +359,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
             _ = resync.tick() => {
                 if st.me.is_some() && st.pipeline.is_some() {
                     load_friends(&mut st, &send, true).await;
+                    reload_my_groups(&mut st, &send).await;
                 }
             }
             ev = event => match ev {
@@ -1073,6 +1074,15 @@ async fn signed_in(st: &mut State, user: Box<CurrentUser>, send: &impl Fn(Update
 /// How often the friends list is reloaded in the background (see the main loop).
 const RESYNC_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// Reloads the groups you belong to in the background; problems only go to the log.
+async fn reload_my_groups(st: &mut State, send: &impl Fn(Update)) {
+    let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+    match st.api.my_groups(&me).await {
+        Ok(list) => send(Update::MyGroups(list)),
+        Err(e) => crate::applog::warn(&format!("reloading your groups: {e}")),
+    }
+}
+
 async fn refresh_friends(st: &mut State, send: &impl Fn(Update)) {
     send(Update::Busy("Loading friends…".into()));
     load_friends(st, send, false).await;
@@ -1196,7 +1206,12 @@ async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Updat
         PipelineEvent::Connected => {
             if std::mem::replace(&mut st.pipeline_was_connected, true) {
                 refresh_friends(st, send).await;
+                reload_my_groups(st, send).await;
             }
+        }
+        PipelineEvent::GroupsChanged { kind } => {
+            crate::applog::info(&format!("live updates: {kind}; reloading your groups"));
+            reload_my_groups(st, send).await;
         }
         PipelineEvent::Notification(n) => send(Update::Notification(n.clone())),
         PipelineEvent::UserUpdate => {

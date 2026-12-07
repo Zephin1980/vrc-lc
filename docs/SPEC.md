@@ -268,6 +268,8 @@ The friends list loads at sign-in, then follows VRChat's live connection. That c
 pinged every 30 s; if nothing comes back for 75 s (sleep, network change, a dropped link) it's
 replaced, and every reconnect reloads the friends list. The list is also reloaded quietly every
 10 minutes as a safety net. Connects and drops are logged.
+Your groups (right panel) load at sign-in and reload when VRChat reports a group event
+("group-joined", "group-left", ...), on every reconnect, and with the 10-minute re-sync.
 
 ### UI-DETAIL-PIC-01 Picture viewer
 On a person, world, avatar or group page, clicking the banner (or big picture) or the round

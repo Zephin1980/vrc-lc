@@ -115,6 +115,9 @@ pub enum PipelineEvent {
     Notification(Notification),
     /// The signed-in user's own profile changed.
     UserUpdate,
+    /// You joined or left a group, or your membership changed ("group-joined",
+    /// "group-left", "group-member-updated", ...): reload your groups.
+    GroupsChanged { kind: String },
     Other { kind: String, content: String },
 }
 
@@ -170,6 +173,7 @@ pub fn parse_message(text: &str) -> Option<PipelineEvent> {
         "notification" => PipelineEvent::Notification(serde_json::from_value(content).ok()?),
         "notification-v2" | "notification-v2-update" => PipelineEvent::Notification(Notification::from_v2(&content)?),
         "user-update" => PipelineEvent::UserUpdate,
+        k if k.starts_with("group-") => PipelineEvent::GroupsChanged { kind: env.kind.clone() },
         _ => PipelineEvent::Other { kind: env.kind, content: content.to_string() },
     })
 }
@@ -308,6 +312,14 @@ mod tests {
         let ev = r#"{"type":"notification-v2","content":"{\"id\":\"n3\",\"type\":\"group.announcement\",\"title\":\"News\",\"data\":{\"groupId\":\"grp_2\",\"groupName\":\"G\",\"announcementTitle\":\"News\"}}"}"#;
         let Some(PipelineEvent::Notification(n)) = parse_message(ev) else { panic!("expected a notification") };
         assert_eq!(n.group(), Some(("grp_2".into(), "G".into())));
+    }
+
+    #[test]
+    fn group_membership_events_ask_for_a_groups_reload() {
+        let ev = r#"{"type":"group-joined","content":"{\"groupId\":\"grp_1\"}"}"#;
+        assert_eq!(parse_message(ev), Some(PipelineEvent::GroupsChanged { kind: "group-joined".into() }));
+        let ev = r#"{"type":"group-left","content":"{\"groupId\":\"grp_1\"}"}"#;
+        assert!(matches!(parse_message(ev), Some(PipelineEvent::GroupsChanged { .. })));
     }
 
     #[test]
