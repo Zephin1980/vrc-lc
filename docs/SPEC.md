@@ -300,6 +300,8 @@ arrow ("Person > World > Group") steps back through what you opened. Esc / click
 ### UI-DET-02 JSON tab
 Raw API data as a collapsible tree (objects/arrays fold to `{…}`/`[…]`), keys, strings, numbers
 and booleans in different colours, long values wrap; refresh and save-to-file buttons.
+For players it holds both responses: `user` (`GET /users/{id}`) and `profile`
+(`GET /profile/{id}`, where bio, bio links and anything newer live), both unfolded.
 
 ### UI-DET-PERSON-01 Left column
 Banner with round picture over it; name; pronouns; status dot + message; ★ (favorite group

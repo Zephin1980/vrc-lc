@@ -92,7 +92,7 @@ pub fn open(ui: &MainWindow, nav: Nav, push: bool) {
             d.stack.push(nav.clone());
         }
         d.tab = INFO;
-        d.json_open = HashSet::from([String::new()]);
+        d.json_open = json_open_default();
     });
     load(ui, &nav);
 }
@@ -331,7 +331,7 @@ fn back(ui: &MainWindow) {
         if d.stack.len() > 1 {
             d.stack.pop();
             d.tab = INFO;
-            d.json_open = HashSet::from([String::new()]);
+            d.json_open = json_open_default();
         }
         d.stack.last().cloned()
     });
@@ -1836,6 +1836,12 @@ fn avatar_view(st: &UiState, wanted: &mut Vec<Want>) -> AvatarView {
 }
 
 // ------------------------------------------------------------------ JSON tree
+
+/// What the JSON tab shows unfolded at first: the top level and, for players, both the user
+/// record and the profile page under it.
+fn json_open_default() -> HashSet<String> {
+    HashSet::from([String::new(), "/user".into(), "/profile".into()])
+}
 
 fn json_rows(json: Option<&serde_json::Value>) -> Vec<JsonRow> {
     let Some(json) = json else { return vec![JsonRow { value: "Loading…".into(), kind: 2, ..Default::default() }] };

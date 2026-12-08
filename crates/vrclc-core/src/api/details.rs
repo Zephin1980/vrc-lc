@@ -191,6 +191,15 @@ impl ApiClient {
         decode(self.send(|| self.request(Method::GET, &path).query(&q)).await?).await
     }
 
+    /// [`Self::public_profile`] plus the response as VRChat sent it, for the JSON tab.
+    pub async fn public_profile_with_json(&self, user_id: &str, as_self: bool) -> ApiResult<(PublicProfile, serde_json::Value)> {
+        let path = format!("profile/{}", enc(user_id));
+        let q = [("withGroupsAndWorlds", "true".to_string()), ("asSelf", as_self.to_string())];
+        let json = self.get_json(&path, &q).await?;
+        let typed = serde_json::from_value(json.clone()).map_err(|e| ApiError::Decode(e.to_string()))?;
+        Ok((typed, json))
+    }
+
     /// Changes your own profile page (bio, bioLinks, languages…).
     pub async fn update_public_profile(&self, my_id: &str, changes: &serde_json::Value) -> ApiResult<PublicProfile> {
         let path = format!("profile/{}", enc(my_id));

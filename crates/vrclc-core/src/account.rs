@@ -936,15 +936,19 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 // Show what's here now; the bio and links follow from the profile page.
                 send(Update::UserProfile(Box::new(user.clone())));
                 let as_self = st.me.as_ref().is_some_and(|m| m.id == user_id);
-                match st.api.public_profile(&user_id, as_self).await {
-                    Ok(profile) => {
+                // The JSON tab shows both responses: the user record and the profile page.
+                let mut both = serde_json::Map::new();
+                both.insert("user".into(), json);
+                match st.api.public_profile_with_json(&user_id, as_self).await {
+                    Ok((profile, profile_json)) => {
                         merge_profile(&mut user, &profile);
+                        both.insert("profile".into(), profile_json);
                         send(Update::PublicProfile { user_id: user_id.clone(), profile: Box::new(profile) });
                         send(Update::UserProfile(Box::new(user)));
                     }
                     Err(e) => crate::applog::warn(&format!("profile page for {user_id}: {e}")),
                 }
-                send(Update::Json { id: user_id.clone(), json });
+                send(Update::Json { id: user_id.clone(), json: serde_json::Value::Object(both) });
                 let group = st.api.represented_group(&user_id).await.ok().flatten();
                 send(Update::Represented { user_id, group });
             }
