@@ -6,7 +6,7 @@ import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Check, Clip, CopyText, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, Switch, TextField, Tooltip } from "kit.slint";
 import { StatusEditor } from "status.slint";
-import { AvatarView, Chip, GroupView, InfoPair, InstanceRow, JsonRow, ProfileView, RichList, RichRow, StatusDot, Tile, WorldView } from "common.slint";
+import { AvatarView, Chip, GroupView, SocialLink, InfoPair, InstanceRow, JsonRow, ProfileView, RichList, RichRow, StatusDot, Tile, WorldView } from "common.slint";
 
 // ------------------------------------------------------------------ building blocks
 
@@ -397,11 +397,75 @@ component Bars inherits Rectangle {
 
 // ------------------------------------------------------------------ person
 
+// A site icon for one of someone's bio links: click opens it, right-click copies it.
+component SocialButton inherits Rectangle {
+    in property <SocialLink> link;
+    callback open();
+    width: 30px;
+    height: 30px;
+    border-radius: Theme.radius-small;
+    background: t.has-hover ? Theme.card-hover : transparent;
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.open();
+        }
+    }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: 18px;
+        icon: root.link.site == "x" ? Icons.site-x
+            : root.link.site == "youtube" ? Icons.site-youtube
+            : root.link.site == "twitch" ? Icons.site-twitch
+            : root.link.site == "discord" ? Icons.site-discord
+            : root.link.site == "instagram" ? Icons.site-instagram
+            : root.link.site == "tiktok" ? Icons.site-tiktok
+            : root.link.site == "bluesky" ? Icons.site-bluesky
+            : root.link.site == "github" ? Icons.site-github
+            : root.link.site == "patreon" ? Icons.site-patreon
+            : root.link.site == "kofi" ? Icons.site-kofi
+            : root.link.site == "kick" ? Icons.site-kick
+            : root.link.site == "reddit" ? Icons.site-reddit
+            : root.link.site == "steam" ? Icons.site-steam
+            : root.link.site == "facebook" ? Icons.site-facebook
+            : root.link.site == "music" ? Icons.site-music
+            : root.link.site == "shop" ? Icons.site-shop
+            : root.link.site == "links" ? Icons.link
+            : Icons.globe;
+        tint: t.has-hover ? Theme.accent-text : Theme.text-dim;
+    }
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Open link";
+                activated => {
+                    root.open();
+                }
+            }
+            MenuItem {
+                title: "Copy link";
+                activated => {
+                    Clip.copy(root.link.url);
+                }
+            }
+        }
+    }
+    // Above the icon, so it isn't covered by the cards further down.
+    Tooltip {
+        x: 0;
+        y: -self.height - 4px;
+        text: root.link.tip;
+        shown: t.has-hover;
+    }
+}
+
 component PersonLeft inherits VerticalLayout {
     in property <ProfileView> p;
     callback set-favorite(int);
     callback more();
     callback open-group();
+    callback open-link(int);
     property <bool> editing-status;
     spacing: 10px;
     Card {
@@ -520,6 +584,16 @@ component PersonLeft inherits VerticalLayout {
                     Pill {
                         text: l;
                         fg: Theme.text-dim;
+                    }
+                }
+                if root.p.socials.length > 0: HorizontalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for l[i] in root.p.socials: SocialButton {
+                        link: l;
+                        open => {
+                            root.open-link(i);
+                        }
                     }
                 }
                 if root.p.badges.length > 0: HorizontalLayout {
@@ -930,21 +1004,6 @@ component PersonInfo inherits VerticalLayout {
                     color: root.p.bio == "" ? Theme.text-faint : Theme.text;
                     font-size: 13px;
                     wrap: word-wrap;
-                }
-                for link[i] in root.p.links: TouchArea {
-                    mouse-cursor: pointer;
-                    height: lt.preferred-height;
-                    clicked => {
-                        root.open-link(i);
-                    }
-                    lt := Text {
-                        x: 0;
-                        width: parent.width;
-                        text: link;
-                        color: Theme.accent-text;
-                        font-size: 12.5px;
-                        overflow: elide;
-                    }
                 }
             }
             if !root.p.is-me: NoteCard {
@@ -1598,6 +1657,9 @@ export component DetailContent inherits Rectangle {
                         }
                         open-group => {
                             Details.open-represented-group();
+                        }
+                        open-link(i) => {
+                            Details.open-link(i);
                         }
                     }
                     if Details.kind == 2: WorldLeft {

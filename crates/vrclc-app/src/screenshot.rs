@@ -189,6 +189,12 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             peak: "From the times VRC-LC was running.".into(),
             pronouns: "they/them".into(),
             links: ModelRc::new(VecModel::from(vec![SharedString::from("https://example.com/my-page")])),
+            socials: ModelRc::new(VecModel::from(
+                ["https://x.com/example", "https://youtube.com/@example", "https://twitch.tv/example", "https://discord.gg/example", "https://bsky.app/profile/example", "https://ko-fi.com/example", "https://booth.pm/example", "https://example.com/my-page"]
+                    .iter()
+                    .map(|u| crate::details_ui::social_link(u))
+                    .collect::<Vec<_>>(),
+            )),
             fav_groups: ModelRc::new(VecModel::from(vec![SharedString::from("Not a favorite"), SharedString::from("Besties (4/150)")])),
             fav_index: 1,
             banner: sample_picture(640, 260, 140),

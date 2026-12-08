@@ -309,6 +309,10 @@ picker) and "…" menu (invite, request invite, block/mute, unfriend, copy link�
 18+, friend count, platform; language pills with flags; badge icons. Cards: **Avatar Info**
 (current avatar name, author, picture) and **Represented Group** (crown if owner, name, members,
 icon, banner).
+Bio links show as site icons in the same card (X, YouTube, Twitch, Discord, Instagram, TikTok,
+Bluesky, GitHub, Patreon, Ko-fi, Kick, Reddit, Steam, Facebook, music, shops, link pages; a globe
+for anything else): hover shows the site and link, click opens it, right-click has Open link and
+Copy link. The icons are simple line drawings made for VRC-LC, not the sites' logos.
 
 ### UI-DET-PERSON-02 Tabs
 Info · Mutual Friends (others only, if they share them) · Groups · Worlds · Favorite Worlds ·

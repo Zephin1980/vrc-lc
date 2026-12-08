@@ -103,6 +103,15 @@ export struct InstanceRow {
     age-gate: bool,
 }
 
+// One of the links someone put on their profile, sorted by site (UI-DET-PERSON-01).
+export struct SocialLink {
+    url: string,
+    // Key for the icon: "youtube", "x", … or "web" for anything else.
+    site: string,
+    // "YouTube · youtube.com/@name"
+    tip: string,
+}
+
 export struct ProfileView {
     open: bool,
     name: string,
@@ -131,6 +140,7 @@ export struct ProfileView {
     // "Joined Mar 4, 2021 · Last online Nov 3, 2026 · Website", parts left out when unknown.
     facts: string,
     links: [string],
+    socials: [SocialLink],
     fav-groups: [string],
     fav-index: int,
     // UI-DET-PERSON-01

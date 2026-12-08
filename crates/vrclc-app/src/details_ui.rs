@@ -17,7 +17,7 @@ use crate::account_ui::{
     picked_slot, platform_words, send, set_list, short_date, thousands, toast, with_state,
 };
 use crate::lists::{ICON_PX, PICTURE_PX, THUMB_PX, initial, picture_key};
-use crate::{AvatarView, Chip, Clip, Details, GroupView, InfoPair, InstanceRow, JsonRow, MainWindow, ProfileView, ResultRow, Tile, WorldView};
+use crate::{AvatarView, Chip, Clip, Details, GroupView, InfoPair, InstanceRow, JsonRow, MainWindow, ProfileView, ResultRow, SocialLink, Tile, WorldView};
 
 /// Something the details view can show.
 #[derive(Debug, Clone, PartialEq)]
@@ -479,7 +479,8 @@ pub fn connect(ui: &MainWindow) {
         }
     });
     d.on_open_link(|i| {
-        let link = with_state(|st| st.profile.as_ref().and_then(|p| p.user.bio_links.get(i.max(0) as usize).cloned())).flatten();
+        // Counts the links the page shows, which leaves out empty ones.
+        let link = with_state(|st| st.profile.as_ref().and_then(|p| p.user.bio_links.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).nth(i.max(0) as usize).map(str::to_string))).flatten();
         if let Some(link) = link {
             open_in_browser(&link);
         }
@@ -1456,7 +1457,8 @@ fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> ProfileView {
         heat: ModelRc::new(VecModel::from(heat)),
         peak: peak.into(),
         pronouns: u.pronouns.clone().into(),
-        links: ModelRc::new(VecModel::from(links)),
+socials: ModelRc::new(VecModel::from(links.iter().map(|l| social_link(l)).collect::<Vec<_>>())),
+                links: ModelRc::new(VecModel::from(links)),
         fav_groups,
         fav_index,
         has_banner: banner.is_some(),
@@ -1894,12 +1896,58 @@ fn flatten(v: &serde_json::Value, key: Option<&str>, path: String, depth: i32, o
     }
 }
 
+/// Sorts a bio link by site, for its icon and tooltip (UI-DET-PERSON-01).
+pub(crate) fn social_link(url: &str) -> SocialLink {
+    let (site, name) = link_site(url);
+    let bare = url.trim().trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/');
+    SocialLink { url: url.into(), site: site.into(), tip: format!("{name} · {bare}").into() }
+}
+
+/// The icon key and site name for a link, from its host. Unknown sites are "web".
+fn link_site(url: &str) -> (&'static str, &'static str) {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let host = host.rsplit_once('@').map_or(host.as_str(), |(_, h)| h).split(':').next().unwrap_or("").to_string();
+    let is = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    const SITES: &[(&[&str], &str, &str)] = &[
+        (&["x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com"], "x", "X (Twitter)"),
+        (&["youtube.com", "youtu.be"], "youtube", "YouTube"),
+        (&["twitch.tv"], "twitch", "Twitch"),
+        (&["discord.gg", "discord.com", "discordapp.com"], "discord", "Discord"),
+        (&["instagram.com"], "instagram", "Instagram"),
+        (&["tiktok.com"], "tiktok", "TikTok"),
+        (&["bsky.app"], "bluesky", "Bluesky"),
+        (&["github.com"], "github", "GitHub"),
+        (&["patreon.com"], "patreon", "Patreon"),
+        (&["ko-fi.com"], "kofi", "Ko-fi"),
+        (&["kick.com"], "kick", "Kick"),
+        (&["reddit.com"], "reddit", "Reddit"),
+        (&["steamcommunity.com", "steampowered.com"], "steam", "Steam"),
+        (&["facebook.com", "fb.com"], "facebook", "Facebook"),
+        (&["spotify.com", "soundcloud.com", "bandcamp.com"], "music", "Music"),
+        (&["booth.pm", "gumroad.com", "jinxxy.com", "payhip.com", "itch.io", "etsy.com"], "shop", "Shop"),
+        (&["linktr.ee", "carrd.co", "beacons.ai", "lnk.bio", "solo.to", "allmylinks.com"], "links", "Links"),
+    ];
+    SITES.iter().find(|(domains, _, _)| domains.iter().any(|d| is(d))).map_or(("web", "Website"), |(_, key, name)| (*key, *name))
+}
+
 /// Keeps `History` in scope for doc links.
 #[allow(dead_code)]
 fn _uses(_: &History) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bio_links_are_sorted_by_site() {
+        assert_eq!(super::link_site("https://x.com/someone"), ("x", "X (Twitter)"));
+        assert_eq!(super::link_site("https://www.youtube.com/@someone"), ("youtube", "YouTube"));
+        assert_eq!(super::link_site("youtu.be/abc"), ("youtube", "YouTube"));
+        assert_eq!(super::link_site("https://someone.carrd.co"), ("links", "Links"));
+        assert_eq!(super::link_site("https://notyoutube.com/x"), ("web", "Website"));
+        assert_eq!(super::link_site("https://example.com/?u=x.com"), ("web", "Website"));
+        assert_eq!(super::social_link("https://www.twitch.tv/someone/").tip.as_str(), "Twitch · twitch.tv/someone");
+    }
+
     use super::*;
 
     #[test]
