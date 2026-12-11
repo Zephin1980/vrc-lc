@@ -89,6 +89,10 @@ pub enum Command {
     ImportFavorites { kind: FavoriteKind, ids: Vec<String> },
     LoadMyGroups,
     LoadGroup { group_id: String },
+    /// Something a group admin does (UI-DET-GROUP-ADMIN-01); the group reloads after.
+    GroupAdmin { group_id: String, action: GroupAction },
+    /// One member's roles, for the role picker.
+    LoadMemberRoles { group_id: String, user_id: String },
     LoadMoreMembers { group_id: String, offset: usize },
     BanFromGroup { group_id: String, user_id: String },
     UnbanFromGroup { group_id: String, user_id: String },
@@ -162,6 +166,7 @@ pub enum Update {
     GroupMembers { group_id: String, offset: usize, members: Vec<GroupMember> },
     /// The group's ban list changed (`None`: you can't see it).
     GroupBans { group_id: String, bans: Option<Vec<GroupMember>> },
+    MemberRoles { group_id: String, user_id: String, role_ids: Vec<String> },
     /// A new instance was started; join it at `location`.
     InstanceCreated { location: String },
     /// Connection health for the status bar; sent when it changes.
@@ -223,6 +228,34 @@ pub struct GroupDetail {
     pub roles: Vec<crate::api::GroupRole>,
     /// Pictures from the group's first gallery.
     pub photos: Vec<String>,
+    /// Your permissions in the group (`*` for the owner); empty if you aren't a member.
+    pub permissions: Vec<String>,
+    pub events: Vec<crate::api::GroupEvent>,
+    /// `None` when you can't manage join requests.
+    pub requests: Option<Vec<GroupMember>>,
+}
+
+/// What a group admin can do from VRC-LC (UI-DET-GROUP-ADMIN-01).
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupAction {
+    /// Name, description, rules, links, languages, joinState… with VRChat's field names.
+    UpdateInfo(serde_json::Value),
+    /// A new icon or banner from a picture file on this computer.
+    SetPicture { banner: bool, path: std::path::PathBuf },
+    Announce { title: String, text: String, notify: bool },
+    RemoveAnnouncement,
+    /// `visibility`: `group` or `public`.
+    Post { title: String, text: String, visibility: String, notify: bool },
+    DeletePost { post_id: String },
+    /// The create-event body (title, description, startsAt, endsAt, category…).
+    CreateEvent(serde_json::Value),
+    DeleteEvent { event_id: String },
+    /// Creates (`role_id` empty) or changes a role.
+    SaveRole { role_id: String, role: serde_json::Value },
+    DeleteRole { role_id: String },
+    SetMemberRole { user_id: String, role_id: String, on: bool },
+    Kick { user_id: String },
+    AnswerJoinRequest { user_id: String, accept: bool, block: bool },
 }
 
 /// All favorites, for the Favorites and Avatars tabs.
@@ -605,25 +638,20 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't load your groups", send).await,
             }
         }
-        Command::LoadGroup { group_id } => {
-            let group = match st.api.group(&group_id).await {
-                Ok(g) => g,
-                Err(e) => return report(st, e, "Couldn't load that group", send).await,
+        Command::LoadGroup { group_id } => load_group(st, &group_id, send).await,
+        Command::GroupAdmin { group_id, action } => {
+            let done = match group_admin(&st.api, &group_id, action).await {
+                Ok(done) => done,
+                Err(e) => return report(st, e, "VRChat didn't make that change", send).await,
             };
-            let posts = st.api.group_posts(&group_id).await.unwrap_or_default();
-            let members = st.api.group_members(&group_id, 0).await.unwrap_or_default();
-            // Seeing bans needs moderation rights; without them this simply fails.
-            let bans = all_bans(&st.api, &group_id).await;
-            let json = st.api.group_json(&group_id).await.unwrap_or(serde_json::Value::Null);
-            let announcement = st.api.group_announcement(&group_id).await.ok().flatten();
-            let roles = st.api.group_roles(&group_id).await.unwrap_or_default();
-            let gallery = json.pointer("/galleries/0/id").and_then(|v| v.as_str()).map(str::to_string);
-            let photos = match gallery {
-                Some(g) => st.api.group_gallery_images(&group_id, &g).await.unwrap_or_default(),
-                None => Vec::new(),
-            };
-            send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans, json, announcement, roles, photos })));
+            crate::applog::info(&format!("group {group_id}: {done}"));
+            send(Update::Done(done));
+            load_group(st, &group_id, send).await;
         }
+        Command::LoadMemberRoles { group_id, user_id } => match st.api.group_member_roles(&group_id, &user_id).await {
+            Ok(role_ids) => send(Update::MemberRoles { group_id, user_id, role_ids }),
+            Err(e) => report(st, e, "Couldn't load that member's roles", send).await,
+        },
         Command::LoadMoreMembers { group_id, offset } => match st.api.group_members(&group_id, offset).await {
             Ok(members) => send(Update::GroupMembers { group_id, offset, members }),
             Err(e) => report(st, e, "Couldn't load more members", send).await,
@@ -955,6 +983,107 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Err(e) => report(st, e, "Couldn't load that profile", send).await,
         },
     }
+}
+
+async fn load_group(st: &mut State, group_id: &str, send: &impl Fn(Update)) {
+    let group = match st.api.group(group_id).await {
+        Ok(g) => g,
+        Err(e) => return report(st, e, "Couldn't load that group", send).await,
+    };
+    let posts = st.api.group_posts(group_id).await.unwrap_or_default();
+    let members = st.api.group_members(group_id, 0).await.unwrap_or_default();
+    // Seeing bans needs moderation rights; without them this simply fails.
+    let bans = all_bans(&st.api, group_id).await;
+    let json = st.api.group_json(group_id).await.unwrap_or(serde_json::Value::Null);
+    let announcement = st.api.group_announcement(group_id).await.ok().flatten();
+    let roles = st.api.group_roles(group_id).await.unwrap_or_default();
+    let gallery = json.pointer("/galleries/0/id").and_then(|v| v.as_str()).map(str::to_string);
+    let photos = match gallery {
+        Some(g) => st.api.group_gallery_images(group_id, &g).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let permissions: Vec<String> = json
+        .pointer("/myMember/permissions")
+        .and_then(|p| p.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let events = st.api.group_events(group_id).await.unwrap_or_default();
+    let requests = if crate::api::has_permission(&permissions, "group-members-manage") { st.api.group_join_requests(group_id).await.ok() } else { None };
+    send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans, json, announcement, roles, photos, permissions, events, requests })));
+}
+
+/// Does one group admin action; the answer is what to tell the user.
+async fn group_admin(api: &ApiClient, group_id: &str, action: GroupAction) -> Result<String, ApiError> {
+    Ok(match action {
+        GroupAction::UpdateInfo(changes) => {
+            api.update_group(group_id, &changes).await?;
+            "Group info saved.".into()
+        }
+        GroupAction::SetPicture { banner, path } => {
+            let png = tokio::task::spawn_blocking(move || picture_as_png(&path)).await.map_err(|e| ApiError::Decode(e.to_string()))?.map_err(ApiError::Decode)?;
+            let file_id = api.upload_image(png, if banner { "gallery" } else { "icon" }).await?;
+            let key = if banner { "bannerId" } else { "iconId" };
+            api.update_group(group_id, &serde_json::json!({ key: file_id })).await?;
+            if banner { "Banner changed." } else { "Icon changed." }.into()
+        }
+        GroupAction::Announce { title, text, notify } => {
+            api.create_group_announcement(group_id, &title, &text, notify).await?;
+            "Announcement posted.".into()
+        }
+        GroupAction::RemoveAnnouncement => {
+            api.delete_group_announcement(group_id).await?;
+            "Announcement removed.".into()
+        }
+        GroupAction::Post { title, text, visibility, notify } => {
+            api.create_group_post(group_id, &title, &text, &visibility, notify).await?;
+            "Posted.".into()
+        }
+        GroupAction::DeletePost { post_id } => {
+            api.delete_group_post(group_id, &post_id).await?;
+            "Post deleted.".into()
+        }
+        GroupAction::CreateEvent(event) => {
+            api.create_group_event(group_id, &event).await?;
+            "Event created.".into()
+        }
+        GroupAction::DeleteEvent { event_id } => {
+            api.delete_group_event(group_id, &event_id).await?;
+            "Event deleted.".into()
+        }
+        GroupAction::SaveRole { role_id, role } => {
+            api.save_group_role(group_id, &role_id, &role).await?;
+            if role_id.is_empty() { "Role created." } else { "Role saved." }.into()
+        }
+        GroupAction::DeleteRole { role_id } => {
+            api.delete_group_role(group_id, &role_id).await?;
+            "Role deleted.".into()
+        }
+        GroupAction::SetMemberRole { user_id, role_id, on } => {
+            api.set_group_member_role(group_id, &user_id, &role_id, on).await?;
+            if on { "Role given." } else { "Role taken away." }.into()
+        }
+        GroupAction::Kick { user_id } => {
+            api.kick_group_member(group_id, &user_id).await?;
+            "Removed from the group.".into()
+        }
+        GroupAction::AnswerJoinRequest { user_id, accept, block } => {
+            api.answer_group_join_request(group_id, &user_id, accept, block).await?;
+            match (accept, block) {
+                (true, _) => "Request accepted.",
+                (false, true) => "Request rejected and blocked.",
+                (false, false) => "Request rejected.",
+            }
+            .into()
+        }
+    })
+}
+
+/// Reads a picture file (PNG, JPEG or WebP) and turns it into the PNG VRChat takes.
+fn picture_as_png(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let img = image::open(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| format!("couldn't make a PNG: {e}"))?;
+    Ok(out.into_inner())
 }
 
 /// Copies what now lives only on the profile page into the user record VRC-LC shows.

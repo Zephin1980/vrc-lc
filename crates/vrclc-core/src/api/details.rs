@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ApiClient, ApiError, ApiResult, Avatar, FavoritedThing, LimitedWorld, URI_COMPONENT, decode};
 
-fn enc(id: &str) -> String {
+pub(super) fn enc(id: &str) -> String {
     utf8_percent_encode(id, URI_COMPONENT).to_string()
 }
 
@@ -124,9 +124,21 @@ pub struct FavoriteLimits {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct GroupRole {
     pub id: String,
     pub name: String,
+    pub description: String,
+    /// `group-…` permission names; `*` means every permission (the owner's role).
+    pub permissions: Vec<String>,
+    pub order: i64,
+    pub is_self_assignable: bool,
+    pub is_added_on_join: bool,
+    /// The role VRChat made with the group; it can't be removed.
+    pub is_management_role: bool,
+    pub default_role: bool,
+    pub requires_two_factor: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -335,13 +347,12 @@ impl ApiClient {
 
     pub async fn group_roles(&self, group_id: &str) -> ApiResult<Vec<GroupRole>> {
         let v = self.get_json(&format!("groups/{}/roles", enc(group_id)), &[]).await?;
-        Ok(v.as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|r| Some(GroupRole { id: r.get("id")?.as_str()?.to_string(), name: r.get("name")?.as_str()?.to_string() }))
-                    .collect()
-            })
-            .unwrap_or_default())
+        let mut roles: Vec<GroupRole> = v
+            .as_array()
+            .map(|a| a.iter().filter_map(|r| serde_json::from_value::<GroupRole>(r.clone()).ok()).filter(|r| !r.id.is_empty()).collect())
+            .unwrap_or_default();
+        roles.sort_by_key(|r| r.order);
+        Ok(roles)
     }
 
     /// Picture links in one of a group's galleries.

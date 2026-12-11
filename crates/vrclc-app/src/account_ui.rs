@@ -235,6 +235,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
     show_presets(ui);
     connect_callbacks(ui);
     crate::details_ui::connect(ui);
+    crate::group_admin_ui::connect(ui);
     crate::pages_ui::start(ui);
 }
 
@@ -1126,6 +1127,7 @@ fn apply_update(ui: &MainWindow, update: Update) {
             });
             crate::details_ui::refresh(ui);
         }
+        Update::MemberRoles { group_id, user_id, role_ids } => crate::group_admin_ui::member_roles(ui, &group_id, &user_id, role_ids),
         Update::GroupBans { group_id, bans } => {
             with_state(|st| {
                 if let Some(g) = st.group.as_mut().filter(|g| g.group.id == group_id) {

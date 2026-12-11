@@ -58,12 +58,15 @@ pub struct GroupMember {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GroupPost {
+    pub id: String,
+    /// `group` (members only) or `public`.
+    pub visibility: String,
     pub title: String,
     pub text: String,
     pub created_at: String,
 }
 
-fn member_from(v: &serde_json::Value) -> Option<GroupMember> {
+pub(super) fn member_from(v: &serde_json::Value) -> Option<GroupMember> {
     let user_id = v.get("userId").and_then(|x| x.as_str()).or_else(|| v.pointer("/user/id").and_then(|x| x.as_str()))?;
     let display_name = v.pointer("/user/displayName").and_then(|x| x.as_str()).unwrap_or(user_id);
     let since = ["bannedAt", "joinedAt", "createdAt"].iter().find_map(|k| v.get(*k).and_then(|x| x.as_str())).unwrap_or("");
@@ -117,6 +120,8 @@ impl ApiClient {
         Ok(list
             .iter()
             .map(|p| GroupPost {
+                id: p.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                visibility: p.get("visibility").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 title: p.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 text: p.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 created_at: p.get("createdAt").and_then(|x| x.as_str()).unwrap_or("").to_string(),

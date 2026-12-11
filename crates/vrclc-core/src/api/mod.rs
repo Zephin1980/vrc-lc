@@ -7,12 +7,14 @@
 
 mod details;
 mod favorites;
+mod group_admin;
 mod groups;
 mod models;
 mod social;
 
 pub use details::{PublicProfile, ProfileGroupRef, WorldFavoriteList, PlayerModeration, FavoriteLimits, FavoriteLimitsPerGroup, GroupAnnouncement, GroupRole, MutualFriend, RepresentedGroup, UserGroup, file_ref};
 pub use favorites::{Avatar, FavoriteGroup, FavoriteKind, Favorite, FavoritedThing};
+pub use group_admin::{GROUP_PERMISSIONS, GroupEvent, EVENT_CATEGORIES, has_permission};
 pub use groups::{Group, GroupMember, GroupPost, MyGroup, user_ids_in};
 pub use models::{Badge, CurrentUser, LimitedUser, TwoFactorMethod, UnityPackage, World, author_tags, platform_list};
 pub use social::{InstanceInfo, LabsFilter, LimitedWorld, MessageKind, NewInstanceAccess, REGIONS, SavedMessage, Status};

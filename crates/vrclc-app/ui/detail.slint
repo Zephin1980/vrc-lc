@@ -6,6 +6,7 @@ import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Check, Clip, CopyText, Icon, IconButton, InfoLine, KButton, Pill, SectionTitle, Select, Switch, TextField, Tooltip } from "kit.slint";
 import { StatusEditor } from "status.slint";
+import { GroupAdmin, GroupEvents, GroupManage, MemberEditor } from "group_admin.slint";
 import { AvatarView, Chip, GroupView, SocialLink, InfoPair, InstanceRow, JsonRow, ProfileView, RichList, RichRow, StatusDot, Tile, WorldView } from "common.slint";
 
 // ------------------------------------------------------------------ building blocks
@@ -1961,7 +1962,7 @@ export component DetailContent inherits Rectangle {
                             text: "No posts.";
                             color: Theme.text-faint;
                         }
-                        for post in Details.group.posts: Card {
+                        for post[i] in Details.group.posts: Card {
                             title: post.title;
                             CopyText {
                                 text: post.detail;
@@ -1969,17 +1970,33 @@ export component DetailContent inherits Rectangle {
                                 font-size: 13px;
                                 wrap: word-wrap;
                             }
+                            if GroupAdmin.can-announce: HorizontalLayout {
+                                alignment: end;
+                                KButton {
+                                    text: "Delete post";
+                                    danger: true;
+                                    clicked => {
+                                        GroupAdmin.delete-post(i);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 if Details.kind == 4 && Details.tab == 2: VerticalLayout {
                     vertical-stretch: 1;
                     spacing: 8px;
+                    if GroupAdmin.member-open: MemberEditor {
+                        vertical-stretch: 0;
+                    }
                     RichList {
                         vertical-stretch: 1;
                         rows: Details.group.members;
                         clicked(i) => {
                             Details.group-member(i);
+                        }
+                        action(i) => {
+                            GroupAdmin.member-manage(i);
                         }
                     }
                     if Details.group.more-members: HorizontalLayout {
@@ -2081,6 +2098,23 @@ export component DetailContent inherits Rectangle {
                                 }
                             }
                         }
+                    }
+                }
+                // Group: Events (8) and Manage (9), UI-DET-GROUP-ADMIN-01
+                if Details.kind == 4 && Details.tab == 8: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: gevents.preferred-height;
+                    gevents := GroupEvents {
+                        width: parent.visible-width;
+                    }
+                }
+                if Details.kind == 4 && Details.tab == 9: ScrollView {
+                    max-height: 100000px;
+                    vertical-stretch: 1;
+                    viewport-height: gmanage.preferred-height;
+                    gmanage := GroupManage {
+                        width: parent.visible-width;
                     }
                 }
                 if Details.kind == 4 && Details.tab == 7: JsonView {

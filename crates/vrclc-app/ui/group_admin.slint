@@ -1,0 +1,634 @@
+// Running a group you have rights in (UI-DET-GROUP-ADMIN-01): the Manage tab (info,
+// pictures, announcement, posts, events, roles, join requests), the Events tab, and the
+// member editor on the Members tab. Each part shows only with the matching permission.
+
+import { TextEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Card, Check, CopyText, IconButton, KButton, SectionTitle, Select, TextField } from "kit.slint";
+import { RichList, RichRow } from "common.slint";
+
+export struct GroupEventRow {
+    title: string,
+    // "Sat Dec 12, 8:00 PM – 10:00 PM"
+    when: string,
+    // "Hangout · Group members · 4 interested"
+    detail: string,
+    description: string,
+}
+
+export struct RoleRow {
+    name: string,
+    // "12 permissions · self-assignable"
+    detail: string,
+    // VRChat's own roles (owner, default) can't be deleted.
+    locked: bool,
+}
+
+export struct CheckRow {
+    label: string,
+    on: bool,
+    enabled: bool,
+}
+
+export global GroupAdmin {
+    // What you may do here, from your permissions in the group.
+    in property <bool> can-info;
+    in property <bool> can-announce;
+    in property <bool> can-events;
+    in property <bool> can-roles;
+    in property <bool> can-assign;
+    in property <bool> can-kick;
+    in property <bool> can-requests;
+    // The group info editor, filled from the group as loaded.
+    in property <string> name;
+    in property <string> description;
+    in property <string> rules;
+    in property <string> link1;
+    in property <string> link2;
+    in property <string> link3;
+    in property <string> languages;
+    // 0 open, 1 request, 2 invite, 3 closed
+    in property <int> join-index;
+    in property <bool> has-announcement;
+    in property <[GroupEventRow]> events;
+    in property <[RoleRow]> roles;
+    in property <[RichRow]> requests;
+    // The role editor: open while editing; -1 is a new role.
+    in-out property <bool> role-open;
+    in property <int> role-index: -1;
+    in property <string> role-name;
+    in property <string> role-description;
+    in property <bool> role-self;
+    in property <bool> role-on-join;
+    in property <bool> role-two-factor;
+    in property <[CheckRow]> role-permissions;
+    // The member editor on the Members tab.
+    in-out property <bool> member-open;
+    in property <string> member-name;
+    in property <bool> member-loading;
+    in property <[CheckRow]> member-roles;
+    // The event form's starting values: today's date and the next whole hour.
+    in property <string> event-date;
+    in property <string> event-start;
+    in property <string> event-end;
+
+    callback save-info(string, string, string, string, string, string, string, int);
+    callback pick-picture(bool);
+    callback announce(string, string, bool);
+    callback remove-announcement();
+    // title, text, public, notify
+    callback post(string, string, bool, bool);
+    callback delete-post(int);
+    // title, description, date, start, end, category, public, notify
+    callback create-event(string, string, string, string, string, int, bool, bool);
+    callback delete-event(int);
+    callback edit-role(int);
+    callback role-permission(int, bool);
+    // name, description, self-assignable, added on join, needs two-factor
+    callback save-role(string, string, bool, bool, bool);
+    callback delete-role(int);
+    callback member-manage(int);
+    callback member-role(int, bool);
+    callback kick-member();
+    callback answer-request(int, bool, bool);
+    in property <[string]> categories;
+}
+
+component Label inherits Text {
+    width: 96px;
+    color: Theme.text-dim;
+    vertical-alignment: center;
+}
+
+component Hint inherits Text {
+    color: Theme.text-faint;
+    font-size: 11.5px;
+    wrap: word-wrap;
+}
+
+// The Manage tab.
+export component GroupManage inherits VerticalLayout {
+    spacing: 10px;
+    property <string> link1: GroupAdmin.link1;
+    property <string> link2: GroupAdmin.link2;
+    property <string> link3: GroupAdmin.link3;
+    property <int> join: GroupAdmin.join-index;
+    property <int> category;
+    property <bool> post-public;
+    property <bool> event-public;
+    if !GroupAdmin.can-info && !GroupAdmin.can-announce && !GroupAdmin.can-events && !GroupAdmin.can-roles && !GroupAdmin.can-requests: Hint {
+        text: "Your roles in this group don't let you change it.";
+    }
+    if GroupAdmin.can-info: Card {
+        title: "GROUP INFO";
+        HorizontalLayout {
+            spacing: 8px;
+            Label {
+                text: "Name";
+            }
+            name := TextField {
+                text: GroupAdmin.name;
+                horizontal-stretch: 1;
+            }
+        }
+        Text {
+            text: "Description (up to 250 characters)";
+            color: Theme.text-dim;
+        }
+        description := TextEdit {
+            text: GroupAdmin.description;
+            height: 90px;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Rules";
+            color: Theme.text-dim;
+        }
+        rules := TextEdit {
+            text: GroupAdmin.rules;
+            height: 90px;
+            wrap: word-wrap;
+        }
+        for i in 3: HorizontalLayout {
+            spacing: 8px;
+            Label {
+                text: "Link " + (i + 1);
+            }
+            TextField {
+                text: i == 0 ? GroupAdmin.link1 : i == 1 ? GroupAdmin.link2 : GroupAdmin.link3;
+                placeholder: "https://…";
+                horizontal-stretch: 1;
+                edited(t) => {
+                    if i == 0 {
+                        root.link1 = t;
+                    } else if i == 1 {
+                        root.link2 = t;
+                    } else {
+                        root.link3 = t;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Label {
+                text: "Languages";
+            }
+            langs := TextField {
+                text: GroupAdmin.languages;
+                placeholder: "Up to three codes, e.g. eng jpn";
+                horizontal-stretch: 1;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Label {
+                text: "Who can join";
+            }
+            Select {
+                model: ["Anyone", "By request", "By invite", "Nobody (closed)"];
+                current-index: root.join;
+                horizontal-stretch: 1;
+                selected(i) => {
+                    root.join = i;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            KButton {
+                text: "Save group info";
+                primary: true;
+                enabled: name.text != "";
+                clicked => {
+                    GroupAdmin.save-info(name.text, description.text, rules.text, root.link1, root.link2, root.link3, langs.text, root.join);
+                }
+            }
+        }
+    }
+    if GroupAdmin.can-info: Card {
+        title: "PICTURES";
+        Hint {
+            text: "Pick a PNG, JPEG or WebP file. VRC-LC sends it to VRChat as a PNG.";
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            KButton {
+                text: "Change icon…";
+                clicked => {
+                    GroupAdmin.pick-picture(false);
+                }
+            }
+            KButton {
+                text: "Change banner…";
+                clicked => {
+                    GroupAdmin.pick-picture(true);
+                }
+            }
+        }
+    }
+    if GroupAdmin.can-announce: Card {
+        title: "ANNOUNCEMENT";
+        Hint {
+            text: "A group has one announcement; posting a new one replaces it. It shows on the Info tab.";
+        }
+        a-title := TextField {
+            placeholder: "Title";
+        }
+        a-text := TextEdit {
+            height: 80px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            a-notify := Check {
+                text: "Notify members";
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if GroupAdmin.has-announcement: KButton {
+                text: "Remove current";
+                danger: true;
+                clicked => {
+                    GroupAdmin.remove-announcement();
+                }
+            }
+            KButton {
+                text: "Post announcement";
+                primary: true;
+                enabled: a-title.text != "" && a-text.text != "";
+                clicked => {
+                    GroupAdmin.announce(a-title.text, a-text.text, a-notify.checked);
+                    a-title.text = "";
+                    a-text.text = "";
+                }
+            }
+        }
+    }
+    if GroupAdmin.can-announce: Card {
+        title: "NEW POST";
+        p-title := TextField {
+            placeholder: "Title";
+        }
+        p-text := TextEdit {
+            height: 80px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Select {
+                width: 150px;
+                model: ["Members only", "Public"];
+                current-index: root.post-public ? 1 : 0;
+                selected(i) => {
+                    root.post-public = i == 1;
+                }
+            }
+            p-notify := Check {
+                text: "Notify members";
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            KButton {
+                text: "Post";
+                primary: true;
+                enabled: p-title.text != "" && p-text.text != "";
+                clicked => {
+                    GroupAdmin.post(p-title.text, p-text.text, root.post-public, p-notify.checked);
+                    p-title.text = "";
+                    p-text.text = "";
+                }
+            }
+        }
+    }
+    if GroupAdmin.can-events: Card {
+        title: "NEW EVENT";
+        e-title := TextField {
+            placeholder: "Title (up to 64 characters)";
+        }
+        e-text := TextEdit {
+            height: 70px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Label {
+                text: "When";
+            }
+            e-date := TextField {
+                text: GroupAdmin.event-date;
+                placeholder: "YYYY-MM-DD";
+                width: 110px;
+            }
+            e-start := TextField {
+                text: GroupAdmin.event-start;
+                placeholder: "20:00";
+                width: 70px;
+            }
+            Text {
+                text: "to";
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+            e-end := TextField {
+                text: GroupAdmin.event-end;
+                placeholder: "22:00";
+                width: 70px;
+            }
+            Hint {
+                text: "your time";
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Label {
+                text: "Kind";
+            }
+            Select {
+                model: GroupAdmin.categories;
+                current-index: root.category;
+                horizontal-stretch: 1;
+                selected(i) => {
+                    root.category = i;
+                }
+            }
+            Select {
+                width: 150px;
+                model: ["Group members", "Everyone"];
+                current-index: root.event-public ? 1 : 0;
+                selected(i) => {
+                    root.event-public = i == 1;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            e-notify := Check {
+                text: "Notify members";
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            KButton {
+                text: "Create event";
+                primary: true;
+                enabled: e-title.text != "" && e-text.text != "" && e-date.text != "" && e-start.text != "" && e-end.text != "";
+                clicked => {
+                    GroupAdmin.create-event(e-title.text, e-text.text, e-date.text, e-start.text, e-end.text, root.category, root.event-public, e-notify.checked);
+                }
+            }
+        }
+        Hint {
+            text: "An end time earlier than the start means the next day.";
+        }
+    }
+    if GroupAdmin.can-roles: Card {
+        title: "ROLES";
+        for r[i] in GroupAdmin.roles: HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                CopyText {
+                    text: r.name;
+                    color: Theme.text;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if r.detail != "": Text {
+                    text: r.detail;
+                    color: Theme.text-faint;
+                    font-size: 11.5px;
+                    overflow: elide;
+                }
+            }
+            KButton {
+                text: "Edit";
+                clicked => {
+                    GroupAdmin.edit-role(i);
+                }
+            }
+            if !r.locked: IconButton {
+                icon: Icons.trash;
+                clicked => {
+                    GroupAdmin.delete-role(i);
+                }
+            }
+            if r.locked: Rectangle {
+                width: 30px;
+            }
+        }
+        if !GroupAdmin.role-open: HorizontalLayout {
+            alignment: start;
+            KButton {
+                text: "New role";
+                has-icon: true;
+                icon: Icons.plus;
+                clicked => {
+                    GroupAdmin.edit-role(-1);
+                }
+            }
+        }
+        if GroupAdmin.role-open: VerticalLayout {
+            spacing: 8px;
+            padding-top: 6px;
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+            SectionTitle {
+                text: GroupAdmin.role-index < 0 ? "NEW ROLE" : "EDIT ROLE";
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label {
+                    text: "Name";
+                }
+                r-name := TextField {
+                    text: GroupAdmin.role-name;
+                    horizontal-stretch: 1;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label {
+                    text: "Description";
+                }
+                r-desc := TextField {
+                    text: GroupAdmin.role-description;
+                    horizontal-stretch: 1;
+                }
+            }
+            r-self := Check {
+                text: "Members can give it to themselves";
+                checked: GroupAdmin.role-self;
+            }
+            r-join := Check {
+                text: "Given to everyone who joins";
+                checked: GroupAdmin.role-on-join;
+            }
+            r-2fa := Check {
+                text: "Needs two-factor sign-in";
+                checked: GroupAdmin.role-two-factor;
+            }
+            SectionTitle {
+                text: "PERMISSIONS";
+            }
+            for p[i] in GroupAdmin.role-permissions: Check {
+                text: p.label;
+                checked: p.on;
+                enabled: p.enabled;
+                toggled(on) => {
+                    GroupAdmin.role-permission(i, on);
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                KButton {
+                    text: "Cancel";
+                    clicked => {
+                        GroupAdmin.role-open = false;
+                    }
+                }
+                KButton {
+                    text: GroupAdmin.role-index < 0 ? "Create role" : "Save role";
+                    primary: true;
+                    enabled: r-name.text != "";
+                    clicked => {
+                        GroupAdmin.save-role(r-name.text, r-desc.text, r-self.checked, r-join.checked, r-2fa.checked);
+                    }
+                }
+            }
+        }
+    }
+    if GroupAdmin.can-requests: Card {
+        title: "JOIN REQUESTS (" + GroupAdmin.requests.length + ")";
+        if GroupAdmin.requests.length == 0: Hint {
+            text: "Nobody is waiting.";
+        }
+        for q[i] in GroupAdmin.requests: HorizontalLayout {
+            spacing: 6px;
+            CopyText {
+                text: q.title;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            KButton {
+                text: "Accept";
+                primary: true;
+                clicked => {
+                    GroupAdmin.answer-request(i, true, false);
+                }
+            }
+            KButton {
+                text: "Reject";
+                clicked => {
+                    GroupAdmin.answer-request(i, false, false);
+                }
+            }
+            KButton {
+                text: "Block";
+                danger: true;
+                clicked => {
+                    GroupAdmin.answer-request(i, false, true);
+                }
+            }
+        }
+    }
+}
+
+// The Events tab: the group's calendar.
+export component GroupEvents inherits VerticalLayout {
+    spacing: 10px;
+    if GroupAdmin.events.length == 0: Hint {
+        text: "No events on the group's calendar.";
+    }
+    for e[i] in GroupAdmin.events: Card {
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                CopyText {
+                    text: e.title;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                CopyText {
+                    text: e.when;
+                    color: Theme.accent-text;
+                    font-size: 12.5px;
+                }
+                CopyText {
+                    text: e.detail;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                }
+            }
+            if GroupAdmin.can-events: VerticalLayout {
+                alignment: start;
+                IconButton {
+                    icon: Icons.trash;
+                    clicked => {
+                        GroupAdmin.delete-event(i);
+                    }
+                }
+            }
+        }
+        if e.description != "": CopyText {
+            text: e.description;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Above the member list while you're managing one member.
+export component MemberEditor inherits Card {
+    title: "MANAGE " + GroupAdmin.member-name;
+    if GroupAdmin.member-loading: Hint {
+        text: "Loading their roles…";
+    }
+    if !GroupAdmin.member-loading && GroupAdmin.can-assign: VerticalLayout {
+        spacing: 4px;
+        for r[i] in GroupAdmin.member-roles: Check {
+            text: r.label;
+            checked: r.on;
+            enabled: r.enabled;
+            toggled(on) => {
+                GroupAdmin.member-role(i, on);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        if GroupAdmin.can-kick: KButton {
+            text: "Remove from group";
+            danger: true;
+            clicked => {
+                GroupAdmin.kick-member();
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        KButton {
+            text: "Close";
+            clicked => {
+                GroupAdmin.member-open = false;
+            }
+        }
+    }
+}

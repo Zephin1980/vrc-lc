@@ -346,7 +346,30 @@ age-gate badge) and **JSON**. Description, Memo (local).
 Card: banner, round icon, crown + name, owner, language, pills (Public/Private, Open/Request/
 Invite, Joined), "…". Info: short code, members, online members, created. Local stats: last
 visited, join count. Member info: visibility, joined at, roles. Tabs: Info (description,
-announcement, rules), Posts, Members, Photos, JSON. Existing moderation features stay.
+announcement, rules), Posts, Events, Members, Photos, JSON. Existing moderation features stay.
+
+### UI-DET-GROUP-ADMIN-01 Running a group
+What you can change follows your permissions in the group (`myMember.permissions`; the owner
+has `*`). Parts you have no right to aren't shown; a **Manage** tab appears when you have any.
+- **Events** tab (everyone): the group's calendar, with start/end in your time, kind, who it's
+  for and how many are interested. With `group-calendar-manage`, a delete button per event.
+- **Group info** (`group-data-manage`): name, description (250 characters), rules, up to three
+  links and languages, who can join (anyone / request / invite / closed).
+- **Pictures** (`group-data-manage`): change icon or banner from a PNG, JPEG or WebP file
+  (picked with kdialog or zenity, sent to VRChat as a PNG).
+- **Announcement** (`group-announcement-manage`): post one (it replaces the current one), notify
+  members or not, or remove the current one.
+- **Posts** (`group-announcement-manage`): new post (members only or public, notify or not);
+  delete posts from the Posts tab.
+- **New event** (`group-calendar-manage`): title, description, date, start and end in your time
+  (an end before the start means the next day), kind, group members or everyone, notify.
+- **Roles** (`group-roles-manage`): create, edit (name, description, self-assignable, given on
+  join, needs two-factor, permissions) and delete. VRChat's own roles (owner's, default) can't
+  be deleted, and the owner's role keeps every permission.
+- **Join requests** (`group-members-manage`): accept, reject, or reject and block.
+- **Members** tab: a Manage button per member (`group-roles-assign` or `group-members-remove`)
+  opens their roles as ticks and a Remove from group button.
+Deleting, removing and kicking ask first. After each change the group reloads.
 
 ### UI-DET-AVATAR-01
 Picture, name, author, release, platforms with performance, tags, ★, Use, JSON.

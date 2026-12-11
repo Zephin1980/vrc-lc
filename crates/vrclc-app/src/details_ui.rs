@@ -934,6 +934,7 @@ pub fn refresh(ui: &MainWindow) {
                 view.members = set_list("group-members", members);
                 view.bans = set_list("group-bans", bans);
                 g.set_group(view);
+                crate::group_admin_ui::refresh(ui);
             } else {
                 g.set_group(GroupView::default());
             }
@@ -1030,11 +1031,16 @@ fn tabs_for(nav: &Nav) -> (Vec<&'static str>, Vec<i32>) {
         Nav::Avatar { .. } => (vec!["Avatar", "Info", "JSON"], vec![OVERVIEW, 0, 7]),
         Nav::Group { .. } => {
             let moderate = with_state(|st| st.group.as_ref().is_some_and(|g| g.bans.is_some())).unwrap_or(false);
-            let mut names = vec!["Group", "Info", "Posts", "Members", "Photos"];
-            let mut ids = vec![OVERVIEW, 0, 1, 2, 3];
+            let manage = with_state(|st| crate::group_admin_ui::can_manage(st)).unwrap_or(false);
+            let mut names = vec!["Group", "Info", "Posts", "Events", "Members", "Photos"];
+            let mut ids = vec![OVERVIEW, 0, 1, 8, 2, 3];
             if moderate {
                 names.push("Moderation");
                 ids.push(4);
+            }
+            if manage {
+                names.push("Manage");
+                ids.push(9);
             }
             names.push("JSON");
             ids.push(7);
@@ -1749,7 +1755,12 @@ fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Vec<crate::li
     for b in &mut bans {
         b.row.action = "Unban".into();
     }
-    let member_rows = member_items(&d.members, "Joined");
+    let mut member_rows = member_items(&d.members, "Joined");
+    if crate::group_admin_ui::can_manage_members(st) {
+        for m in &mut member_rows {
+            m.row.action = "Manage".into();
+        }
+    }
     let tab = with_d(|dd| dd.tab);
     let view = GroupView {
         open: true,

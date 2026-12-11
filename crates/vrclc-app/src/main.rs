@@ -15,6 +15,7 @@ slint::include_modules!();
 
 mod account_ui;
 mod details_ui;
+mod group_admin_ui;
 mod pages_ui;
 mod lists;
 mod screenshot;

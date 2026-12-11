@@ -84,13 +84,58 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if with_group {
         g.set_kind(4);
         g.set_crumbs(ModelRc::new(VecModel::from(vec![SharedString::from("Sample User"), SharedString::from("Example Club")])));
-        tabs(&["Group", "Info", "Posts", "Members", "Photos", "Moderation", "JSON"], &[-1, 0, 1, 2, 3, 4, 7]);
+        tabs(&["Group", "Info", "Posts", "Events", "Members", "Photos", "Moderation", "Manage", "JSON"], &[-1, 0, 1, 8, 2, 3, 4, 9, 7]);
+        // The group admin parts (UI-DET-GROUP-ADMIN-01), as the owner sees them.
+        let ga = ui.global::<crate::GroupAdmin>();
+        for set in [crate::GroupAdmin::set_can_info, crate::GroupAdmin::set_can_announce, crate::GroupAdmin::set_can_events, crate::GroupAdmin::set_can_roles, crate::GroupAdmin::set_can_assign, crate::GroupAdmin::set_can_kick, crate::GroupAdmin::set_can_requests] {
+            set(&ga, true);
+        }
+        ga.set_name("Example Club".into());
+        ga.set_description("A made-up group for the screenshot. Movie nights every Friday.".into());
+        ga.set_rules("Be kind.".into());
+        ga.set_link1("https://example.com/club".into());
+        ga.set_languages("eng".into());
+        ga.set_has_announcement(true);
+        ga.set_event_date("2026-12-12".into());
+        ga.set_event_start("20:00".into());
+        ga.set_event_end("22:00".into());
+        ga.set_categories(ModelRc::new(VecModel::from(vrclc_core::api::EVENT_CATEGORIES.iter().map(|(_, l)| SharedString::from(*l)).collect::<Vec<_>>())));
+        ga.set_events(ModelRc::new(VecModel::from(vec![crate::GroupEventRow {
+            title: "Movie Night".into(),
+            when: "Fri Dec 12, 8:00 PM – 10:00 PM".into(),
+            detail: "Film & media · Group members · 14 interested".into(),
+            description: "A made-up event for the screenshot.".into(),
+        }])));
+        ga.set_roles(ModelRc::new(VecModel::from(vec![
+            crate::RoleRow { name: "Founder".into(), detail: "every permission".into(), locked: true },
+            crate::RoleRow { name: "Host".into(), detail: "6 permissions · self-assignable".into(), locked: false },
+            crate::RoleRow { name: "Member".into(), detail: "3 permissions · everyone".into(), locked: true },
+        ])));
+        ga.set_requests(ModelRc::new(VecModel::from(vec![crate::RichRow { title: "Sleepy".into(), round: true, ..Default::default() }])));
+        if args.iter().any(|a| a == "--role-editor") {
+            ga.set_role_index(1);
+            ga.set_role_name("Host".into());
+            ga.set_role_self(true);
+            ga.set_role_permissions(ModelRc::new(VecModel::from(
+                vrclc_core::api::GROUP_PERMISSIONS.iter().enumerate().map(|(i, (_, l))| crate::CheckRow { label: (*l).into(), on: i < 6, enabled: true }).collect::<Vec<_>>(),
+            )));
+            ga.set_role_open(true);
+        }
+        if args.iter().any(|a| a == "--member-editor") {
+            ga.set_member_name("SLEEPY".into());
+            ga.set_member_roles(ModelRc::new(VecModel::from(vec![
+                crate::CheckRow { label: "Founder".into(), on: false, enabled: false },
+                crate::CheckRow { label: "Host".into(), on: true, enabled: true },
+                crate::CheckRow { label: "Member".into(), on: true, enabled: false },
+            ])));
+            ga.set_member_open(true);
+        }
         g.set_group(GroupView {
             open: true,
             name: "Example Club".into(),
             code: "CLUB.1234".into(),
             description: "A made-up group for the screenshot. Movie nights every Friday.".into(),
-            members: ModelRc::new(VecModel::from(vec![person("Example Friend", "Joined Jan 1, 2026", "", 140, ""), person("Sleepy", "Joined Mar 3, 2026", "", 0, "")])),
+            members: ModelRc::new(VecModel::from(vec![person("Example Friend", "Joined Jan 1, 2026", "", 140, "Manage"), person("Sleepy", "Joined Mar 3, 2026", "", 0, "Manage")])),
             can_moderate: true,
             banner: sample_picture(640, 200, 90),
             has_banner: true,
