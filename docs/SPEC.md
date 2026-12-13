@@ -317,8 +317,9 @@ Copy link. The icons are simple line drawings made for VRC-LC, not the sites' lo
 ### UI-DET-PERSON-02 Tabs
 Info · Mutual Friends (others only, if they share them) · Groups · Worlds · Favorite Worlds ·
 Avatars · Activity · JSON.
-- **Info:** Current Instance (world, flag + access + instance name (+ group name for group
-  instances, never the `grp_…` ID), players/capacity, friends
+- **Info:** Current Instance (world; for group instances the owning group's name under it with
+  a group icon, click opens the group, never the `grp_…` ID; flag + access + instance name,
+  players/capacity, friends
   there and for how long, instance creator; join, invite, refresh); Bio; Note (VRChat's note on
   them, editable); Memo (local, editable); stats card (online/offline for, last seen, friended,
   time together, join count); info card (last activity, date joined, avatar cloning).

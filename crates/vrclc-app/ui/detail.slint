@@ -779,6 +779,7 @@ component PersonInfo inherits VerticalLayout {
     callback request-invite(int);
     callback add-friend();
     callback open-world();
+    callback open-instance-group();
     callback person-clicked(int);
     callback save-vrchat-note(string);
     callback save-memo(string);
@@ -805,6 +806,27 @@ component PersonInfo inherits VerticalLayout {
                         font-size: 17px;
                         font-weight: 600;
                         overflow: elide;
+                    }
+                }
+                if root.p.inst-group != "": TouchArea {
+                    mouse-cursor: pointer;
+                    height: gname.preferred-height;
+                    clicked => {
+                        root.open-instance-group();
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Icon {
+                            icon: Icons.groups;
+                            tint: Theme.accent-text;
+                        }
+                        gname := Text {
+                            text: root.p.inst-group;
+                            color: Theme.accent-text;
+                            font-size: 14px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
                     }
                 }
                 HorizontalLayout {
@@ -1513,6 +1535,7 @@ export global Details {
     callback open-link(int);
     callback profile-favorite(int);
     callback open-current-world();
+    callback open-instance-group();
     callback open-represented-group();
     callback instance-person(int);
     callback tile-clicked(int);
@@ -1790,6 +1813,9 @@ export component DetailContent inherits Rectangle {
                         }
                         open-world => {
                             Details.open-current-world();
+                        }
+                        open-instance-group => {
+                            Details.open-instance-group();
                         }
                         person-clicked(i) => {
                             Details.instance-person(i);

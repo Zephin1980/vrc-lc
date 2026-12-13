@@ -516,6 +516,22 @@ pub fn connect(ui: &MainWindow) {
         }
     });
     let weak = ui.as_weak();
+    d.on_open_instance_group(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let target = with_state(|st| {
+            let p = st.profile.as_ref()?;
+            let loc = current_location(st, p)?;
+            let l = Location::parse(&loc)?;
+            let id = l.owner_id.clone().filter(|id| id.starts_with("grp_"))?;
+            let name = instance_group(st, &l, st.instance_infos.get(&loc), &mut Vec::new()).unwrap_or_default();
+            Some((id, name))
+        })
+        .flatten();
+        if let Some((id, name)) = target {
+            open(&ui, Nav::Group { id, name }, true);
+        }
+    });
+    let weak = ui.as_weak();
     d.on_open_represented_group(move || {
         let Some(ui) = weak.upgrade() else { return };
         let target = with_state(|st| {
@@ -1332,10 +1348,10 @@ fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> ProfileView {
         .as_ref()
         .map(|l| {
             let region = l.region.as_deref().map(|r| format!("{} · ", r.to_uppercase())).unwrap_or_default();
-            let group = instance_group(st, l, inst_info, wanted).map(|g| format!(" ({g})")).unwrap_or_default();
-            format!("{region}{} · #{}{group}", l.access, l.instance_name)
+            format!("{region}{} · #{}", l.access, l.instance_name)
         })
         .unwrap_or_default();
+    let inst_group = parsed.as_ref().and_then(|l| instance_group(st, l, inst_info, wanted)).unwrap_or_default();
     let friends_here = if p.presence.is_some() || is_me { instance_friends(st, p) } else { Vec::new() };
     let inst_players = match inst_info {
         Some(i) => format!("{}/{} · {} friend{}", i.user_count, i.capacity.max(inst_capacity), friends_here.len(), if friends_here.len() == 1 { "" } else { "s" }),
@@ -1517,6 +1533,7 @@ socials: ModelRc::new(VecModel::from(links.iter().map(|l| social_link(l)).collec
         inst_has_picture: inst_picture.is_some(),
         inst_picture: inst_picture.unwrap_or_default(),
         inst_access: inst_access.into(),
+        inst_group: inst_group.into(),
         inst_players: inst_players.into(),
         inst_people: ModelRc::new(VecModel::from(inst_people)),
         inst_rows,

@@ -171,6 +171,8 @@ export struct ProfileView {
     inst-picture: image,
     inst-has-picture: bool,
     inst-access: string,
+    /// The group that owns a group instance (empty for other instances).
+    inst-group: string,
     inst-players: string,
     inst-people: [Tile],
     inst-rows: int,
