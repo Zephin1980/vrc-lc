@@ -54,6 +54,8 @@ pub enum Command {
     LoadUserTab { user_id: String, tab: UserTab },
     /// Name, picture and capacity of a world, for a person's current instance.
     LoadWorldBrief { world_id: String },
+    /// A group's name, for group instances that only carry its `grp_…` ID.
+    LoadGroupName { group_id: String },
     /// How many people are in an instance.
     LoadInstanceInfo { location: String },
     /// Removes a friend (asked for after a confirmation).
@@ -145,6 +147,8 @@ pub enum Update {
     UserTab { user_id: String, tab: UserTab, items: Result<Vec<TabItem>, String> },
     /// A world's details, for places that show a world without opening it.
     WorldBrief(Box<World>),
+    /// A group's name (`None`: VRChat wouldn't say).
+    GroupName { group_id: String, name: Option<String> },
     GroupResults { query: String, groups: Vec<crate::api::Group> },
     Moderations(Vec<crate::api::PlayerModeration>),
     UserBrief(Box<LimitedUser>),
@@ -812,6 +816,10 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 st.world_names.insert(w.id.clone(), w.name.clone());
                 send(Update::WorldBrief(Box::new(w)));
             }
+        }
+        Command::LoadGroupName { group_id } => {
+            let name = st.api.group(&group_id).await.ok().map(|g| g.name).filter(|n| !n.is_empty());
+            send(Update::GroupName { group_id, name });
         }
         Command::LoadInstanceInfo { location } => {
             if let Ok(mut info) = st.api.instance(&location).await {

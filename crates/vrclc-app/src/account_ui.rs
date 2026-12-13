@@ -103,6 +103,8 @@ pub(crate) struct UiState {
     pub(crate) world_sizes: HashMap<String, Vec<(String, u64)>>,
     /// Worlds by ID, for places that show a world without opening it.
     pub(crate) world_briefs: HashMap<String, World>,
+    /// Group names by `grp_…` ID, for group instances (`None`: VRChat wouldn't say).
+    pub(crate) group_names: HashMap<String, Option<String>>,
     /// Group search results.
     pub(crate) group_results: Vec<vrclc_core::api::Group>,
     pub(crate) moderations: Vec<vrclc_core::api::PlayerModeration>,
@@ -213,6 +215,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         user_tabs: HashMap::new(),
         world_sizes: HashMap::new(),
         world_briefs: HashMap::new(),
+        group_names: HashMap::new(),
         group_results: Vec::new(),
         moderations: Vec::new(),
         user_cache: HashMap::new(),
@@ -1032,6 +1035,10 @@ fn apply_update(ui: &MainWindow, update: Update) {
             with_state(|st| st.world_briefs.insert(w.id.clone(), *w));
             crate::details_ui::refresh(ui);
             crate::pages_ui::refresh_soon(ui);
+        }
+        Update::GroupName { group_id, name } => {
+            with_state(|st| st.group_names.insert(group_id, name));
+            crate::details_ui::refresh(ui);
         }
         Update::GroupResults { groups, .. } => {
             with_state(|st| st.group_results = groups);

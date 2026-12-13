@@ -1144,6 +1144,30 @@ fn instance_friends(st: &UiState, p: &ProfileSubject) -> Vec<(String, String)> {
     v
 }
 
+thread_local! {
+    /// Group IDs whose names were asked for, so each is looked up once.
+    static GROUP_NAMES_ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// The name of the group a group instance belongs to: from the instance record when VRChat
+/// includes it, then your own groups, then a lookup of the `grp_…` in the location.
+fn instance_group(st: &UiState, l: &Location, info: Option<&vrclc_core::api::InstanceInfo>, wanted: &mut Vec<Want>) -> Option<String> {
+    if let Some(name) = info.map(|i| i.group_name.clone()).filter(|n| !n.is_empty()) {
+        return Some(name);
+    }
+    let id = l.owner_id.as_deref().filter(|id| id.starts_with("grp_"))?;
+    if let Some(g) = st.my_groups.iter().find(|g| g.group_id == id) {
+        return Some(g.name.clone());
+    }
+    if let Some(known) = st.group_names.get(id) {
+        return known.clone();
+    }
+    if GROUP_NAMES_ASKED.with(|a| a.borrow_mut().insert(id.to_string())) {
+        wanted.push(Want::Command(Command::LoadGroupName { group_id: id.to_string() }));
+    }
+    None
+}
+
 fn friends_at(st: &UiState, location: &str) -> Vec<(String, String)> {
     st.friends
         .iter()
@@ -1308,7 +1332,7 @@ fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> ProfileView {
         .as_ref()
         .map(|l| {
             let region = l.region.as_deref().map(|r| format!("{} · ", r.to_uppercase())).unwrap_or_default();
-            let group = inst_info.map(|i| i.group_name.clone()).filter(|g| !g.is_empty()).map(|g| format!(" ({g})")).unwrap_or_default();
+            let group = instance_group(st, l, inst_info, wanted).map(|g| format!(" ({g})")).unwrap_or_default();
             format!("{region}{} · #{}{group}", l.access, l.instance_name)
         })
         .unwrap_or_default();
@@ -1615,7 +1639,7 @@ fn world_view(st: &mut UiState, wanted: &mut Vec<Want>) -> WorldView {
         let (tiles, trows) = person_tiles(st, &people, wanted);
         let users = info.map(|i| i.user_count).or(*count);
         let cap = info.map(|i| i.capacity).filter(|c| *c > 0).unwrap_or(w.capacity);
-        let group = info.map(|i| i.group_name.clone()).filter(|g| !g.is_empty()).map(|g| format!(" ({g})")).unwrap_or_default();
+        let group = l.as_ref().and_then(|l| instance_group(st, l, info, wanted)).map(|g| format!(" ({g})")).unwrap_or_default();
         rows.push(InstanceRow {
             region: l.as_ref().and_then(|l| l.region.clone()).unwrap_or_else(|| "us".into()).to_uppercase().into(),
             title: l.as_ref().map(|l| format!("{} · #{}{group}", l.access, l.instance_name)).unwrap_or_else(|| loc.clone()).into(),
