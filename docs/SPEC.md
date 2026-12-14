@@ -1,6 +1,6 @@
 # VRC-LC interface specification (v2: VRCX-style look and feel)
 
-Status: **phases 1–5 built; candidate ready for testing**. Last updated 2026-11-30.
+Status: **phases 1–5 built; rounds 2–3 of fixes and additions built** (see 9a). Last updated 2026-12-14.
 
 This is the source of truth for the next round of interface work. Every change should name the
 requirement IDs it implements (for example `Implements UI-SHELL-03`), and a requirement is done
@@ -438,6 +438,18 @@ folding saved messages; video links (with "open without asking"); newer notifica
 (group invites, announcements, events, changes); represented group from profile or
 group; clicks ahead of long jobs + short request bursts; screenshot folder sync;
 left-menu dots; resizable/movable columns saved per table (with sort and rows per page).
+
+Round 3 (2026-12-02 to 12-12): VR overlay pointer and grabbable wrist panel with one
+notification list for desktop and VR; friends joining/leaving your instance alerts; tables
+shrink and scroll sideways; read/unread notifications; live-connection watchdog and 10-minute
+re-sync; full-size picture viewer; status editor on your profile and the right panel
+(release 0.1.0-alpha.2); copy and paste everywhere; right-panel groups reload on group
+events; bio links as site icons; JSON tab shows the profile-page response; group admin
+(Manage tab, Events tab, member roles and kick); group instances show the group's name.
+
+Not yet tried live by the user: copy/paste menus, bio link icons, group admin (every action
+changes the real group; picture upload types and the events list format are guesses), the
+group-event reload (the 10-minute re-sync is the backstop).
 
 Known gaps against this spec (next round):
 - UI-PAGE-FEED-01: rows don't expand; UI-PAGE-GAMELOG-01: no list/table view switch.
