@@ -5,7 +5,7 @@ import { EmptyState, Segmented, TableColumn, TableCell, TableRow } from "kit.sli
 import { LeftMenu, NewPages, RightPanel, StatusBar, StatusLight } from "shell.slint";
 import { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, SocialLink, WorldView } from "common.slint";
 import { Details, DetailContent, DetailOverlay, Confirm } from "detail.slint";
-import { Pages, FeedPage2, LocationsPage, GameLogPage, PlayersPage, SearchPage2, FavoritesPage2, FriendLogPage, FriendListPage, ModerationPage, NotificationsPage, MyAvatarsPage, TableView, LocationCard, GameLine, GroupCard, PictureCard } from "pages.slint";
+import { Pages, FeedPage2, LocationsPage, GameLogPage, PlayersPage, SearchPage2, FavoritesPage2, FriendLogPage, FriendListPage, ModerationPage, NotificationsPage, NotificationDetail, NoteView, MyAvatarsPage, TableView, LocationCard, GameLine, GroupCard, PictureCard } from "pages.slint";
 import { InstancePage } from "instance.slint";
 import { FriendsPage } from "friends.slint";
 import { SearchPage } from "search.slint";
@@ -20,7 +20,7 @@ import { AccountPage } from "account.slint";
 import { MyStatus } from "status.slint";
 import { Clip } from "kit.slint";
 export { GroupAdmin, GroupEventRow, RoleRow, CheckRow } from "group_admin.slint";
-export { Clip, MyStatus, Theme as UiTheme, NewPages, TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, SocialLink, WorldView }
+export { Clip, MyStatus, Theme as UiTheme, NewPages, TableColumn, TableCell, TableRow, Icons, Pages, TableView, LocationCard, GameLine, GroupCard, PictureCard, Details, StatusLight, NoteView, AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, SocialLink, WorldView }
 
 export component MainWindow inherits Window {
     title: "VRC-LC";
@@ -757,6 +757,10 @@ export component MainWindow inherits Window {
         close => {
             Details.close();
         }
+    }
+    if Pages.note-open: NotificationDetail {
+        width: root.width;
+        height: root.height;
     }
     if Details.confirm-title != "": Confirm {
         width: root.width;

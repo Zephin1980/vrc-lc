@@ -82,7 +82,35 @@ export struct PictureCard {
     initial: string,
 }
 
+// One notification, opened from the Notifications page (UI-PAGE-NOTIFY-02).
+export struct NoteView {
+    // "Group announcement"
+    kind: string,
+    // "12/14/2026, 21:40:03"
+    date: string,
+    sender: string,
+    group: string,
+    title: string,
+    message: string,
+    // An invite's world and access, or empty.
+    place: string,
+    picture: image,
+    has-picture: bool,
+    // "New", "Read" or "Done"
+    state: string,
+    accept-label: string,
+    decline-label: string,
+    read: bool,
+    done: bool,
+}
+
 export global Pages {
+    // The notification details window (UI-PAGE-NOTIFY-02).
+    in-out property <bool> note-open;
+    in property <NoteView> note;
+    // Same codes as the table's columns: 2 open sender, 3 open group, 5 accept, 6 decline,
+    // 7 read/unread, 8 delete.
+    callback note-action(int);
     // Column layout (item 5): new width (-1px = usual) / dropped at x in a table this wide.
     callback table-resize(string, int, length);
     callback table-move(string, int, length, length);
@@ -1509,6 +1537,148 @@ export component MyAvatarsPage inherits VerticalLayout {
                         text: c.detail;
                         color: Theme.text-dim;
                         font-size: 12px;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The details window for one notification (UI-PAGE-NOTIFY-02): the whole message, who and
+// which group it's from, and its actions.
+export component NotificationDetail inherits Rectangle {
+    background: Theme.overlay;
+    TouchArea {
+        clicked => {
+            Pages.note-open = false;
+        }
+    }
+    box := Rectangle {
+        width: min(root.width - 48px, 560px);
+        height: min(root.height - 48px, body.preferred-height);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.card;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        // Swallow clicks so they don't close the window.
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Pill {
+                        text: Pages.note.kind;
+                        fg: Theme.text-dim;
+                    }
+                }
+                Text {
+                    text: Pages.note.date + (Pages.note.state == "" ? "" : " · " + Pages.note.state);
+                    color: Theme.text-faint;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    icon: Icons.close;
+                    clicked => {
+                        Pages.note-open = false;
+                    }
+                }
+            }
+            if Pages.note.title != "": CopyText {
+                text: Pages.note.title;
+                color: Theme.text;
+                font-size: 17px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            if Pages.note.sender != "" || Pages.note.group != "": HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                if Pages.note.sender != "": KButton {
+                    text: "From " + Pages.note.sender;
+                    has-icon: true;
+                    icon: Icons.user;
+                    clicked => {
+                        Pages.note-action(2);
+                    }
+                }
+                if Pages.note.group != "": KButton {
+                    text: Pages.note.group;
+                    has-icon: true;
+                    icon: Icons.groups;
+                    clicked => {
+                        Pages.note-action(3);
+                    }
+                }
+            }
+            if Pages.note.place != "": CopyText {
+                text: Pages.note.place;
+                color: Theme.accent-text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if Pages.note.has-picture: Rectangle {
+                height: min(260px, self.width * 0.5625);
+                border-radius: 8px;
+                background: Theme.raised;
+                clip: true;
+                Image {
+                    source: Pages.note.picture;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: contain;
+                }
+            }
+            // The whole message, scrollable when it's long.
+            ScrollView {
+                max-height: 360px;
+                min-height: min(360px, msg.preferred-height);
+                preferred-height: msg.preferred-height;
+                viewport-height: msg.preferred-height;
+                msg := CopyText {
+                    width: parent.visible-width;
+                    text: Pages.note.message == "" ? "No message." : Pages.note.message;
+                    color: Pages.note.message == "" ? Theme.text-faint : Theme.text;
+                    font-size: 13.5px;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                KButton {
+                    text: "Delete";
+                    danger: true;
+                    clicked => {
+                        Pages.note-action(8);
+                    }
+                }
+                if !Pages.note.done: KButton {
+                    text: Pages.note.read ? "Mark unread" : "Mark read";
+                    clicked => {
+                        Pages.note-action(7);
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if Pages.note.decline-label != "": KButton {
+                    text: Pages.note.decline-label;
+                    clicked => {
+                        Pages.note-action(6);
+                    }
+                }
+                if Pages.note.accept-label != "": KButton {
+                    text: Pages.note.accept-label;
+                    primary: true;
+                    clicked => {
+                        Pages.note-action(5);
                     }
                 }
             }

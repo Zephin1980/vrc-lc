@@ -639,9 +639,26 @@ fn fill_pages(ui: &MainWindow) {
         rows(vec![
             vec![c(0, "11/29 00:26"), c(2, "Invite"), c(6, "Example Friend"), c(0, ""), c(0, "Sample World · Friends+"), icon(icons.get_check()), icon(icons.get_close()), icon(icons.get_trash())],
             vec![c(0, "09/20 21:40"), c(2, "Group"), c(6, ""), c(0, "Example Club"), c(0, "Movie night this Friday at 8!"), c(0, ""), c(1, "Done"), icon(icons.get_trash())],
+            vec![c(0, "09/19 18:02"), c(2, "Group"), c(6, ""), c(0, "Example Club"), c(0, "Weekly update! The club world moved to a new instance. The Friday movie night starts an hour later this week, and new members should read the rules channel before joining any events. Thanks everyone for a great month!"), c(0, ""), c(0, ""), icon(icons.get_trash())],
         ]),
         3,
     ));
+    if std::env::args().any(|a| a == "--note") {
+        g.set_note(crate::NoteView {
+            kind: "Group announcement".into(),
+            date: "09/19/2026, 18:02:11".into(),
+            state: "Read".into(),
+            group: "Example Club".into(),
+            title: "Weekly update!".into(),
+            message: "The club world moved to a new instance.\nThe Friday movie night starts an hour later this week, and new members should read the rules before joining any events.\n\nThanks everyone for a great month!".into(),
+            picture: sample_picture(480, 270, 200),
+            has_picture: true,
+            read: true,
+            decline_label: "".into(),
+            ..Default::default()
+        });
+        g.set_note_open(true);
+    }
     let av = |t: &str, hue: u8, current: bool, locked: bool| PictureCard { title: t.into(), picture: sample_picture(160, 100, hue), has_picture: true, pc: true, android: hue > 100, current, locked, ..Default::default() };
     g.set_avatar_cards(ModelRc::new(VecModel::from(vec![av("Retro Look", 200, true, true), av("BlockMan", 60, false, false), av("Cursed Cat", 30, false, false), av("Fox", 140, false, true)])));
 }

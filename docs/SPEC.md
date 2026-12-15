@@ -263,6 +263,15 @@ flag + world · access (group)), Actions: reply, decline, delete. Paging.
   here) with accept (friend requests), mark read and delete, "Mark all read" and a link to this
   page. Its badge counts the same list.
 
+### UI-PAGE-NOTIFY-02 Notification details
+Messages in the table stay on one line (line breaks become spaces). Clicking a row opens a
+details window over the app: type, date and state; the title (newer notifications); buttons
+for the sender and the group (open their details); an invite's world and access; the
+notification's picture if it has one; the whole message, scrollable when long, including any
+invite or request note. Buttons: Delete, Mark read/unread, and Decline/Dismiss and Accept/Join/
+Invite them when the notification can be answered. Opening one marks it read; answering,
+deleting or opening the sender or group closes the window; clicking outside closes it.
+
 ### DATA-LIVE-01 Staying current
 The friends list loads at sign-in, then follows VRChat's live connection. That connection is
 pinged every 30 s; if nothing comes back for 75 s (sleep, network change, a dropped link) it's
