@@ -643,6 +643,10 @@ fn fill_pages(ui: &MainWindow) {
         ]),
         3,
     ));
+    if let Some(t) = std::env::args().skip_while(|a| a != "--search-tab").nth(1).and_then(|t| t.parse().ok()) {
+        g.set_search_tab(t);
+        g.set_search_labs(true);
+    }
     if std::env::args().any(|a| a == "--note") {
         g.set_note(crate::NoteView {
             kind: "Group announcement".into(),
