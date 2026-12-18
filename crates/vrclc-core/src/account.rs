@@ -298,6 +298,9 @@ struct State {
     pipeline: Option<(tokio::task::JoinHandle<PipelineStop>, mpsc::Receiver<PipelineEvent>)>,
     /// Whether the current pipeline has connected before (so the next connect is a reconnect).
     pipeline_was_connected: bool,
+    /// The last friends list load failed (say a 502 right after a reconnect); retry soon
+    /// rather than at the next 10-minute re-sync.
+    friends_failed: bool,
     history: Option<History>,
     me: Option<Box<CurrentUser>>,
     /// Your own worlds, loaded on the first search.
@@ -354,6 +357,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
         pending_two_factor: Vec::new(),
         pipeline: None,
         pipeline_was_connected: false,
+        friends_failed: false,
         history,
         me: None,
         my_worlds: None,
@@ -375,6 +379,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
     let mut resync = tokio::time::interval_at(tokio::time::Instant::now() + RESYNC_EVERY, RESYNC_EVERY);
     resync.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    let mut retry_armed = false;
     loop {
         if let Some(cmd) = st.deferred.pop_front() {
             handle_command(&mut st, cmd, &send).await;
@@ -394,15 +399,23 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
             },
             Some(done) = pictures_done.recv() => send(Update::Picture(done)),
             _ = resync.tick() => {
+                retry_armed = false;
                 if st.me.is_some() && st.pipeline.is_some() {
                     load_friends(&mut st, &send, true).await;
                     reload_my_groups(&mut st, &send).await;
+                } else {
+                    st.friends_failed = false;
                 }
             }
             ev = event => match ev {
                 Some(ev) => handle_pipeline(&mut st, ev, &send).await,
                 None => pipeline_stopped(&mut st, &send).await,
             },
+        }
+        if st.friends_failed && !retry_armed {
+            retry_armed = true;
+            crate::applog::info("friends list: trying again in 30 seconds");
+            resync.reset_at(tokio::time::Instant::now() + FRIENDS_RETRY);
         }
         report_health(&mut st, &send);
     }
@@ -1214,6 +1227,10 @@ async fn signed_in(st: &mut State, user: Box<CurrentUser>, send: &impl Fn(Update
 
 /// How often the friends list is reloaded in the background (see the main loop).
 const RESYNC_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+#[cfg(not(test))]
+const FRIENDS_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(test)]
+const FRIENDS_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Reloads the groups you belong to in the background; problems only go to the log.
 async fn reload_my_groups(st: &mut State, send: &impl Fn(Update)) {
@@ -1234,6 +1251,7 @@ async fn refresh_friends(st: &mut State, send: &impl Fn(Update)) {
 async fn load_friends(st: &mut State, send: &impl Fn(Update), quiet: bool) {
     let online = st.api.friends(false).await;
     let offline = st.api.friends(true).await;
+    st.friends_failed = !matches!((&online, &offline), (Ok(_), Ok(_)));
     match (online, offline) {
         (Ok(on), Ok(off)) => {
             let snapshot: Vec<FriendSnapshot> = on
@@ -1397,6 +1415,7 @@ async fn pipeline_stopped(st: &mut State, send: &impl Fn(Update)) {
 
 async fn session_expired(st: &mut State, send: &impl Fn(Update)) {
     stop_pipeline(st);
+    st.friends_failed = false;
     let _ = st.store.clear().await;
     st.friends = Friends::default();
     send(Update::Friends(Vec::new()));
@@ -1490,6 +1509,61 @@ mod tests {
         let Some(Update::Friends(last)) = updates.iter().rev().find(|u| matches!(u, Update::Friends(_))) else { panic!("no friends update") };
         let names: Vec<_> = last.iter().map(|v| (v.friend.user.display_name.as_str(), v.world_name.as_deref())).collect();
         assert_eq!(names, [("Ann", Some("Cozy Cabin")), ("Bo", Some("Cozy Cabin"))]);
+    }
+
+    #[tokio::test]
+    async fn failed_friends_load_is_retried_soon() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })))
+            .mount(&server)
+            .await;
+        // VRChat has a hiccup on the first load, then answers.
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user/friends"))
+            .and(query_param("offline", "false"))
+            .respond_with(ResponseTemplate::new(502))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user/friends"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "usr_a", "displayName": "Ann", "location": "offline" }])))
+            .mount(&server)
+            .await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        let store = SecretStore::memory();
+        store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
+        let config = AccountConfig {
+            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
+            pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
+            history_path: None,
+            picture_cache: None,
+        };
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let (cmd_tx, cmd_rx) = mpsc::channel(8);
+        let sink = updates.clone();
+        let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = updates.lock().unwrap().iter().any(|u| matches!(u, Update::Friends(list) if list.len() == 1));
+            if done {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "friends never loaded: {:#?}", updates.lock().unwrap());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(cmd_tx);
+        task.await.unwrap();
+        assert!(updates.lock().unwrap().iter().any(|u| matches!(u, Update::Problem(p) if p.contains("Couldn't load friends"))));
     }
 
     #[tokio::test]

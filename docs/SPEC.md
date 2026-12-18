@@ -276,7 +276,10 @@ deleting or opening the sender or group closes the window; clicking outside clos
 The friends list loads at sign-in, then follows VRChat's live connection. That connection is
 pinged every 30 s; if nothing comes back for 75 s (sleep, network change, a dropped link) it's
 replaced, and every reconnect reloads the friends list. The list is also reloaded quietly every
-10 minutes as a safety net. Connects and drops are logged.
+10 minutes as a safety net. If a load fails (VRChat answering 502 right after a reconnect, say), it's
+tried again after 30 s rather than at the next re-sync. Connects and drops are logged, and so is
+a page (Feed, Game Log, Friend Log, Notifications) that can't read the history database, so an
+empty page can be told apart from a failed read.
 Your groups (right panel) load at sign-in and reload when VRChat reports a group event
 ("group-joined", "group-left", ...), on every reconnect, and with the 10-minute re-sync.
 

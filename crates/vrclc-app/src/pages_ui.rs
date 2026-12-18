@@ -145,6 +145,27 @@ struct PState {
 thread_local! {
     static P: RefCell<PState> = RefCell::new(PState::default());
     static PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The last history read error per page, so a lasting one is logged once.
+    static READ_ERRORS: RefCell<HashMap<&'static str, String>> = RefCell::new(HashMap::new());
+}
+
+/// A page's history read. A failure would otherwise just look like an empty page, so it
+/// goes to the log (once until it changes or the read works again).
+fn logged<T: Default, E: std::fmt::Display>(page: &'static str, r: Option<Result<T, E>>) -> T {
+    match r {
+        Some(Ok(v)) => {
+            READ_ERRORS.with(|m| m.borrow_mut().remove(page));
+            v
+        }
+        Some(Err(e)) => {
+            let e = e.to_string();
+            if READ_ERRORS.with(|m| m.borrow_mut().insert(page, e.clone())).as_deref() != Some(e.as_str()) {
+                vrclc_core::applog::warn(&format!("{page} page: couldn't read the history database: {e}"));
+            }
+            T::default()
+        }
+        None => T::default(),
+    }
 }
 
 fn with_p<R>(f: impl FnOnce(&mut PState) -> R) -> R {
@@ -530,7 +551,7 @@ fn feed(ui: &MainWindow) {
     let q = query("feed");
     let fav = with_p(|p| p.favorites_only.contains("feed"));
     let rows = with_state(|st| {
-        let feed = st.history.as_ref().and_then(|h| h.recent_friend_feed(5000).ok()).unwrap_or_default();
+        let feed = logged("feed", st.history.as_ref().map(|h| h.recent_friend_feed(5000)));
         feed.into_iter()
             .filter_map(|(time, c)| {
                 let (kind, idx, user_id, who, detail) = match &c {
@@ -623,7 +644,7 @@ fn game_log(ui: &MainWindow) {
     let fav = with_p(|p| p.favorites_only.contains("gamelog"));
     let collapsed = with_p(|p| p.collapsed_game.clone());
     let (lines, payloads) = with_state(|st| {
-        let rows = st.history.as_ref().and_then(|h| h.game_log(NaiveDateTime::MIN, 5000).ok()).unwrap_or_default();
+        let rows = logged("game log", st.history.as_ref().map(|h| h.game_log(NaiveDateTime::MIN, 5000)));
         let friends: HashSet<&str> = st.friends.iter().map(|v| v.friend.user.id.as_str()).collect();
         let mut lines: Vec<GameLine> = Vec::new();
         let mut payloads = Vec::new();
@@ -1084,7 +1105,7 @@ fn friend_log(ui: &MainWindow) {
     let q = query("friendlog");
     let trash = ui.global::<Icons>().get_trash();
     let rows = with_state(|st| {
-        let log = st.history.as_ref().and_then(|h| h.friend_log(5000).ok()).unwrap_or_default();
+        let log = logged("friend log", st.history.as_ref().map(|h| h.friend_log(5000)));
         log.into_iter()
             .filter_map(|e| {
                 let (kind, idx, who) = match &e.kind {
@@ -1255,7 +1276,7 @@ fn notifications(ui: &MainWindow) {
     let icons = ui.global::<Icons>();
     let (accept, decline, trash, eye, mail) = (icons.get_check(), icons.get_close(), icons.get_trash(), icons.get_eye(), icons.get_mail());
     let rows = with_state(|st| {
-        let list = st.history.as_ref().and_then(|h| h.notifications(2000).ok()).unwrap_or_default();
+        let list = logged("notifications", st.history.as_ref().map(|h| h.notifications(2000)));
         list.into_iter()
             .filter_map(|n_| {
                 let (label, idx) = notification_kind(&n_.kind);
