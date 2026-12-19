@@ -441,7 +441,9 @@ fn finish(wanted: Vec<PictureRequest>) {
 
 /// Rebuilds the page on screen.
 pub fn refresh(ui: &MainWindow) {
-    match ui.get_page().as_str() {
+    let started = std::time::Instant::now();
+    let page = ui.get_page();
+    match page.as_str() {
         "feed" => feed(ui),
         "locations" => locations(ui),
         "gamelog" => game_log(ui),
@@ -454,6 +456,11 @@ pub fn refresh(ui: &MainWindow) {
         "notifications" => notifications(ui),
         "my-avatars" => my_avatars(ui),
         _ => {}
+    }
+    // Pages are rebuilt from the history database; note any that get slow as it grows.
+    let took = started.elapsed();
+    if took > std::time::Duration::from_millis(50) {
+        vrclc_core::applog::info(&format!("slow page: {page} took {} ms to rebuild", took.as_millis()));
     }
 }
 
