@@ -154,6 +154,10 @@ export global Pages {
     in-out property <string> game-range;
     in-out property <bool> game-favorites;
     callback game-type(int);
+    // Game Log as a flat table (true) or grouped by instance.
+    in-out property <bool> game-table;
+    in-out property <TableView> gamelog;
+    callback game-view(bool);
     callback game-clicked(int);
     // Player List
     in-out property <bool> players-has;
@@ -552,15 +556,27 @@ export component GameLogPage inherits VerticalLayout {
         Rectangle {
             horizontal-stretch: 1;
         }
+        Segmented {
+            options: ["List", "Table"];
+            selected: [!Pages.game-table, Pages.game-table];
+            clicked(i) => {
+                Pages.game-view(i == 1);
+            }
+        }
         Search {
             page: "gamelog";
         }
     }
-    if Pages.game-lines.length == 0: EmptyState {
+    if Pages.game-table: DataTable {
+        vertical-stretch: 1;
+        name: "gamelog";
+        view: Pages.gamelog;
+    }
+    if !Pages.game-table && Pages.game-lines.length == 0: EmptyState {
         vertical-stretch: 1;
         text: "Nothing in the game log for this filter.";
     }
-    if Pages.game-lines.length > 0: Rectangle {
+    if !Pages.game-table && Pages.game-lines.length > 0: Rectangle {
         vertical-stretch: 1;
         background: Theme.card;
         border-radius: Theme.radius;

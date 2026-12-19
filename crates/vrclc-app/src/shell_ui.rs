@@ -94,6 +94,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>) {
         }
     });
     ui.set_panel_tab(w.panel_tab);
+    ui.global::<crate::Pages>().set_game_table(w.gamelog_table);
     ui.global::<crate::Details>().set_dock(w.details_dock);
     apply_look(ui, &settings.lock().unwrap().look);
     ui.on_accent_changed({

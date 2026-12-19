@@ -205,6 +205,8 @@ profile art when available (see Q1).
 Toolbar: list/table view, ★, date range, toggles All / Player joined / Player left / Video play,
 search. Grouped under collapsible instance headers (flag, world · access, date, counts of
 people / friends / videos). Rows: time, type pill, join/leave icon + name (left = dimmed).
+List / Table switch in the toolbar (remembered): Table is one flat, sortable, paged table of
+Date, Type, Name (or video link), Friend, World · access, with the same filters.
 - Data: existing history + UI-DATA-02.
 
 ### UI-PAGE-PLAYERS-01 Player List
@@ -496,7 +498,6 @@ changes the real group; picture upload types and the events list format are gues
 group-event reload (the 10-minute re-sync is the backstop).
 
 Known gaps against this spec (next round):
-- UI-PAGE-GAMELOG-01: no list/table view switch.
 - UI-PAGE-NOTIFY-01: no Photo column (group icons aren't in the notification data).
 - UI-PAGE-FAV-02: local groups aren't in the ★ picker yet (use Favorites > Edit Mode > Move to).
 - UI-OWN-01: icon, profile picture and banner need image uploads; not built.

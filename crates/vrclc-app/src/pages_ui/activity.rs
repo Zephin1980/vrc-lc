@@ -258,6 +258,9 @@ pub(super) fn locations(ui: &MainWindow) {
 
 pub(super) fn game_log(ui: &MainWindow) {
     let g = ui.global::<Pages>();
+    if g.get_game_table() {
+        return game_log_table(ui);
+    }
     let types = g.get_game_types();
     let on = |i: usize| slint::Model::row_data(&types, i).unwrap_or(false);
     let all = on(0);
@@ -340,6 +343,49 @@ pub(super) fn game_log(ui: &MainWindow) {
     .unwrap_or_default();
     with_p(|p| p.game_payloads = payloads);
     g.set_game_lines(ModelRc::new(VecModel::from(lines)));
+}
+
+/// The Game Log as one flat, sortable table (UI-PAGE-GAMELOG-01).
+fn game_log_table(ui: &MainWindow) {
+    let types = ui.global::<Pages>().get_game_types();
+    let on = |i: usize| slint::Model::row_data(&types, i).unwrap_or(false);
+    let all = on(0);
+    let q = query("gamelog");
+    let fav = with_p(|p| p.favorites_only.contains("gamelog"));
+    let rows = with_state(|st| {
+        let rows = logged("game log", st.history.as_ref().map(|h| h.game_log(NaiveDateTime::MIN, 5000)));
+        let friends: HashSet<&str> = st.friends.iter().map(|v| v.friend.user.id.as_str()).collect();
+        rows.into_iter()
+            .filter_map(|r| {
+                let kind_id = match r.kind.as_str() {
+                    "player_joined" => 1,
+                    "player_left" => 2,
+                    _ => 3,
+                };
+                if !(all || on(kind_id)) || !in_range("gamelog", r.time) || (fav && !favorite_friend(st, &r.user_id)) {
+                    return None;
+                }
+                let label = if kind_id == 3 { r.detail.clone() } else { r.name.clone() };
+                if !matches(&q, &[&label, &r.world_name]) {
+                    return None;
+                }
+                let kind = ["", "Player joined", "Player left", "Video play"][kind_id];
+                let access = Location::parse(&r.location).map(|l| l.access.to_string()).unwrap_or_default();
+                let world = if r.world_name.is_empty() { "Unknown world".to_string() } else { format!("{} · {access}", r.world_name) };
+                let friend = friends.contains(r.user_id.as_str());
+                Some(Row {
+                    keys: vec![time_key(r.time), t(kind), t(&label), n(friend as i64), t(&world)],
+                    cells: vec![text(fmt_full(r.time)), pill(kind), if kind_id == 3 { text(label.clone()) } else { name(label.clone()) }, text(if friend { "Friend" } else { "" }), text(world)],
+                    dim: kind_id == 2,
+                    expand: None,
+                    payload: if kind_id == 3 { Payload::Video(r.detail.clone()) } else { Payload::Person { id: r.user_id.clone(), name: r.name.clone() } },
+                })
+            })
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    let cols = [col("Date", 150.0, true), col("Type", 110.0, true), stretch("Name", 200.0, true), col("Friend", 70.0, true), stretch("World", 220.0, true)];
+    show_table(ui, "gamelog", &cols, rows, 0);
 }
 
 #[cfg(test)]

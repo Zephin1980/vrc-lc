@@ -615,6 +615,18 @@ fn fill_pages(ui: &MainWindow) {
         ]),
         15,
     ));
+    g.set_gamelog(view(
+        vec![col("Date", 150.0, false, true), col("Type", 110.0, false, true), col("Name", 200.0, true, true), col("Friend", 70.0, false, true), col("World", 220.0, true, true)],
+        rows(vec![
+            vec![c(0, "11/29/2026, 12:17:02"), c(2, "Player left"), c(6, "Sleepy"), c(0, ""), c(0, "Sample World · Friends+")],
+            vec![c(0, "11/29/2026, 12:15:40"), c(2, "Player joined"), c(6, "Example Friend"), c(0, "Friend"), c(0, "Sample World · Friends+")],
+            vec![c(0, "11/29/2026, 12:12:09"), c(2, "Video play"), c(0, "https://www.example.com/live/dj"), c(0, ""), c(0, "Sample World · Friends+")],
+        ]),
+        1,
+    ));
+    if std::env::args().any(|a| a == "--game-table") {
+        g.set_game_table(true);
+    }
     g.set_mygroups(view(
         vec![col("Icon", 40.0, false, false), col("Name", 220.0, true, true), col("Code", 110.0, false, true), col("Members", 90.0, false, true), col("On profile", 90.0, false, true)],
         rows(vec![

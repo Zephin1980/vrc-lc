@@ -142,11 +142,13 @@ pub struct WindowSettings {
     pub details_dock: i32,
     /// The status bar's second clock: "UTC" or a zone name like "Asia/Tokyo".
     pub clock_zone: String,
+    /// Game Log shown as a flat table instead of grouped by instance (UI-PAGE-GAMELOG-01).
+    pub gamelog_table: bool,
 }
 
 impl Default for WindowSettings {
     fn default() -> Self {
-        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, settings_open: false, zoom: 1.0, panel_tab: 0, details_dock: 0, clock_zone: "UTC".into() }
+        Self { page: "feed".into(), menu_collapsed: false, favorites_open: true, social_open: true, settings_open: false, zoom: 1.0, panel_tab: 0, details_dock: 0, clock_zone: "UTC".into(), gamelog_table: false }
     }
 }
 

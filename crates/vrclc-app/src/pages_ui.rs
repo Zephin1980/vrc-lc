@@ -432,6 +432,7 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
         "moderation" => g.set_moderation(view),
         "notifications" => g.set_notifications(view),
         "mygroups" => g.set_mygroups(view),
+        "gamelog" => g.set_gamelog(view),
         "group-members" => g.set_group_members(view),
         "group-bans" => g.set_group_bans(view),
         _ => {}
@@ -882,6 +883,17 @@ pub fn start(ui: &MainWindow) {
         if let (Some(ui), Some(p)) = (weak.upgrade(), with_p(|p| p.loc_payloads.get(i.max(0) as usize).cloned())) {
             open_payload(&ui, p);
         }
+    });
+    let weak = ui.as_weak();
+    g.on_game_view(move |table| {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.global::<Pages>().set_game_table(table);
+        with_state(|st| {
+            let mut s = st.settings.lock().unwrap();
+            s.window.gamelog_table = table;
+            crate::shell_ui::save(&s);
+        });
+        refresh(&ui);
     });
     let weak = ui.as_weak();
     g.on_game_clicked(move |i| {
