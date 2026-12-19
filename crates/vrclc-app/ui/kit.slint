@@ -78,7 +78,8 @@ export component KButton inherits Rectangle {
     min-width: row.preferred-width + 20px;
     horizontal-stretch: 0;
     border-radius: Theme.radius-small;
-    background: !root.enabled ? Theme.card
+    // Disabled buttons keep their colour, faded (white text on a plain card would vanish).
+    background: !root.enabled && !root.primary && !root.danger ? Theme.card
         : root.danger ? (touch.has-hover ? Theme.danger.darker(10%) : Theme.danger)
         : root.primary ? (touch.has-hover ? Theme.accent.darker(10%) : Theme.accent)
         : (touch.has-hover ? Theme.card-hover : Theme.card);
@@ -865,7 +866,11 @@ export component Table inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     clip: true;
+    // Fixed limits: the columns are sized from the table's width, so it can't take its
+    // width from them.
     min-width: 0;
+    preferred-width: 0;
+    max-width: 100000px;
     VerticalLayout {
         padding: 1px;
         HorizontalLayout {
@@ -1035,9 +1040,11 @@ export component Table inherits Rectangle {
                 }
             }
         }
-        // A sideways scrollbar under the scrolling columns, when they don't fit.
-        if root.max-hx > 0: Rectangle {
-            height: 12px;
+        // A sideways scrollbar under the scrolling columns, when they don't fit. Always there
+        // (flat when unneeded): adding it with `if` made the table's size depend on itself.
+        Rectangle {
+            height: root.max-hx > 0 ? 12px : 0px;
+            visible: root.max-hx > 0;
             HorizontalLayout {
                 track := Rectangle {
                     horizontal-stretch: 1;

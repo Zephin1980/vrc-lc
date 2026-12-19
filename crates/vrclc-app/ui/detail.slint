@@ -1521,6 +1521,12 @@ export component DetailContent inherits Rectangle {
 
     // Narrow (docked): the left column becomes a "Profile" tab (-1).
     property <bool> narrow: root.width < 820px;
+    // Fixed limits: the layout follows the width (narrow or not), so the width can't follow
+    // the layout.
+    min-width: 0;
+    preferred-width: 0;
+    max-width: 100000px;
+    horizontal-stretch: 1;
     property <bool> show-left: !root.narrow || Details.tab == -1;
     property <bool> show-right: !root.narrow || Details.tab != -1;
     background: Theme.bg;
@@ -1599,7 +1605,7 @@ export component DetailContent inherits Rectangle {
             if root.show-left: ScrollView {
                 max-height: 100000px;
                 width: root.narrow ? parent.width : 300px;
-                viewport-height: left.preferred-height;
+                content-height: left.preferred-height;
                 left := VerticalLayout {
                     width: parent.visible-width;
                     if Details.kind == 1: PersonLeft {
@@ -1727,7 +1733,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 1 && Details.tab == 0: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: pinfo.preferred-height;
+                    content-height: pinfo.preferred-height;
                     pinfo := PersonInfo {
                         width: parent.visible-width;
                         p: Details.profile;
@@ -1782,7 +1788,7 @@ export component DetailContent inherits Rectangle {
                     ScrollView {
                         max-height: 100000px;
                         vertical-stretch: 1;
-                        viewport-height: grid.height;
+                        content-height: grid.height;
                         grid := TileGrid {
                             width: parent.visible-width;
                             tiles: Details.profile.tab-tiles;
@@ -1796,7 +1802,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 1 && Details.tab == 6: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: pact.preferred-height;
+                    content-height: pact.preferred-height;
                     pact := PersonActivity {
                         width: parent.visible-width;
                         p: Details.profile;
@@ -1825,7 +1831,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 2 && Details.tab == 0: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: winst.preferred-height;
+                    content-height: winst.preferred-height;
                     winst := WorldInstances {
                         width: parent.visible-width;
                         w: Details.world;
@@ -1863,7 +1869,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 4 && Details.tab == 0: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: ginfo.preferred-height;
+                    content-height: ginfo.preferred-height;
                     ginfo := VerticalLayout {
                         width: parent.visible-width;
                         spacing: 10px;
@@ -1914,7 +1920,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 4 && Details.tab == 1: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: posts.preferred-height;
+                    content-height: posts.preferred-height;
                     posts := VerticalLayout {
                         width: parent.visible-width;
                         spacing: 10px;
@@ -1976,7 +1982,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 4 && Details.tab == 3: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: photos.height;
+                    content-height: photos.height;
                     photos := Rectangle {
                         width: parent.visible-width;
                         height: max(40px, Details.group.photo-rows * (self.width / 3 * 0.6));
@@ -2073,7 +2079,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 4 && Details.tab == 8: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: gevents.preferred-height;
+                    content-height: gevents.preferred-height;
                     gevents := GroupEvents {
                         width: parent.visible-width;
                     }
@@ -2081,7 +2087,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 4 && Details.tab == 9: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: gmanage.preferred-height;
+                    content-height: gmanage.preferred-height;
                     gmanage := GroupManage {
                         width: parent.visible-width;
                     }
@@ -2103,7 +2109,7 @@ export component DetailContent inherits Rectangle {
                 if Details.kind == 3 && Details.tab == 0: ScrollView {
                     max-height: 100000px;
                     vertical-stretch: 1;
-                    viewport-height: ainfo.preferred-height;
+                    content-height: ainfo.preferred-height;
                     ainfo := VerticalLayout {
                         width: parent.visible-width;
                         spacing: 10px;

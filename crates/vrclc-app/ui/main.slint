@@ -243,7 +243,13 @@ export component MainWindow inherits Window {
                         }
                     }
                     if Details.kind != 0 && Details.dock == 1: Rectangle {
-                        width: min(600px, root.width * 0.42);
+                        // Shares the width with the page (about 40% of the window at the usual
+                        // size, up to 600 px). A width computed from the window's would loop: the window's
+                        // minimum includes this panel.
+                        min-width: 320px;
+                        preferred-width: 0;
+                        max-width: 600px;
+                        horizontal-stretch: 2.2;
                         // Keep the details' own sizes from limiting the window.
                         min-height: 0;
                         max-height: 100000px;
@@ -254,6 +260,8 @@ export component MainWindow inherits Window {
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
+                        // Shares spare width with docked details by stretch alone.
+                        preferred-width: 0;
                         if root.page == "feed": Rectangle {
                             // Keep the page's own sizes from limiting (or widening) the window.
                             min-height: 0;
@@ -425,8 +433,8 @@ export component MainWindow inherits Window {
                                 vertical-stretch: 1;
                                 min-height: 0;
                                 max-height: 100000px;
-                                viewport-height: account-page.height + 24px;
-                                viewport-y: root.scroll-to-end ? min(0px, self.visible-height - self.viewport-height) : 0px;
+                                content-height: account-page.height + 24px;
+                                content-y: root.scroll-to-end ? min(0px, self.visible-height - self.content-height) : 0px;
                                 account-page := AccountPage {
                                     x: 0;
                                     y: 0;
@@ -472,8 +480,8 @@ export component MainWindow inherits Window {
                                 vertical-stretch: 1;
                                 min-height: 0;
                                 max-height: 100000px;
-                                viewport-height: settings-page.height + 24px;
-                                viewport-y: root.scroll-to-end ? min(0px, self.visible-height - self.viewport-height) : 0px;
+                                content-height: settings-page.height + 24px;
+                                content-y: root.scroll-to-end ? min(0px, self.visible-height - self.content-height) : 0px;
                                 settings-page := SettingsPage {
                                     x: 0;
                                     y: 0;
@@ -629,7 +637,13 @@ export component MainWindow inherits Window {
 
                     }
                     if Details.kind != 0 && Details.dock == 2: Rectangle {
-                        width: min(600px, root.width * 0.42);
+                        // Shares the width with the page (about 40% of the window at the usual
+                        // size, up to 600 px). A width computed from the window's would loop: the window's
+                        // minimum includes this panel.
+                        min-width: 320px;
+                        preferred-width: 0;
+                        max-width: 600px;
+                        horizontal-stretch: 2.2;
                         // Keep the details' own sizes from limiting the window.
                         min-height: 0;
                         max-height: 100000px;

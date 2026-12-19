@@ -399,7 +399,7 @@ export component LocationsPage inherits VerticalLayout {
     if Pages.loc-cards.length > 0: ScrollView {
         vertical-stretch: 1;
         max-height: 100000px;
-        viewport-height: grid.height;
+        content-height: grid.height;
         grid := Rectangle {
             width: parent.visible-width;
             height: ceil(Pages.loc-cards.length / root.cols) * 156px;
@@ -852,8 +852,8 @@ export component SearchPage2 inherits VerticalLayout {
     if Pages.search-tiles.length > 0: ScrollView {
         vertical-stretch: 1;
         max-height: 100000px;
-        viewport-height: grid.height;
-        viewport-y <=> Pages.search-scroll;
+        content-height: grid.height;
+        content-y <=> Pages.search-scroll;
         grid := TileGrid {
             // Without a y, a short list would be centred in the view.
             y: 0;
@@ -957,7 +957,7 @@ export component FavoritesPage2 inherits VerticalLayout {
         ScrollView {
             width: 250px;
             max-height: 100000px;
-            viewport-height: left.preferred-height;
+            content-height: left.preferred-height;
             left := VerticalLayout {
                 width: parent.visible-width;
                 spacing: 6px;
@@ -1090,7 +1090,7 @@ export component FavoritesPage2 inherits VerticalLayout {
                 vertical-stretch: Pages.fav-cards.length > 0 ? 1 : 0;
                 visible: Pages.fav-cards.length > 0;
                 max-height: 100000px;
-                viewport-height: ceil(Pages.fav-cards.length / root.cols) * 64px;
+                content-height: ceil(Pages.fav-cards.length / root.cols) * 64px;
                 for c[i] in Pages.fav-cards: Rectangle {
                     x: mod(i, root.cols) * cards.visible-width / root.cols;
                     y: floor(i / root.cols) * 64px;
@@ -1409,7 +1409,7 @@ export component MyAvatarsPage inherits VerticalLayout {
     if Pages.avatar-cards.length > 0 && !Pages.avatar-list: ScrollView {
         vertical-stretch: 1;
         max-height: 100000px;
-        viewport-height: ceil(Pages.avatar-cards.length / root.cols) * 150px;
+        content-height: ceil(Pages.avatar-cards.length / root.cols) * 150px;
         for c[i] in Pages.avatar-cards: Rectangle {
             x: mod(i, root.cols) * (root.width / root.cols);
             y: floor(i / root.cols) * 150px;
@@ -1652,7 +1652,7 @@ export component NotificationDetail inherits Rectangle {
                 max-height: 360px;
                 min-height: min(360px, msg.preferred-height);
                 preferred-height: msg.preferred-height;
-                viewport-height: msg.preferred-height;
+                content-height: msg.preferred-height;
                 msg := CopyText {
                     width: parent.visible-width;
                     text: Pages.note.message == "" ? "No message." : Pages.note.message;
