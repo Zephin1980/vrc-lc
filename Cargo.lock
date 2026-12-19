@@ -6017,7 +6017,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vrc-lc"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -6033,7 +6033,7 @@ dependencies = [
 
 [[package]]
 name = "vrc-lc-overlay"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "openvr_sys",
@@ -6046,7 +6046,7 @@ dependencies = [
 
 [[package]]
 name = "vrclc-core"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "discord-rich-presence",
