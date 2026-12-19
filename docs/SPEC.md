@@ -266,7 +266,8 @@ Your blocks and mutes: Date, Type (Block, Mute, Unmute chat…), Source, Target;
 
 ### UI-PAGE-NOTIFY-01 Notifications
 Toolbar: filter by type, search, refresh. Table: Date, Type pill (Invite, Request invite, Friend
-request, Group change, Group announcement…), User, Group, Photo (group icon), Message (invites:
+request, Group change, Group announcement…), User, Group, Photo (the notification's picture, else
+the group's icon, looked up once per group, else the sender's), Message (invites:
 flag + world · access (group)), Actions: reply, decline, delete. Paging.
 - Data: notifications endpoints (existing + group notifications — verify).
 - Read state is local (history `notifications.state`: new, read, done, removed): a Mark read /
@@ -504,7 +505,6 @@ changes the real group; picture upload types and the events list format are gues
 group-event reload (the 10-minute re-sync is the backstop).
 
 Known gaps against this spec (next round):
-- UI-PAGE-NOTIFY-01: no Photo column (group icons aren't in the notification data).
 - UI-OWN-01: icon, profile picture and banner need image uploads; not built.
 - Unverified against the real API (community docs only): the profile page endpoint
   (GET/PUT /profile/{id}; the format of `languages` is guessed from what VRChat sends),

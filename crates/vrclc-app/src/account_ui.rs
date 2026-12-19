@@ -113,6 +113,8 @@ pub(crate) struct UiState {
     pub(crate) world_briefs: HashMap<String, World>,
     /// Group names by `grp_…` ID, for group instances (`None`: VRChat wouldn't say).
     pub(crate) group_names: HashMap<String, Option<String>>,
+    /// Group icon addresses by ID, looked up with the names (Notifications' Photo column).
+    pub(crate) group_icons: HashMap<String, String>,
     /// Group search results.
     pub(crate) group_results: Vec<vrclc_core::api::Group>,
     pub(crate) moderations: Vec<vrclc_core::api::PlayerModeration>,
@@ -221,6 +223,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         world_sizes: HashMap::new(),
         world_briefs: HashMap::new(),
         group_names: HashMap::new(),
+        group_icons: HashMap::new(),
         group_results: Vec::new(),
         moderations: Vec::new(),
         user_cache: HashMap::new(),

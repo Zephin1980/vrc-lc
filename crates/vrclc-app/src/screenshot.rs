@@ -649,11 +649,11 @@ fn fill_pages(ui: &MainWindow) {
         1,
     ));
     g.set_notifications(view(
-        vec![col("Date", 120.0, false, true), col("Type", 120.0, false, true), col("User", 160.0, false, true), col("Group", 140.0, false, true), col("Message", 240.0, true, true), col("", 36.0, false, false), col("", 50.0, false, false), col("", 36.0, false, false)],
+        vec![col("Date", 120.0, false, true), col("Type", 120.0, false, true), col("User", 160.0, false, true), col("Group", 140.0, false, true), col("Photo", 44.0, false, false), col("Message", 240.0, true, true), col("", 36.0, false, false), col("", 50.0, false, false), col("", 36.0, false, false)],
         rows(vec![
-            vec![c(0, "11/29 00:26"), c(2, "Invite"), c(6, "Example Friend"), c(0, ""), c(0, "Sample World · Friends+"), icon(icons.get_check()), icon(icons.get_close()), icon(icons.get_trash())],
-            vec![c(0, "09/20 21:40"), c(2, "Group"), c(6, ""), c(0, "Example Club"), c(0, "Movie night this Friday at 8!"), c(0, ""), c(1, "Done"), icon(icons.get_trash())],
-            vec![c(0, "09/19 18:02"), c(2, "Group"), c(6, ""), c(0, "Example Club"), c(0, "Weekly update! The club world moved to a new instance. The Friday movie night starts an hour later this week, and new members should read the rules channel before joining any events. Thanks everyone for a great month!"), c(0, ""), c(0, ""), icon(icons.get_trash())],
+            vec![c(0, "11/29 00:26"), c(2, "Invite"), c(6, "Example Friend"), c(0, ""), face(140), c(0, "Sample World · Friends+"), icon(icons.get_check()), icon(icons.get_close()), icon(icons.get_trash())],
+            vec![c(0, "09/20 21:40"), c(2, "Group"), c(6, ""), c(0, "Example Club"), face(200), c(0, "Movie night this Friday at 8!"), c(0, ""), c(1, "Done"), icon(icons.get_trash())],
+            vec![c(0, "09/19 18:02"), c(2, "Group"), c(6, ""), c(0, "Example Club"), face(200), c(0, "Weekly update! The club world moved to a new instance. The Friday movie night starts an hour later this week, and new members should read the rules channel before joining any events. Thanks everyone for a great month!"), c(0, ""), c(0, ""), icon(icons.get_trash())],
         ]),
         3,
     ));

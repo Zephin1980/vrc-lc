@@ -94,11 +94,13 @@ pub struct TableLayout {
     pub order: Vec<usize>,
     /// Widths you dragged columns to, by column number.
     pub widths: std::collections::BTreeMap<String, f32>,
+    /// How many columns the table had when saved (0: saved before this was recorded).
+    pub columns: usize,
 }
 
 impl Default for TableLayout {
     fn default() -> Self {
-        Self { sort: -1, ascending: false, per_page: 20, order: Vec::new(), widths: Default::default() }
+        Self { sort: -1, ascending: false, per_page: 20, order: Vec::new(), widths: Default::default(), columns: 0 }
     }
 }
 

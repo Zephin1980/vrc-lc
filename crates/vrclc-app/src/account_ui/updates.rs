@@ -189,9 +189,13 @@ pub(super) fn apply_update(ui: &MainWindow, update: Update) {
             crate::details_ui::refresh(ui);
             crate::pages_ui::refresh_soon(ui);
         }
-        Update::GroupName { group_id, name } => {
-            with_state(|st| st.group_names.insert(group_id, name));
+        Update::GroupName { group_id, name, icon } => {
+            with_state(|st| {
+                st.group_icons.insert(group_id.clone(), icon);
+                st.group_names.insert(group_id, name);
+            });
             crate::details_ui::refresh(ui);
+            crate::pages_ui::refresh_soon(ui);
         }
         Update::GroupResults { query, groups } => {
             if !is_current_search(&query) {

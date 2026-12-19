@@ -85,8 +85,10 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
         }
         Command::LoadGroupName { group_id } => {
             tokio::spawn(async move {
-                let name = api.group(&group_id).await.ok().map(|g| g.name).filter(|n| !n.is_empty());
-                out.send(Update::GroupName { group_id, name });
+                let g = api.group(&group_id).await.ok();
+                let icon = g.as_ref().map(|g| g.icon_url.clone()).unwrap_or_default();
+                let name = g.map(|g| g.name).filter(|n| !n.is_empty());
+                out.send(Update::GroupName { group_id, name, icon });
             });
         }
         Command::LoadInstanceInfo { location } => {

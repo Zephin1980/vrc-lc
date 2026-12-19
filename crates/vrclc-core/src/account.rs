@@ -162,8 +162,8 @@ pub enum Update {
     UserTab { user_id: String, tab: UserTab, items: Result<Vec<TabItem>, String> },
     /// A world's details, for places that show a world without opening it.
     WorldBrief(Box<World>),
-    /// A group's name (`None`: VRChat wouldn't say).
-    GroupName { group_id: String, name: Option<String> },
+    /// A group's name (`None`: VRChat wouldn't say) and icon address ("" for none).
+    GroupName { group_id: String, name: Option<String>, icon: String },
     GroupResults { query: String, groups: Vec<crate::api::Group> },
     Moderations(Vec<crate::api::PlayerModeration>),
     UserBrief(Box<LimitedUser>),

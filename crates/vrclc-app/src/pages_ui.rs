@@ -69,17 +69,47 @@ struct TState {
     shown: Vec<usize>,
     /// The widths last shown, left to right, and which take spare width.
     shown_widths: Vec<(f32, bool)>,
+    /// How many columns the table has.
+    columns: usize,
 }
 
 impl Default for TState {
     fn default() -> Self {
-        Self { sort: 0, asc: false, page: 1, per_page: 20, order: Vec::new(), widths: HashMap::new(), shown: Vec::new(), shown_widths: Vec::new() }
+        Self { sort: 0, asc: false, page: 1, per_page: 20, order: Vec::new(), widths: HashMap::new(), shown: Vec::new(), shown_widths: Vec::new(), columns: 0 }
     }
 }
 
-/// A table's saved arrangement, or the defaults.
-fn load_table(name: &str, default_sort: i32) -> TState {
-    let saved = with_state(|st| st.settings.lock().unwrap().tables.get(name).cloned()).flatten();
+/// Columns added to a table since layouts were saved without a column count: (table,
+/// column count now, where the new column went). Old layouts shift over it.
+const ADDED_COLUMNS: &[(&str, usize, usize)] = &[("notifications", 10, 4)];
+
+/// Shifts a saved layout over a column added at `at`, so its numbers point at the same columns.
+fn make_room(l: &mut vrclc_core::settings::TableLayout, at: usize, count: usize) {
+    let shift = |i: usize| if i >= at { i + 1 } else { i };
+    l.order = l.order.iter().map(|&i| shift(i)).collect();
+    if !l.order.is_empty() {
+        // The new column goes where it is in the usual order: before the one now after it.
+        let pos = l.order.iter().position(|&i| i == at + 1).unwrap_or(l.order.len());
+        l.order.insert(pos, at);
+    }
+    l.widths = l.widths.iter().filter_map(|(k, v)| Some((shift(k.parse().ok()?).to_string(), *v))).collect();
+    if l.sort >= 0 {
+        l.sort = shift(l.sort as usize) as i32;
+    }
+    l.columns = count;
+}
+
+/// A table's saved arrangement for its `n` columns, or the defaults. Layouts saved before a
+/// column listed in `ADDED_COLUMNS` existed shift over it, so their widths and order still
+/// point at the right columns. (Friend List's bulk mode adds a column only while it's on,
+/// so a different count alone isn't a reason to drop a layout.)
+fn load_table(name: &str, default_sort: i32, n: usize) -> TState {
+    let mut saved = with_state(|st| st.settings.lock().unwrap().tables.get(name).cloned()).flatten();
+    if let Some(l) = saved.as_mut() {
+        if let Some(&(_, count, at)) = ADDED_COLUMNS.iter().find(|(t, count, _)| *t == name && *count == n && l.columns < *count) {
+            make_room(l, at, count);
+        }
+    }
     match saved {
         Some(l) => TState {
             sort: if l.sort >= 0 { l.sort } else { default_sort },
@@ -106,6 +136,7 @@ fn save_table(name: &str) {
                 per_page: t.per_page,
                 order: t.order.clone(),
                 widths: t.widths.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+                columns: t.columns,
             },
         );
         crate::shell_ui::save(&s);
@@ -335,10 +366,11 @@ fn page_buttons(page: usize, pages: usize) -> Vec<i32> {
 fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, default_sort: i32) {
     let known = with_p(|p| p.tables.contains_key(tname));
     if !known {
-        let loaded = load_table(tname, default_sort);
+        let loaded = load_table(tname, default_sort, cols.len());
         with_p(|p| p.tables.insert(tname.to_string(), loaded));
     }
     let mut st = with_p(|p| p.tables.get(tname).cloned()).unwrap_or_default();
+    st.columns = cols.len();
     // Button columns (no title, narrow) stay pinned at the right edge, always in view;
     // the rest can be moved, resized, shrunk and scrolled sideways.
     let first_pinned = cols.iter().rposition(|c| !is_button_column(c)).map_or(0, |i| i + 1);
@@ -1025,7 +1057,7 @@ fn cell_clicked(ui: &MainWindow, table: &str, c: i32, p: Payload) {
                 send(Command::Unmoderate { user_id, kind })
             });
         }
-        ("notifications", Payload::Notification(id)) => notification_action(ui, &id, c),
+        ("notifications", Payload::Notification(id)) => notification_action(ui, &id, notification_column(c)),
         ("group-members" | "group-bans", Payload::Person { id, name }) => group_cell(ui, table, c, id, name),
         (_, p) => open_payload(ui, p),
     }
@@ -1039,6 +1071,22 @@ fn cell_clicked(ui: &MainWindow, table: &str, c: i32, p: Payload) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn old_layouts_make_room_for_a_new_column() {
+        let mut l = vrclc_core::settings::TableLayout {
+            sort: 4,
+            order: vec![1, 0, 4, 2, 3, 5, 6, 7, 8],
+            widths: [("4".to_string(), 300.0), ("2".to_string(), 90.0)].into_iter().collect(),
+            ..Default::default()
+        };
+        super::make_room(&mut l, 4, 10);
+        assert_eq!(l.sort, 5, "still sorted by Message");
+        assert_eq!(l.order, vec![1, 0, 4, 5, 2, 3, 6, 7, 8, 9], "Photo sits just before Message");
+        assert_eq!(l.widths.get("5"), Some(&300.0));
+        assert_eq!(l.widths.get("2"), Some(&90.0));
+        assert_eq!(l.columns, 10);
+    }
+
     use super::*;
 
     #[test]

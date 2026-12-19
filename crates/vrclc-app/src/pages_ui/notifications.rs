@@ -7,6 +7,8 @@ pub(super) fn notifications(ui: &MainWindow) {
     let q = query("notifications");
     let icons = ui.global::<Icons>();
     let (accept, decline, trash, eye, mail) = (icons.get_check(), icons.get_close(), icons.get_trash(), icons.get_eye(), icons.get_mail());
+    let mut wanted = Vec::new();
+    let mut groups_wanted = Vec::new();
     let rows = with_state(|st| {
         let list = logged("notifications", st.history.as_ref().map(|h| h.notifications(2000)));
         list.into_iter()
@@ -33,18 +35,34 @@ pub(super) fn notifications(ui: &MainWindow) {
                 if (filter != 0 && filter != idx) || !matches(&q, &[&n_.sender, &message, &group]) {
                     return None;
                 }
+                // The notification's own picture, else its group's icon, else the sender's.
+                let photo_url = match n_.details.get("imageUrl").and_then(|v| v.as_str()).filter(|u| !u.is_empty()) {
+                    Some(u) => u.to_string(),
+                    None => match full.group() {
+                        Some((gid, _)) => match st.group_icons.get(&gid) {
+                            Some(icon) => icon.clone(),
+                            None => {
+                                groups_wanted.push(gid);
+                                String::new()
+                            }
+                        },
+                        None => person_info(st, &n_.sender_id).map(|u| u.icon_url().to_string()).unwrap_or_default(),
+                    },
+                };
+                let photo = picture(st, &photo_url, ICON_PX, &mut wanted);
                 let done = n_.state == "done";
                 let read = n_.state == "read";
                 let can_answer = !done && (matches!(n_.kind.as_str(), "invite" | "requestInvite" | "friendRequest") || offers("accept"));
                 let can_decline = !done && (!full.is_v2() || offers("decline"));
                 Some(Row {
                     // One line in the table; the whole message is in the details window.
-                    keys: vec![time_key(n_.time), t(label), t(&n_.sender), t(&group), t(&message), n(0), n(0), n(0), n(0)],
+                    keys: vec![time_key(n_.time), t(label), t(&n_.sender), t(&group), n(0), t(&message), n(0), n(0), n(0), n(0)],
                     cells: vec![
                         text(fmt_dt(n_.time)),
                         pill(label),
                         name(n_.sender.clone()),
                         name(group),
+                        pic(photo),
                         text(one_line(&message)),
                         if can_answer { button(accept.clone(), "Accept / reply") } else { text("") },
                         if can_decline { button(decline.clone(), "Decline") } else { text("") },
@@ -68,10 +86,29 @@ pub(super) fn notifications(ui: &MainWindow) {
     show_table(
         ui,
         "notifications",
-        &[col("Date", 120.0, true), col("Type", 120.0, true), col("User", 160.0, true), col("Group", 140.0, true), stretch("Message", 240.0, true), col("", 30.0, false), col("", 30.0, false), col("", 40.0, false), col("", 30.0, false)],
+        &[col("Date", 120.0, true), col("Type", 120.0, true), col("User", 160.0, true), col("Group", 140.0, true), col("Photo", 44.0, false), stretch("Message", 240.0, true), col("", 30.0, false), col("", 30.0, false), col("", 40.0, false), col("", 30.0, false)],
         rows,
         0,
-    );    show_note(ui);
+    );
+    show_note(ui);
+    finish(wanted);
+    // Group icons: one lookup per group, ever.
+    for group_id in groups_wanted {
+        if GROUP_ICONS_ASKED.with(|a| a.borrow_mut().insert(group_id.clone())) {
+            send(Command::LoadGroupName { group_id });
+        }
+    }
+}
+
+thread_local! {
+    static GROUP_ICONS_ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// The Notifications table's columns as actions (`notification_action` numbers them as
+/// they were before the Photo column: Date, Type, User, Group, Message, accept, decline,
+/// read, delete).
+pub(super) fn notification_column(c: i32) -> i32 {
+    if c >= 5 { c - 1 } else { c }
 }
 
 /// Line breaks and runs of spaces as single spaces, so a table row stays one line.
