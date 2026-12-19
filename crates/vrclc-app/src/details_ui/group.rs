@@ -21,8 +21,8 @@ pub(super) fn membership_button(status: &str, member: bool, owner: bool, join_st
 }
 
 /// The group's view plus its member and ban rows (turned into lists by the caller).
-pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Vec<crate::lists::Item>, Vec<crate::lists::Item>) {
-    let Some(d) = &st.group else { return (GroupView::default(), Vec::new(), Vec::new()) };
+pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
+    let Some(d) = &st.group else { return GroupView::default() };
     let g = &d.group;
     let mine = st.my_groups.iter().find(|m| m.group_id == g.id);
     let banner_url = if g.banner_url.is_empty() { mine.map(|m| m.banner_url.clone()).unwrap_or_default() } else { g.banner_url.clone() };
@@ -100,16 +100,6 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Ve
     let photo_rows = d.photos.len().min(60).div_ceil(3) as i32;
     let announcement = d.announcement.as_ref().map(|a| if a.title.is_empty() { a.text.clone() } else { format!("{}\n\n{}", a.title, a.text) }).unwrap_or_default();
     let links: Vec<SharedString> = g.links.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim().into()).collect();
-    let mut bans = member_items(d.bans.as_deref().unwrap_or_default(), "Banned");
-    for b in &mut bans {
-        b.row.action = "Unban".into();
-    }
-    let mut member_rows = member_items(&d.members, "Joined");
-    if crate::group_admin_ui::can_manage_members(st) {
-        for m in &mut member_rows {
-            m.row.action = "Manage".into();
-        }
-    }
     let is_owner = st.me.as_ref().is_some_and(|m| m.id == g.owner_id);
     let status = d.json.get("membershipStatus").and_then(|x| x.as_str()).unwrap_or("");
     let (join_label, join_action) = membership_button(status, mine.is_some(), is_owner, &g.join_state);
@@ -125,8 +115,6 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Ve
         posts: ModelRc::new(VecModel::from(posts)),
         more_members: st.more_members,
         can_moderate: d.bans.is_some(),
-        members: Default::default(),
-        bans: Default::default(),
         has_banner: banner.is_some(),
         banner: banner.unwrap_or_default(),
         has_icon: icon.is_some(),
@@ -147,5 +135,5 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Ve
         photo_rows,
         json: ModelRc::new(VecModel::from(if tab == JSON { json_rows(Some(&d.json).filter(|j| !j.is_null())) } else { Vec::new() })),
     };
-    (view, member_rows, bans)
+    view
 }

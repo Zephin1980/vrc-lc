@@ -3,17 +3,15 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, Toolbar } from "kit.slint";
-import { Hint, RichList, RichRow } from "common.slint";
+import { DataTable, Pages } from "pages.slint";
 
 export component GroupsPage inherits VerticalLayout {
     in property <bool> signed-in;
-    in property <[RichRow]> groups;
     callback refresh();
-    callback group-clicked(int);
     spacing: 8px;
     Toolbar {
         Text {
-            text: root.signed-in ? "Groups you belong to (" + root.groups.length + ")" : "Sign in to see your groups.";
+            text: root.signed-in ? "Groups you belong to (" + Pages.mygroups.total + ")" : "Sign in to see your groups.";
             color: Theme.text;
             font-size: 14px;
             font-weight: 600;
@@ -28,11 +26,9 @@ export component GroupsPage inherits VerticalLayout {
             }
         }
     }
-    RichList {
+    DataTable {
         vertical-stretch: 1;
-        rows: root.groups;
-        clicked(i) => {
-            root.group-clicked(i);
-        }
+        name: "mygroups";
+        view: Pages.mygroups;
     }
 }

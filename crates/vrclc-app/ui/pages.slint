@@ -6,7 +6,7 @@ import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Check, Clip, CopyText, EmptyState, Icon, IconButton, InfoLine, KButton, Pager, Pill, SectionTitle, Segmented, Select, Switch, Table, TableColumn, TableRow, TextField, Toolbar, Tooltip } from "kit.slint";
 import { Chip, InfoPair, Tile } from "common.slint";
-import { TileGrid } from "detail.slint";
+import { TileGrid } from "tile_grid.slint";
 
 // One table and its paging.
 export struct TableView {
@@ -121,6 +121,10 @@ export global Pages {
     in-out property <TableView> friendlist;
     in-out property <TableView> moderation;
     in-out property <TableView> notifications;
+    // Your groups (Groups page), and the open group's members and bans.
+    in-out property <TableView> mygroups;
+    in-out property <TableView> group-members;
+    in-out property <TableView> group-bans;
     callback table-sort(string, int);
     callback table-go(string, int);
     callback table-per-page(string, int);

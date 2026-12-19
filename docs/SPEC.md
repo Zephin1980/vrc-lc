@@ -170,8 +170,8 @@ Quick search box (Ctrl+K: people, worlds, groups you know, opens details), refre
 notifications bell (with unread count), settings.
 
 ### UI-PANEL-02 Tabs
-"Friends (online/total)" and "Groups (count)". Groups tab lists your groups (icon, name,
-member count, online count), opens group details.
+"Friends (online/total)" and "Groups (count)". Groups tab lists your groups in rows like
+friends (icon, name, code and member count, "on your profile"), opens group details.
 
 ### UI-PANEL-03 Friends sections
 Collapsible sections, counts in parentheses after the name, e.g. "Join Me (2)"; favorite groups
@@ -321,7 +321,8 @@ Toolbar: grid/list toggle, filter, search, settings, refresh. Grid: picture, nam
 (PC / Android / iOS); the avatar you're wearing is highlighted. Click opens avatar details.
 
 ### UI-PAGE-GROUPS-01 Groups and UI-PAGE-SHOTS-01 Screenshots
-Keep today's features in the new style (cards, picture lists, tables).
+Keep today's features in the new style (cards, tables). Groups page: your groups as a table
+(icon, name, code, members, on profile), sortable, opening group details.
 
 ## 6. Details views
 
@@ -382,6 +383,9 @@ Card: banner, round icon, crown + name, owner, language, pills (Public/Private, 
 Invite, Joined), "…". Info: short code, members, online members, created. Local stats: last
 visited, join count. Member info: visibility, joined at, roles. Tabs: Info (description,
 announcement, rules), Posts, Events, Members, Photos, JSON. Existing moderation features stay.
+Members and the ban list are tables like Friend List (avatar, name, joined or banned date;
+sortable, paged), with a pinned button for Manage member and Unban; clicking a person opens them
+with a way back to the group.
 A membership button under the pills, styled like Add friend on a person's page, follows your
 status and the group's join setting: Join group (open), Request to join (request), Accept invite
 (invited), Cancel request (requested), Leave group (member; asks first). None for owners, banned

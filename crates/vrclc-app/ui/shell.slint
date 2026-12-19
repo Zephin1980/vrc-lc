@@ -5,7 +5,7 @@ import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Clip, CopyText, Icon, IconButton, Switch, TextField, Tooltip } from "kit.slint";
 import { StatusEditor } from "status.slint";
-import { Avatar, FriendRow, StatusDot, NoticeRow, RichRow, RichList } from "common.slint";
+import { Avatar, FriendRow, StatusDot, NoticeRow } from "common.slint";
 
 // ------------------------------------------------------------------ left menu
 
@@ -426,7 +426,7 @@ component FriendLine inherits Rectangle {
                 }
             }
             if root.f.place != "": MenuItem {
-                title: "Copy location";
+                title: root.f.key == "group" ? "Copy details" : "Copy location";
                 activated => {
                     Clip.copy(root.f.place);
                 }
@@ -471,6 +471,8 @@ component FriendLine inherits Rectangle {
                 has-icon: root.f.has-icon;
                 initial: root.f.initial;
                 status: root.f.status;
+                // Groups have no status.
+                dot: root.f.key != "group";
             }
         }
         VerticalLayout {
@@ -540,7 +542,7 @@ component FriendLine inherits Rectangle {
 export component RightPanel inherits Rectangle {
     in property <[FriendRow]> friends;
     in property <string> friends-tab-title: "Friends";
-    in property <[RichRow]> groups;
+    in property <[FriendRow]> groups;
     in property <string> groups-tab-title: "Groups";
     in property <int> unread;
     // The bell's list: notifications you haven't read, answered or deleted.
@@ -714,11 +716,13 @@ export component RightPanel inherits Rectangle {
                 }
             }
         }
-        if root.tab == 1: RichList {
+        if root.tab == 1: ListView {
             vertical-stretch: 1;
-            rows: root.groups;
-            clicked(i) => {
-                root.group-clicked(i);
+            for f in root.groups: FriendLine {
+                f: f;
+                clicked => {
+                    root.group-clicked(f.index);
+                }
             }
         }
     }

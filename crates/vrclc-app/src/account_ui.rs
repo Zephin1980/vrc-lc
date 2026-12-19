@@ -14,7 +14,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
 use vrclc_core::account::{self, AccountConfig, Command, FavoritesView, FriendView, GroupDetail, Update};
 use vrclc_core::api::{
-    Avatar, CurrentUser, FavoriteKind, GroupMember, LimitedUser, LimitedWorld, MessageKind, MyGroup, SavedMessage, Status,
+    Avatar, CurrentUser, FavoriteKind, LimitedUser, LimitedWorld, MessageKind, MyGroup, SavedMessage, Status,
     TwoFactorMethod, World,
 };
 use vrclc_core::friends::{Friend, FriendChange, Presence};
@@ -27,8 +27,8 @@ use vrclc_core::secrets::SecretStore;
 use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
-use crate::lists::{self, ICON_PX, Item, Lists, Target, picture_key};
-use crate::{Details, MyStatus, FriendRow, MainWindow, MessageRow, NoticeRow, RichRow};
+use crate::picture_cache::{self as lists, ICON_PX, picture_key};
+use crate::{Details, MyStatus, FriendRow, MainWindow, MessageRow, NoticeRow};
 
 mod friends_panel;
 mod notices;
@@ -40,7 +40,7 @@ use notices::*;
 use pictures::*;
 use updates::*;
 use words::*;
-pub(crate) use friends_panel::{friends_for_alerts, set_my_world, show_friends};
+pub(crate) use friends_panel::{show_my_groups, friends_for_alerts, set_my_world, show_friends};
 pub(crate) use notices::{show_notices};
 pub(crate) use pictures::{round_icon};
 pub(crate) use words::{duration_words, language_name, performance_words, place_text, platform_words, short_date, thousands};
@@ -96,8 +96,6 @@ pub(crate) struct UiState {
     pub(crate) friend_rows: Rc<VecModel<FriendRow>>,
     /// Which friend rows show which icon URL.
     pub(crate) icon_rows: HashMap<String, Vec<usize>>,
-    /// The picture lists on the Search, Favorites, Avatars and Groups tabs.
-    pub(crate) lists: Lists,
     /// The avatar the details popup shows.
     pub(crate) avatar: Option<Avatar>,
     /// The picture the viewer is showing (or waiting for), at full size.
@@ -215,7 +213,6 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         search_query: String::new(),
         friend_rows: Rc::new(VecModel::default()),
         icon_rows: HashMap::new(),
-        lists: Lists::default(),
         viewer_url: None,
         avatar: None,
         json: HashMap::new(),
@@ -380,15 +377,6 @@ fn connect_callbacks(ui: &MainWindow) {
         });
         show_friends(&ui);
     });
-    let weak = ui.as_weak();
-    ui.on_list_clicked(move |list, row| {
-        let Some(ui) = weak.upgrade() else { return };
-        match with_state(|st| st.lists.target(&list, row.max(0) as usize)).flatten() {
-            Some(Target::Person { id, name }) => crate::details_ui::open(&ui, crate::details_ui::Nav::Person { id, name }, false),
-            Some(Target::Group(i)) => ui.invoke_group_clicked(i as i32),
-            _ => {}
-        }
-    });
 
     ui.on_refresh_favorites(|| send(Command::LoadFavorites));
     ui.on_refresh_avatars(|| {
@@ -506,39 +494,13 @@ pub(crate) fn picked_group(favs: &FavoritesView, kind: FavoriteKind, index: i32)
 
 
 
-/// Sets a picture list and asks for the pictures it's missing.
-pub(crate) fn set_list(name: &'static str, items: Vec<Item>) -> ModelRc<RichRow> {
-    let (model, wanted) = with_state(|st| st.lists.set(name, items, &st.pictures)).unwrap_or_default();
-    if !wanted.is_empty() {
-        send(Command::LoadPictures { requests: wanted, urgent: false });
-    }
-    model
-}
-
-pub(crate) fn person_item(id: &str, name: &str, detail: String, status: &str, picture_url: &str) -> Item {
-    Item {
-        row: RichRow { title: name.into(), detail: detail.into(), round: true, status: status.into(), initial: lists::initial(name), ..Default::default() },
-        target: Target::Person { id: id.to_string(), name: name.to_string() },
-        picture_url: picture_url.to_string(),
-    }
-}
 
 
 
 
 
 
-pub(crate) fn member_items(list: &[GroupMember], what: &str) -> Vec<Item> {
-    list.iter()
-        .map(|m| {
-            let detail = match short_date(&m.since) {
-                Some(d) => format!("{what} {d}"),
-                None => String::new(),
-            };
-            person_item(&m.user_id, &m.display_name, detail, "", &m.picture_url)
-        })
-        .collect()
-}
+
 
 
 fn group_name(favs: &FavoritesView, tag: &str) -> String {

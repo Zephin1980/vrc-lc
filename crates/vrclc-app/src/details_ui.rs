@@ -13,10 +13,10 @@ use vrclc_core::images::PictureRequest;
 use vrclc_core::{History, Location};
 
 use crate::account_ui::{
-    ProfileSubject, UiState, duration_words, fav_choices, joinable_location, language_name, member_items, open_in_browser, picked_group,
-    picked_slot, platform_words, send, set_list, short_date, thousands, toast, with_state,
+    ProfileSubject, UiState, duration_words, fav_choices, joinable_location, language_name, open_in_browser, picked_group,
+    picked_slot, platform_words, send, short_date, thousands, toast, with_state,
 };
-use crate::lists::{ICON_PX, PICTURE_PX, THUMB_PX, initial, picture_key};
+use crate::picture_cache::{ICON_PX, PICTURE_PX, THUMB_PX, initial, picture_key};
 use crate::{AvatarView, Chip, Clip, Details, GroupView, InfoPair, InstanceRow, JsonRow, MainWindow, ProfileView, ResultRow, SocialLink, Tile, WorldView};
 
 mod avatar;
@@ -694,16 +694,6 @@ pub fn connect(ui: &MainWindow) {
             _ => toast(&ui, "Enter one user ID, like usr_1234abcd-…"),
         }
     });
-    d.on_group_unban(|i| {
-        let target = with_state(|st| {
-            let g = st.group.as_ref()?;
-            Some((g.group.id.clone(), g.bans.as_ref()?.get(i.max(0) as usize)?.user_id.clone()))
-        })
-        .flatten();
-        if let Some((group_id, user_id)) = target {
-            send(Command::UnbanFromGroup { group_id, user_id });
-        }
-    });
     d.on_group_import_bans(|text| {
         let ids = user_ids_in(&text);
         if let Some(Some(group_id)) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())) {
@@ -713,14 +703,6 @@ pub fn connect(ui: &MainWindow) {
         }
     });
     d.on_count_ids(|text| user_ids_in(&text).len() as i32);
-    let weak = ui.as_weak();
-    d.on_group_member(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        let m = with_state(|st| st.group.as_ref()?.members.get(i.max(0) as usize).map(|m| (m.user_id.clone(), m.display_name.clone()))).flatten();
-        if let Some((id, name)) = m {
-            open(&ui, Nav::Person { id, name }, true);
-        }
-    });
     // Avatars
     d.on_use_avatar(|| {
         if let Some(Some(id)) = with_state(|st| st.avatar.as_ref().map(|a| a.id.clone())) {
@@ -975,12 +957,9 @@ pub fn refresh(ui: &MainWindow) {
             g.set_world(view);
         }
         Nav::Group { .. } => {
-            // The member lists go through set_list, which needs the state itself, so they
-            // are filled in after the state is let go.
-            if let Some((mut view, members, bans)) = with_state(|st| group_view(st, &mut wanted)) {
-                view.members = set_list("group-members", members);
-                view.bans = set_list("group-bans", bans);
+            if let Some(view) = with_state(|st| group_view(st, &mut wanted)) {
                 g.set_group(view);
+                crate::pages_ui::group_tables(ui);
                 crate::group_admin_ui::refresh(ui);
             } else {
                 g.set_group(GroupView::default());

@@ -20,7 +20,6 @@ pub(super) fn show_picture(ui: &MainWindow, result: PictureResult) {
     let key = picture_key(&url, size);
     let shown_in = with_state(|st| {
         st.pictures.insert(key.clone(), image.clone());
-        st.lists.picture_arrived(&key, &image);
         if size == ICON_PX {
             for &i in st.icon_rows.get(&url).into_iter().flatten() {
                 if let Some(mut row) = st.friend_rows.row_data(i) {
@@ -30,10 +29,15 @@ pub(super) fn show_picture(ui: &MainWindow, result: PictureResult) {
                 }
             }
         }
-        st.profile.is_some() || st.world.is_some() || st.avatar.is_some() || st.group.is_some()
+        let in_groups = size == ICON_PX && st.my_groups.iter().any(|g| g.icon_url == url);
+        (st.profile.is_some() || st.world.is_some() || st.avatar.is_some() || st.group.is_some(), in_groups)
     });
-    if shown_in == Some(true) {
+    let Some((in_details, in_groups)) = shown_in else { return };
+    if in_details {
         crate::details_ui::refresh_soon(ui);
+    }
+    if in_groups {
+        show_my_groups(ui);
     }
 }
 

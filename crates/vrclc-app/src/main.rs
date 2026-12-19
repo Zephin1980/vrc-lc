@@ -17,7 +17,6 @@ mod account_ui;
 mod details_ui;
 mod group_admin_ui;
 mod pages_ui;
-mod lists;
 mod picture_cache;
 mod screenshot;
 mod tray;

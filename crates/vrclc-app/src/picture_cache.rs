@@ -5,6 +5,21 @@ use std::collections::{HashMap, VecDeque};
 
 /// About 96 MB of decoded pixels: every friend's icon (96 px, ~37 KB each) plus a good
 /// number of thumbnails (~260 KB) and banners (up to ~1.6 MB).
+/// Picture sizes: round icons for people and groups, wide thumbnails, big pictures.
+pub const ICON_PX: u32 = 96;
+pub const THUMB_PX: u32 = 256;
+pub const PICTURE_PX: u32 = 640;
+
+/// A picture's cache key: its size and address.
+pub fn picture_key(url: &str, size: u32) -> String {
+    format!("{size}:{url}")
+}
+
+/// The first letter of a name, for a picture that hasn't arrived.
+pub fn initial(name: &str) -> slint::SharedString {
+    name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into()
+}
+
 const BUDGET_BYTES: usize = 96 * 1024 * 1024;
 
 #[derive(Default)]

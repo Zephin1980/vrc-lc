@@ -61,7 +61,6 @@ export component MainWindow inherits Window {
     // Instance tab
 
     // Any picture list: a row clicked, its button pressed, a section folded.
-    callback list-clicked(string, int);
     callback list-action(string, int);
 
     // Friends tab
@@ -91,7 +90,7 @@ export component MainWindow inherits Window {
     callback refresh-avatars();
 
     // Groups tab
-    in property <[RichRow]> my-groups;
+    in property <[FriendRow]> my-groups;
     callback refresh-groups();
     callback group-clicked(int);
 
@@ -371,12 +370,8 @@ export component MainWindow inherits Window {
                                 padding: 12px;
                                 GroupsPage {
                                     signed-in: root.account-state == 2;
-                                    groups: root.my-groups;
                                     refresh => {
                                         root.refresh-groups();
-                                    }
-                                    group-clicked(i) => {
-                                        root.group-clicked(i);
                                     }
                                 }
                             }

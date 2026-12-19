@@ -16,13 +16,14 @@ use vrclc_core::local_data::{LocalFavorite, StoredNotification, WornAvatar};
 
 use crate::account_ui::{UiState, duration_words, fav_group_title, fav_groups, place_text, send, toast, with_state};
 use crate::details_ui::{Nav, ask, open};
-use crate::lists::{ICON_PX, PICTURE_PX, THUMB_PX, initial, picture_key};
+use crate::picture_cache::{ICON_PX, PICTURE_PX, THUMB_PX, initial, picture_key};
 use crate::{GameLine, GroupCard, Icons, LocationCard, MainWindow, Pages, PictureCard, TableCell, TableColumn, TableRow, TableView, Tile};
 
 const PER_PAGE: [usize; 4] = [10, 20, 50, 100];
 
 mod activity;
 mod favorites;
+mod groups;
 mod my_avatars;
 mod notifications;
 mod players;
@@ -31,6 +32,8 @@ mod social;
 
 use activity::*;
 use favorites::*;
+use groups::*;
+pub(crate) use groups::group_tables;
 use my_avatars::*;
 use notifications::*;
 pub(crate) use notifications::{mark_all_notifications_read, notification_action};
@@ -142,6 +145,8 @@ struct PState {
     tables: HashMap<String, TState>,
     /// What each visible row stands for, per table.
     payloads: HashMap<String, Vec<Payload>>,
+    /// The group the members and bans tables were last built for.
+    group_tables_for: String,
     queries: HashMap<String, String>,
     favorites_only: HashSet<String>,
     ranges: HashMap<String, (NaiveDate, NaiveDate)>,
@@ -390,6 +395,9 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
         "friendlist" => g.set_friendlist(view),
         "moderation" => g.set_moderation(view),
         "notifications" => g.set_notifications(view),
+        "mygroups" => g.set_mygroups(view),
+        "group-members" => g.set_group_members(view),
+        "group-bans" => g.set_group_bans(view),
         _ => {}
     }
 }
@@ -472,12 +480,22 @@ pub fn refresh(ui: &MainWindow) {
         "social-mod" => moderation(ui),
         "notifications" => notifications(ui),
         "my-avatars" => my_avatars(ui),
+        "groups" => my_groups(ui),
         _ => {}
     }
     // Pages are rebuilt from the history database; note any that get slow as it grows.
     let took = started.elapsed();
     if took > std::time::Duration::from_millis(50) {
         vrclc_core::applog::info(&format!("slow page: {page} took {} ms to rebuild", took.as_millis()));
+    }
+}
+
+/// Rebuilds the page a table is on: the group tables live in the details view.
+fn refresh_table(ui: &MainWindow, table: &str) {
+    if table.starts_with("group-") {
+        group_tables(ui);
+    } else {
+        refresh(ui);
     }
 }
 
@@ -603,7 +621,7 @@ pub fn start(ui: &MainWindow) {
         });
         save_table(&table);
         if let Some(ui) = weak.upgrade() {
-            refresh(&ui);
+            refresh_table(&ui, &table);
         }
     });
     // Column layout: resize and move (item 5), remembered per table.
@@ -620,7 +638,7 @@ pub fn start(ui: &MainWindow) {
         });
         save_table(&table);
         if let Some(ui) = weak.upgrade() {
-            refresh(&ui);
+            refresh_table(&ui, &table);
         }
     });
     let weak = ui.as_weak();
@@ -644,7 +662,7 @@ pub fn start(ui: &MainWindow) {
         if moved {
             save_table(&table);
             if let Some(ui) = weak.upgrade() {
-                refresh(&ui);
+                refresh_table(&ui, &table);
             }
         }
     });
@@ -652,7 +670,7 @@ pub fn start(ui: &MainWindow) {
     g.on_table_go(move |table, page| {
         with_p(|p| p.tables.entry(table.to_string()).or_default().page = page.max(1) as usize);
         if let Some(ui) = weak.upgrade() {
-            refresh(&ui);
+            refresh_table(&ui, &table);
         }
     });
     let weak = ui.as_weak();
@@ -664,7 +682,7 @@ pub fn start(ui: &MainWindow) {
         });
         save_table(&table);
         if let Some(ui) = weak.upgrade() {
-            refresh(&ui);
+            refresh_table(&ui, &table);
         }
     });
     let weak = ui.as_weak();
@@ -677,6 +695,12 @@ pub fn start(ui: &MainWindow) {
             return;
         }
         if table == "friendlog" {
+            return;
+        }
+        if table == "group-members" || table == "group-bans" {
+            if let Some(Payload::Person { id, name }) = payload(&table, row) {
+                open(&ui, Nav::Person { id, name }, true);
+            }
             return;
         }
         if let Some(p) = payload(&table, row) {
@@ -942,6 +966,7 @@ fn cell_clicked(ui: &MainWindow, table: &str, c: i32, p: Payload) {
             });
         }
         ("notifications", Payload::Notification(id)) => notification_action(ui, &id, c),
+        ("group-members" | "group-bans", Payload::Person { id, name }) => group_cell(ui, table, c, id, name),
         (_, p) => open_payload(ui, p),
     }
 }

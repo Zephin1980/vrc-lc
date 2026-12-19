@@ -309,11 +309,9 @@ export struct GroupView {
     join-label: string,
     join-action: int,
     posts: [ResultRow],
-    members: [RichRow],
     more-members: bool,
     // False when you can't see the ban list (no moderation rights).
     can-moderate: bool,
-    bans: [RichRow],
     banner: image,
     has-banner: bool,
     icon: image,
@@ -420,118 +418,6 @@ export component Hint inherits Text {
     wrap: word-wrap;
     opacity: 0.7;
     font-size: 12px;
-}
-
-// A list of RichRows. Clicking a row opens it; headers fold their section.
-export component RichList inherits ListView {
-    in property <[RichRow]> rows;
-    callback clicked(int);
-    callback action(int);
-    callback toggle(string);
-    for r[i] in root.rows: TouchArea {
-        height: r.header ? 30px : line.preferred-height;
-        clicked => {
-            if r.header {
-                root.toggle(r.key);
-            } else {
-                root.clicked(i);
-            }
-        }
-        Rectangle {
-            background: parent.has-hover ? #8882 : transparent;
-            border-radius: 4px;
-        }
-        // Right-click: copy the title or the line under it (UI-SHELL-COPY-01).
-        if !r.header: ContextMenuArea {
-            Menu {
-                MenuItem {
-                    title: "Copy";
-                    activated => {
-                        Clip.copy(r.title);
-                    }
-                }
-                if r.detail != "": MenuItem {
-                    title: "Copy details";
-                    activated => {
-                        Clip.copy(r.detail);
-                    }
-                }
-            }
-        }
-        if r.header: HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            spacing: 6px;
-            Text {
-                text: r.collapsed ? "▸" : "▾";
-                vertical-alignment: center;
-                width: 12px;
-            }
-            Text {
-                text: r.title;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            Text {
-                text: r.count;
-                opacity: 0.7;
-                vertical-alignment: center;
-            }
-        }
-        line := HorizontalLayout {
-            visible: !r.header;
-            padding: 5px;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                if r.round: Avatar {
-                    icon: r.picture;
-                    has-icon: r.has-picture;
-                    initial: r.initial;
-                    status: r.status;
-                    dot: r.status != "";
-                }
-                if !r.round: Rectangle {
-                    width: 72px;
-                    height: 54px;
-                    border-radius: 4px;
-                    background: #8883;
-                    if r.has-picture: Image {
-                        source: r.picture;
-                        width: parent.width;
-                        height: parent.height;
-                        image-fit: cover;
-                    }
-                }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                Text {
-                    text: r.title;
-                    font-weight: 600;
-                    overflow: elide;
-                }
-                Text {
-                    text: r.detail;
-                    font-size: 12px;
-                    opacity: 0.7;
-                    overflow: elide;
-                }
-            }
-            if r.action != "": VerticalLayout {
-                alignment: center;
-                Button {
-                    text: r.action;
-                    clicked => {
-                        root.action(i);
-                    }
-                }
-            }
-        }
-    }
 }
 
 // Pick the favorite group for something, or "Not a favorite".

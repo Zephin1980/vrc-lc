@@ -151,3 +151,39 @@ pub(crate) fn friends_for_alerts() -> Option<(String, std::collections::HashSet<
     })
     .flatten()
 }
+
+/// The Groups tab of the right panel: your groups, drawn like friends (UI-DET-GROUP-01).
+pub(crate) fn show_my_groups(ui: &MainWindow) {
+    let mut wanted = Vec::new();
+    let rows: Vec<FriendRow> = with_state(|st| {
+        st.my_groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                let mut place = format!("{}.{} · {} members", g.short_code, g.discriminator, thousands(g.member_count as u64));
+                if g.is_representing {
+                    place.push_str(" · on your profile");
+                }
+                let icon = if g.icon_url.is_empty() { None } else { st.pictures.get(&picture_key(&g.icon_url, ICON_PX)).cloned() };
+                if icon.is_none() && !g.icon_url.is_empty() {
+                    wanted.push(PictureRequest { url: g.icon_url.clone(), size: ICON_PX });
+                }
+                FriendRow {
+                    index: i as i32,
+                    key: "group".into(),
+                    name: g.name.clone().into(),
+                    initial: lists::initial(&g.name),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    place: place.into(),
+                    ..Default::default()
+                }
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+    ui.set_my_groups(ModelRc::new(VecModel::from(rows)));
+    if !wanted.is_empty() {
+        send(Command::LoadPictures { requests: wanted, urgent: false });
+    }
+}

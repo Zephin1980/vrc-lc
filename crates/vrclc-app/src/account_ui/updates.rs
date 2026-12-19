@@ -13,6 +13,7 @@ pub(super) fn apply(ui: &MainWindow, update: Update) {
             | Update::Notifications(_)
             | Update::Notification(_)
             | Update::MyAvatars(_)
+            | Update::MyGroups(_)
             | Update::SearchResults { .. }
             | Update::Me(_)
             | Update::Picture(_)
@@ -251,24 +252,9 @@ pub(super) fn apply_update(ui: &MainWindow, update: Update) {
             });
         }
         Update::MyGroups(list) => {
-            let items: Vec<Item> = list
-                .iter()
-                .enumerate()
-                .map(|(i, g)| {
-                    let mut detail = format!("{}.{} · {} members", g.short_code, g.discriminator, thousands(g.member_count as u64));
-                    if g.is_representing {
-                        detail.push_str(" · on your profile");
-                    }
-                    Item {
-                        row: RichRow { title: g.name.clone().into(), detail: detail.into(), round: true, initial: lists::initial(&g.name), ..Default::default() },
-                        target: Target::Group(i),
-                        picture_url: g.icon_url.clone(),
-                    }
-                })
-                .collect();
             ui.set_groups_tab_title(format!("Groups ({})", list.len()).into());
             with_state(|st| st.my_groups = list);
-            ui.set_my_groups(set_list("my-groups", items));
+            show_my_groups(ui);
             crate::details_ui::refresh(ui);
         }
         Update::GroupDetail(detail) => {

@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{Chip, Details, MyStatus, InfoPair, InstanceRow, JsonRow, Tile, StatusLight, AvatarView,  FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, RichRow, WorldView};
+use crate::{Chip, Details, MyStatus, InfoPair, InstanceRow, JsonRow, Tile, StatusLight, AvatarView,  FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -135,7 +135,6 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             name: "Example Club".into(),
             code: "CLUB.1234".into(),
             description: "A made-up group for the screenshot. Movie nights every Friday.".into(),
-            members: ModelRc::new(VecModel::from(vec![person("Example Friend", "Joined Jan 1, 2026", "", 140, "Manage"), person("Sleepy", "Joined Mar 3, 2026", "", 0, "Manage")])),
             can_moderate: true,
             join_label: if args.iter().any(|a| a == "--join") { "Join group".into() } else { "Leave group".into() },
             join_action: if args.iter().any(|a| a == "--join") { 1 } else { 2 },
@@ -442,9 +441,22 @@ fn fill_sample(ui: &MainWindow) {
     ui.global::<MyStatus>().set_presets(ModelRc::new(VecModel::from(vec![SharedString::from("Ask Me · editing worlds"), SharedString::from("Join Me")])));
     ui.global::<MyStatus>().set_index(2);
     ui.global::<MyStatus>().set_text("editing worlds".into());
+    let group_row = |i: i32, name: &str, place: &str, hue: u8| FriendRow {
+        index: i,
+        key: "group".into(),
+        name: name.into(),
+        initial: name[..1].into(),
+        has_icon: hue > 0,
+        icon: if hue > 0 { round_sample(hue) } else { Default::default() },
+        place: place.into(),
+        ..Default::default()
+    };
+    if std::env::args().any(|a| a == "--panel-groups") {
+        ui.set_panel_tab(1);
+    }
     ui.set_my_groups(ModelRc::new(VecModel::from(vec![
-        person("Example Club", "CLUB.1234 · 1,042 members · on your profile", "", 200, ""),
-        person("Builders Guild", "BUILD.0042 · 310 members", "", 0, ""),
+        group_row(0, "Example Club", "CLUB.1234 · 1,042 members · on your profile", 200),
+        group_row(1, "Builders Guild", "BUILD.0042 · 310 members", 0),
     ])));
     let msgs = vec![
         MessageRow { slot: 0, text: "Come hang out!".into(), can_edit: true, note: "".into() },
@@ -508,6 +520,7 @@ fn fill_pages(ui: &MainWindow) {
         pages,
         buttons: ModelRc::new(VecModel::from(if pages > 5 { vec![1, 2, 3, 0, pages] } else { (1..=pages).collect() })),
         per_page_index: 1,
+        total: r.len() as i32,
         ..Default::default()
         }
     };
@@ -591,6 +604,27 @@ fn fill_pages(ui: &MainWindow) {
         ]),
         15,
     ));
+    g.set_mygroups(view(
+        vec![col("Icon", 40.0, false, false), col("Name", 220.0, true, true), col("Code", 110.0, false, true), col("Members", 90.0, false, true), col("On profile", 90.0, false, true)],
+        rows(vec![
+            vec![face(200), c(6, "Example Club"), c(1, "CLUB.1234"), c(0, "1,042"), c(0, "Yes")],
+            vec![face(0), c(6, "Builders Guild"), c(1, "BUILD.0042"), c(0, "310"), c(0, "")],
+        ]),
+        1,
+    ));
+    g.set_group_members(view(
+        vec![col("Avatar", 40.0, false, false), col("Name", 200.0, true, true), col("Joined", 120.0, false, true), col("", 36.0, false, false)],
+        rows(vec![
+            vec![face(140), c(6, "Example Friend"), c(0, "Jan 1, 2026"), icon(icons.get_gear())],
+            vec![face(0), c(6, "Sleepy"), c(0, "Mar 3, 2026"), icon(icons.get_gear())],
+        ]),
+        1,
+    ));
+    g.set_group_bans(view(
+        vec![col("Avatar", 40.0, false, false), col("Name", 200.0, true, true), col("Banned", 120.0, false, true), col("", 36.0, false, false)],
+        rows(vec![vec![face(30), c(6, "Rule Breaker"), c(0, "Feb 2, 2026"), icon(icons.get_close())]]),
+        1,
+    ));
     g.set_notifications(view(
         vec![col("Date", 120.0, false, true), col("Type", 120.0, false, true), col("User", 160.0, false, true), col("Group", 140.0, false, true), col("Message", 240.0, true, true), col("", 36.0, false, false), col("", 50.0, false, false), col("", 36.0, false, false)],
         rows(vec![
@@ -648,19 +682,5 @@ fn round_sample(hue: u8) -> slint::Image {
     let buf = img.to_rgba8().expect("made from pixels");
     let bytes: Vec<u8> = buf.as_slice().iter().flat_map(|p| [p.r, p.g, p.b, p.a]).collect();
     crate::account_ui::round_icon(&bytes, 64, 64)
-}
-
-fn person(name: &str, detail: &str, status: &str, hue: u8, action: &str) -> RichRow {
-    RichRow {
-        title: name.into(),
-        detail: detail.into(),
-        round: true,
-        status: status.into(),
-        initial: name[..1].into(),
-        has_picture: hue > 0,
-        picture: if hue > 0 { round_sample(hue) } else { Default::default() },
-        action: action.into(),
-        ..Default::default()
-    }
 }
 
