@@ -468,9 +468,21 @@ pub(crate) fn fav_group_title(g: &vrclc_core::api::FavoriteGroup) -> String {
     if g.display_name.is_empty() { g.name.clone() } else { g.display_name.clone() }
 }
 
-/// The favorite picker's choices ("Not a favorite", then each group with its count) and
-/// which one is current, for something in group `current` (a group's tag), if any.
-pub(crate) fn fav_choices(favs: &FavoritesView, kind: FavoriteKind, current: Option<&str>) -> (ModelRc<SharedString>, i32) {
+/// The local-favorites name for a kind ("friend", "world", "avatar").
+pub(crate) fn local_kind(kind: FavoriteKind) -> &'static str {
+    match kind {
+        FavoriteKind::Friend => "friend",
+        FavoriteKind::World => "world",
+        FavoriteKind::Avatar => "avatar",
+    }
+}
+
+/// The favorite picker's choices and which one is current, for `thing_id`, whose VRChat
+/// favorite group is `current` (a group's tag), if any: "Not a favorite", VRChat's groups
+/// with their counts, then the groups kept on this computer, ticked when it's in them
+/// (UI-PAGE-FAV-02).
+pub(crate) fn fav_choices(st: &UiState, kind: FavoriteKind, current: Option<&str>, thing_id: &str) -> (ModelRc<SharedString>, i32) {
+    let favs = &st.favorites;
     let groups = fav_groups(favs, kind);
     let count = |name: &str| match kind {
         FavoriteKind::Friend => favs.friends.iter().filter(|f| f.tags.iter().any(|t| t == name)).count(),
@@ -479,29 +491,38 @@ pub(crate) fn fav_choices(favs: &FavoritesView, kind: FavoriteKind, current: Opt
     };
     let mut options: Vec<SharedString> = vec!["Not a favorite".into()];
     options.extend(groups.iter().map(|g| SharedString::from(format!("{} ({})", fav_group_title(g), count(&g.name)))));
+    if let Some(h) = st.history.as_ref() {
+        let inside = h.local_groups_with(thing_id).unwrap_or_default();
+        for l in h.local_groups(local_kind(kind)).unwrap_or_default() {
+            let n = h.local_favorites(l.id).map(|v| v.len()).unwrap_or(0);
+            let tick = if inside.contains(&l.id) { "✓ " } else { "" };
+            options.push(format!("{tick}Local: {} ({n})", l.name).into());
+        }
+    }
     let index = current.and_then(|c| groups.iter().position(|g| g.name == c)).map(|i| i as i32 + 1).unwrap_or(0);
     (ModelRc::new(VecModel::from(options)), index)
 }
 
-/// The group tag for the picker's choice `index` (0 is "Not a favorite").
-pub(crate) fn picked_group(favs: &FavoritesView, kind: FavoriteKind, index: i32) -> Option<String> {
-    if index <= 0 {
-        return None;
+/// Acts on the picker's choice `index` for a thing: a VRChat group (or 0, "Not a
+/// favorite") gives the command to send; a local group adds it there, or takes it out if
+/// it's already in it, and gives nothing to send.
+pub(crate) fn pick_favorite(st: &mut UiState, kind: FavoriteKind, thing: (&str, &str, &str, &str), index: i32) -> Option<Command> {
+    let (thing_id, name, detail, picture) = thing;
+    let vr = fav_groups(&st.favorites, kind).iter().map(|g| g.name.clone()).collect::<Vec<_>>();
+    let i = index.max(0) as usize;
+    if i <= vr.len() {
+        return Some(Command::SetFavoriteGroup { kind, thing_id: thing_id.to_string(), group: if i == 0 { None } else { Some(vr[i - 1].clone()) } });
     }
-    fav_groups(favs, kind).get(index as usize - 1).map(|g| g.name.clone())
+    let h = st.history.as_mut()?;
+    let local = h.local_groups(local_kind(kind)).ok()?.get(i - 1 - vr.len()).cloned()?;
+    if h.local_groups_with(thing_id).unwrap_or_default().contains(&local.id) {
+        let _ = h.remove_local_favorite(local.id, thing_id);
+    } else {
+        let fav = vrclc_core::local_data::LocalFavorite { group_id: local.id, thing_id: thing_id.into(), name: name.into(), detail: detail.into(), picture: picture.into(), added: None };
+        let _ = h.add_local_favorite(&fav, chrono::Local::now().naive_local());
+    }
+    None
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 fn group_name(favs: &FavoritesView, tag: &str) -> String {
     favs.groups

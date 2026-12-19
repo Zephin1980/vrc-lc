@@ -82,7 +82,7 @@ pub(super) fn world_view(st: &mut UiState, wanted: &mut Vec<Want>) -> WorldView 
     st.world_locations = locations.into_iter().map(|(l, _)| l).collect();
     let badge = if w.tags.iter().any(|t| t == "system_labs") { "Community Labs" } else { "" };
     let current = st.favorites.worlds.iter().find(|f| f.id == w.id).map(|f| f.favorite_group.as_str());
-    let (fav_groups, fav_index) = fav_choices(&st.favorites, FavoriteKind::World, current);
+    let (fav_groups, fav_index) = fav_choices(st, FavoriteKind::World, current, &w.id);
     let memo = st.history.as_ref().and_then(|h| h.note(&w.id).ok().flatten()).unwrap_or_default();
     let tab = with_d(|d| d.tab);
     WorldView {

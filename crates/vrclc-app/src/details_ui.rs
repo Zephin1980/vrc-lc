@@ -13,7 +13,7 @@ use vrclc_core::images::PictureRequest;
 use vrclc_core::{History, Location};
 
 use crate::account_ui::{
-    ProfileSubject, UiState, duration_words, fav_choices, joinable_location, language_name, open_in_browser, picked_group,
+    ProfileSubject, UiState, duration_words, fav_choices, joinable_location, language_name, open_in_browser, pick_favorite,
     picked_slot, platform_words, send, short_date, thousands, toast, with_state,
 };
 use crate::picture_cache::{ICON_PX, PICTURE_PX, THUMB_PX, initial, picture_key};
@@ -509,15 +509,13 @@ pub fn connect(ui: &MainWindow) {
             open_in_browser(&link);
         }
     });
-    d.on_profile_favorite(|i| {
+    let weak = ui.as_weak();
+    d.on_profile_favorite(move |i| {
         let cmd = with_state(|st| {
-            let p = st.profile.as_ref()?;
-            Some(Command::SetFavoriteGroup { kind: FavoriteKind::Friend, thing_id: p.user.id.clone(), group: picked_group(&st.favorites, FavoriteKind::Friend, i) })
-        })
-        .flatten();
-        if let Some(cmd) = cmd {
-            send(cmd);
-        }
+            let u = st.profile.as_ref()?.user.clone();
+            pick_favorite(st, FavoriteKind::Friend, (&u.id, &u.display_name, &u.status_description, u.icon_url()), i)
+        });
+        picked(&weak, cmd);
     });
     let weak = ui.as_weak();
     d.on_open_current_world(move || {
@@ -618,15 +616,13 @@ pub fn connect(ui: &MainWindow) {
         send(Command::CreateInstance { world_id, access, region });
         toast(&ui, &format!("Starting a new {} instance…", access.label()));
     });
-    d.on_world_favorite(|i| {
+    let weak = ui.as_weak();
+    d.on_world_favorite(move |i| {
         let cmd = with_state(|st| {
-            let w = st.world.as_ref()?;
-            Some(Command::SetFavoriteGroup { kind: FavoriteKind::World, thing_id: w.id.clone(), group: picked_group(&st.favorites, FavoriteKind::World, i) })
-        })
-        .flatten();
-        if let Some(cmd) = cmd {
-            send(cmd);
-        }
+            let w = st.world.clone()?;
+            pick_favorite(st, FavoriteKind::World, (&w.id, &w.name, &format!("by {}", w.author_name), &w.thumbnail_image_url), i)
+        });
+        picked(&weak, cmd);
     });
     let weak = ui.as_weak();
     d.on_open_author(move || {
@@ -709,15 +705,13 @@ pub fn connect(ui: &MainWindow) {
             send(Command::SelectAvatar { avatar_id: id });
         }
     });
-    d.on_avatar_favorite(|i| {
+    let weak = ui.as_weak();
+    d.on_avatar_favorite(move |i| {
         let cmd = with_state(|st| {
-            let a = st.avatar.as_ref()?;
-            Some(Command::SetFavoriteGroup { kind: FavoriteKind::Avatar, thing_id: a.id.clone(), group: picked_group(&st.favorites, FavoriteKind::Avatar, i) })
-        })
-        .flatten();
-        if let Some(cmd) = cmd {
-            send(cmd);
-        }
+            let a = st.avatar.clone()?;
+            pick_favorite(st, FavoriteKind::Avatar, (&a.id, &a.name, &a.author_name, &a.thumbnail_image_url), i)
+        });
+        picked(&weak, cmd);
     });
     // Your own profile
     d.on_own_toggle(|which, on| {
@@ -1287,6 +1281,19 @@ fn tab_layout(items: &[TabItem], tab: i32) -> (Vec<(Tile, String)>, Vec<Option<T
 
 
 
+
+/// After a ★ pick: send the VRChat change, or (a local group, already changed) redraw.
+fn picked(weak: &slint::Weak<MainWindow>, cmd: Option<Option<Command>>) {
+    match cmd.flatten() {
+        Some(cmd) => send(cmd),
+        None => {
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui);
+                crate::pages_ui::refresh(&ui);
+            }
+        }
+    }
+}
 
 /// Keeps `History` in scope for doc links.
 #[allow(dead_code)]

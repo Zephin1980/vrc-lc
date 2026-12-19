@@ -223,7 +223,7 @@ pub(super) fn person_view(st: &UiState, tab: i32, wanted: &mut Vec<Want>) -> Pro
     }
     let peak = if heat.iter().any(|&v| v > 0) { "From the times VRC-LC was running.".to_string() } else { String::new() };
     let current = st.favorites.friends.iter().find(|f| f.favorite_id == u.id).and_then(|f| f.tags.first()).map(String::as_str);
-    let (fav_groups, fav_index) = fav_choices(&st.favorites, FavoriteKind::Friend, current);
+    let (fav_groups, fav_index) = fav_choices(st, FavoriteKind::Friend, current, &u.id);
     let links: Vec<SharedString> = u.bio_links.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim().into()).collect();
     let my_note = st.history.as_ref().and_then(|h| h.note(&u.id).ok().flatten()).unwrap_or_default();
     let json = if tab == JSON { json_rows(st.json.get(&u.id)) } else { Vec::new() };

@@ -36,7 +36,7 @@ pub(super) fn avatar_view(st: &UiState, wanted: &mut Vec<Want>) -> AvatarView {
         pair("Updated", short_date(&a.updated_at).map(|_| format!("{} ago", iso_ago(&a.updated_at))).unwrap_or_default()),
     ];
     let current = st.favorites.avatars.iter().find(|f| f.id == a.id).map(|f| f.favorite_group.as_str());
-    let (fav_groups, fav_index) = fav_choices(&st.favorites, FavoriteKind::Avatar, current);
+    let (fav_groups, fav_index) = fav_choices(st, FavoriteKind::Avatar, current, &a.id);
     let tab = with_d(|d| d.tab);
     AvatarView {
         name: (if a.name.is_empty() { "Avatar" } else { &a.name }).into(),

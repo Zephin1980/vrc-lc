@@ -237,6 +237,9 @@ Groups kept only in VRC-LC (SQLite), unlimited, with "+ New Group"; avatar **Loc
 - AC: always distinguishable from VRChat's groups: separate "On this computer" section, a
   computer badge instead of the cloud, a different accent edge, and "Local: name" in every
   picker; never sent to VRChat. Included in export/import.
+- The ★ picker on person, world and avatar pages lists them after VRChat's groups, ticked
+  ("✓ Local: name") when the thing is in them; picking one adds it there, or takes it out if
+  it's already in, without touching its VRChat favorite.
 
 ### UI-PAGE-SOCIAL-01 Friend Log
 Table: Date, Type (Display name, New friend, Unfriend, Trust level), User (old → new), delete
@@ -502,7 +505,6 @@ group-event reload (the 10-minute re-sync is the backstop).
 
 Known gaps against this spec (next round):
 - UI-PAGE-NOTIFY-01: no Photo column (group icons aren't in the notification data).
-- UI-PAGE-FAV-02: local groups aren't in the ★ picker yet (use Favorites > Edit Mode > Move to).
 - UI-OWN-01: icon, profile picture and banner need image uploads; not built.
 - Unverified against the real API (community docs only): the profile page endpoint
   (GET/PUT /profile/{id}; the format of `languages` is guessed from what VRChat sends),
