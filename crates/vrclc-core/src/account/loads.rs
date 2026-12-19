@@ -42,21 +42,79 @@ impl Out {
     }
 }
 
+/// Work under way (loads by their command, long jobs by name), so a page that redraws while
+/// a load is out doesn't ask again (each redraw used to start another copy, and the copies
+/// held up everything behind them). One per account loop.
+pub(super) type InFlightSet = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
+/// One piece of work under way; it's forgotten when the work ends, however it ends.
+pub(super) struct InFlight(InFlightSet, String);
+
+impl InFlight {
+    /// `None` when the same work is already under way.
+    pub(super) fn start(set: &InFlightSet, key: String) -> Option<Self> {
+        // `then`, not `then_some`: a marker built and dropped here would lock again and hang.
+        set.lock().unwrap().insert(key.clone()).then(|| Self(set.clone(), key))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
+
+/// What identifies a read-only load (`None` for anything else).
+fn in_flight_key(cmd: &Command) -> Option<String> {
+    matches!(
+        cmd,
+        Command::LoadUser { .. }
+            | Command::LoadWorld { .. }
+            | Command::LoadAvatar { .. }
+            | Command::LoadUserTab { .. }
+            | Command::LoadWorldBrief { .. }
+            | Command::LoadGroupName { .. }
+            | Command::LoadInstanceInfo { .. }
+            | Command::LoadGroup { .. }
+            | Command::LoadMemberRoles { .. }
+            | Command::LoadMoreMembers { .. }
+            | Command::Search { .. }
+            | Command::SearchGroups { .. }
+    )
+    .then(|| format!("{cmd:?}"))
+}
+
+/// Runs a load in the background, keeping its in-flight mark until it ends.
+fn go(guard: InFlight, load: impl std::future::Future<Output = ()> + Send + 'static) {
+    tokio::spawn(async move {
+        let _guard = guard;
+        load.await;
+    });
+}
+
 /// Starts `cmd` in the background if it's a read-only load; otherwise gives it back.
 pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
+    // The same load already under way: its answer will do for both.
+    let guard = match in_flight_key(&cmd) {
+        Some(key) => match InFlight::start(&st.in_flight, key) {
+            Some(g) => g,
+            None => return Ok(()),
+        },
+        None => return Err(cmd),
+    };
     let api = st.api.clone();
     let out = st.out.clone();
     match cmd {
         Command::LoadUser { user_id } => {
             let as_self = st.me.as_ref().is_some_and(|m| m.id == user_id);
-            tokio::spawn(async move { user(&api, &out, user_id, as_self).await });
+            go(guard, async move { user(&api, &out, user_id, as_self).await });
         }
         Command::LoadWorld { world_id } => {
             let known = st.file_sizes.clone();
-            tokio::spawn(async move { world(&api, &out, world_id, known).await });
+            go(guard, async move { world(&api, &out, world_id, known).await });
         }
         Command::LoadAvatar { avatar_id } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 match api.avatar_with_json(&avatar_id).await {
                     Ok((a, json)) => {
                         out.send(Update::AvatarInfo(Box::new(a)));
@@ -67,13 +125,13 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
             });
         }
         Command::LoadUserTab { user_id, tab } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 let items = user_tab(&api, &user_id, tab).await.map_err(|e| e.to_string());
                 out.send(Update::UserTab { user_id, tab, items });
             });
         }
         Command::LoadWorldBrief { world_id } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 if let Ok(w) = api.world(&world_id).await {
                     let (id, name) = (w.id.clone(), w.name.clone());
                     out.learn(move |st| {
@@ -84,7 +142,7 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
             });
         }
         Command::LoadGroupName { group_id } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 let g = api.group(&group_id).await.ok();
                 let icon = g.as_ref().map(|g| g.icon_url.clone()).unwrap_or_default();
                 let name = g.map(|g| g.name).filter(|n| !n.is_empty());
@@ -92,7 +150,7 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
             });
         }
         Command::LoadInstanceInfo { location } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 if let Ok(mut info) = api.instance(&location).await {
                     info.location = location;
                     out.send(Update::InstanceInfo(Box::new(info)));
@@ -100,7 +158,7 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
             });
         }
         Command::LoadGroup { group_id } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 let sink = out.clone();
                 if let Err(e) = super::load_group(&api, &group_id, &move |u| sink.send(u)).await {
                     out.failed(e, "Couldn't load that group");
@@ -108,7 +166,7 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
             });
         }
         Command::LoadMemberRoles { group_id, user_id } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 match api.group_member_roles(&group_id, &user_id).await {
                     Ok(role_ids) => out.send(Update::MemberRoles { group_id, user_id, role_ids }),
                     Err(e) => out.failed(e, "Couldn't load that member's roles"),
@@ -116,7 +174,7 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
             });
         }
         Command::LoadMoreMembers { group_id, offset } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 match api.group_members(&group_id, offset).await {
                     Ok(members) => out.send(Update::GroupMembers { group_id, offset, members }),
                     Err(e) => out.failed(e, "Couldn't load more members"),
@@ -129,10 +187,10 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
                 return Ok(());
             }
             let mine = st.my_worlds.clone();
-            tokio::spawn(async move { search(&api, &out, query, include_labs, mine).await });
+            go(guard, async move { search(&api, &out, query, include_labs, mine).await });
         }
         Command::SearchGroups { query } => {
-            tokio::spawn(async move {
+            go(guard, async move {
                 match api.search_groups(query.trim(), 50).await {
                     Ok(groups) => out.send(Update::GroupResults { query, groups }),
                     Err(e) => out.failed(e, "Group search failed"),

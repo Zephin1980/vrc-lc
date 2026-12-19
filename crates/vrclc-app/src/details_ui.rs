@@ -486,14 +486,23 @@ pub fn connect(ui: &MainWindow) {
             ui.global::<Details>().invoke_save_note(note);
         }
     });
-    d.on_save_vrchat_note(|note| {
+    let weak = ui.as_weak();
+    d.on_save_vrchat_note(move |note| {
         if let Some(Some(user_id)) = with_state(|st| st.profile.as_ref().map(|p| p.user.id.clone())) {
+            // Shown at once; VRChat's copy catches up when the profile next loads.
+            let note = note.trim().to_string();
             with_state(|st| {
                 if let Some(p) = st.profile.as_mut() {
-                    p.user.note = note.to_string();
+                    p.user.note = note.clone();
+                }
+                if let Some(u) = st.user_cache.get_mut(&user_id) {
+                    u.note = note.clone();
                 }
             });
-            send(Command::SetUserNote { user_id, note: note.to_string() });
+            send(Command::SetUserNote { user_id, note });
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui);
+            }
         }
     });
     d.on_open_link(|i| {

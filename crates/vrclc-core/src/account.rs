@@ -340,6 +340,8 @@ struct State {
     health_sent: Health,
     /// Download sizes already looked up, by (file, version).
     file_sizes: HashMap<(String, u32), u64>,
+    /// Loads and long jobs under way (see `loads::InFlight`).
+    in_flight: loads::InFlightSet,
     /// Commands from the app.
     inbox: mpsc::Receiver<Command>,
 }
@@ -376,6 +378,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
         health_sent: Health::default(),
         file_sizes: HashMap::new(),
         inbox: commands,
+        in_flight: Default::default(),
         out: loads::Out(back_tx),
     };
 

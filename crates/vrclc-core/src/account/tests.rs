@@ -183,7 +183,9 @@ async fn loads_run_side_by_side() {
         .await;
     Mock::given(method("GET"))
         .and(path("/api/1/avatars/avtr_quick"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "avtr_quick", "name": "Quick" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "avtr_quick", "name": "Quick" })).set_delay(Duration::from_millis(100)))
+        // Asked for twice while the first is out: VRChat only hears it once.
+        .expect(1)
         .mount(&server)
         .await;
     // A profile that's gone: its failure is still reported.
@@ -212,6 +214,7 @@ async fn loads_run_side_by_side() {
     let sink = updates.clone();
     let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
     cmd_tx.send(Command::LoadWorld { world_id: "wrld_slow".into() }).await.unwrap();
+    cmd_tx.send(Command::LoadAvatar { avatar_id: "avtr_quick".into() }).await.unwrap();
     cmd_tx.send(Command::LoadAvatar { avatar_id: "avtr_quick".into() }).await.unwrap();
     cmd_tx.send(Command::LoadUser { user_id: "usr_gone".into() }).await.unwrap();
     let started = tokio::time::Instant::now();

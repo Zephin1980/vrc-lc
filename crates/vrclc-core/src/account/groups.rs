@@ -7,8 +7,8 @@ pub(super) async fn handle(st: &mut State, cmd: Command, send: &impl Fn(Update))
     match cmd {
         Command::LoadMyGroups => {
             let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-            match st.api.my_groups(&me).await {
-                Ok(list) => send(Update::MyGroups(list)),
+            match my_groups(&st.api, &me).await {
+                Ok((list, _)) => send(Update::MyGroups(list)),
                 Err(e) => report(st, e, "Couldn't load your groups", send).await,
             }
         }
@@ -77,12 +77,13 @@ pub(super) async fn handle(st: &mut State, cmd: Command, send: &impl Fn(Update))
             Ok(()) => {
                 send(Update::Done(if on { "This group now shows on your profile." } else { "This group no longer shows on your profile." }.into()));
                 if let Some(me) = st.me.as_ref().map(|m| m.id.clone()) {
-                    if let Ok(list) = st.api.my_groups(&me).await {
+                    if let Ok((list, represented)) = my_groups(&st.api, &me).await {
                         send(Update::MyGroups(list));
+                        // Your profile's Represented Group card.
+                        if let Some(group) = represented {
+                            send(Update::Represented { user_id: me, group });
+                        }
                     }
-                    // Your profile's Represented Group card.
-                    let group = st.api.represented_group(&me).await.ok().flatten();
-                    send(Update::Represented { user_id: me, group });
                 }
             }
             Err(e) => report(st, e, "Couldn't change which group you represent", send).await,
@@ -228,8 +229,23 @@ pub(super) async fn all_bans(api: &ApiClient, group_id: &str) -> Option<Vec<Grou
 /// Reloads the groups you belong to in the background; problems only go to the log.
 pub(super) async fn reload_my_groups(st: &mut State, send: &impl Fn(Update)) {
     let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-    match st.api.my_groups(&me).await {
-        Ok(list) => send(Update::MyGroups(list)),
+    match my_groups(&st.api, &me).await {
+        Ok((list, _)) => send(Update::MyGroups(list)),
         Err(e) => crate::applog::warn(&format!("reloading your groups: {e}")),
     }
+}
+
+/// Your groups, with "on your profile" taken from VRChat's represented-group answer: the
+/// list's own flag can lag a moment behind a change, which left the group page's button
+/// showing the old choice. Also gives that answer (`None` if it couldn't be had).
+pub(super) async fn my_groups(api: &ApiClient, me: &str) -> Result<(Vec<crate::api::MyGroup>, Option<Option<crate::api::RepresentedGroup>>), ApiError> {
+    let (list, represented) = tokio::join!(api.my_groups(me), api.represented_group(me));
+    let mut list = list?;
+    let represented = represented.ok();
+    if let Some(rep) = &represented {
+        for g in &mut list {
+            g.is_representing = rep.as_ref().is_some_and(|r| r.group_id == g.group_id);
+        }
+    }
+    Ok((list, represented))
 }

@@ -306,6 +306,8 @@ you've since left, or for a search you've since replaced, is dropped. Jobs that 
 requests (loading profiles or mutual-friend counts for a list, bulk unfriend) also run in the
 background, one of each kind at a time ("Already loading…" if asked again); other requests
 interleave with theirs, so a click waits for at most one of their requests.
+A load already under way isn't started again (pages redraw often while answers arrive; the
+one answer serves them all).
 API requests average at most 2 a second, but up to 8 go out together after a quiet spell, so a
 page's requests leave at once; 429 answers still back off. A page shows its first answer as soon
 as it arrives and fills in the rest as it comes: a group's card and Info tab appear after one
