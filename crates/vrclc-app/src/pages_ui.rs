@@ -145,6 +145,9 @@ struct PState {
     tables: HashMap<String, TState>,
     /// What each visible row stands for, per table.
     payloads: HashMap<String, Vec<Payload>>,
+    /// Open rows of expandable tables, as "table\u{1}key", and each table's row keys as shown.
+    expanded: HashSet<String>,
+    expand_keys: HashMap<String, Vec<Option<String>>>,
     /// The group the members and bans tables were last built for.
     group_tables_for: String,
     queries: HashMap<String, String>,
@@ -295,7 +298,20 @@ struct Row {
     keys: Vec<Key>,
     cells: Vec<TableCell>,
     dim: bool,
+    /// Rows that open on click (Feed): a key that stays the same across rebuilds, and what
+    /// to show under the row (filled in only while it's open; see `is_open`).
+    expand: Option<Expand>,
     payload: Payload,
+}
+
+struct Expand {
+    key: String,
+    more: Option<(String, Option<Image>)>,
+}
+
+/// Whether a row of an expandable table is open.
+fn is_open(table: &str, key: &str) -> bool {
+    with_p(|p| p.expanded.contains(&format!("{table}\u{1}{key}")))
 }
 
 fn page_buttons(page: usize, pages: usize) -> Vec<i32> {
@@ -345,7 +361,14 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
     let start = (st.page - 1) * st.per_page;
     let shown: Vec<Row> = rows.into_iter().skip(start).take(st.per_page).collect();
     let payloads: Vec<Payload> = shown.iter().map(|r| r.payload.clone()).collect();
-    with_p(|p| p.payloads.insert(tname.to_string(), payloads));
+    let keys: Vec<Option<String>> = shown.iter().map(|r| r.expand.as_ref().map(|e| e.key.clone())).collect();
+    let expandable = keys.iter().any(Option::is_some);
+    // The chevron margin of expandable tables.
+    let lead = if expandable { 16.0 } else { 0.0 };
+    with_p(|p| {
+        p.payloads.insert(tname.to_string(), payloads);
+        p.expand_keys.insert(tname.to_string(), keys);
+    });
     let view = TableView {
         columns: ModelRc::new(VecModel::from(
             order
@@ -372,13 +395,25 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
                     };
                     // The row's text cells, tab-separated, for right-click > Copy row.
                     let copy = cells.iter().filter(|c| matches!(c.kind, 0..=3 | 6..=8) && !c.text.is_empty()).map(|c| c.text.as_str()).collect::<Vec<_>>().join("\t");
-                    TableRow { cells: ModelRc::new(VecModel::from(cells)), pinned: ModelRc::new(VecModel::from(pins)), dim: r.dim, header: false, collapsed: false, copy: copy.into() }
+                    let (extra, picture) = r.expand.and_then(|e| e.more).map_or((None, None), |(t, p)| (Some(t), p));
+                    TableRow {
+                        cells: ModelRc::new(VecModel::from(cells)),
+                        pinned: ModelRc::new(VecModel::from(pins)),
+                        dim: r.dim,
+                        header: false,
+                        collapsed: false,
+                        copy: copy.into(),
+                        expanded: extra.is_some(),
+                        extra: extra.unwrap_or_default().into(),
+                        has_extra_picture: picture.is_some(),
+                        extra_picture: picture.unwrap_or_default(),
+                    }
                 })
                 .collect::<Vec<_>>(),
         )),
-        content_width: order.iter().map(|&i| width_of(i) + 10.0).sum::<f32>() + 20.0,
+        content_width: order.iter().map(|&i| width_of(i) + 10.0).sum::<f32>() + 20.0 + lead,
         // The part that doesn't shrink: small columns, spacing and padding.
-        fixed_width: order.iter().map(|&i| if width_of(i) <= SMALL_COLUMN { width_of(i) + 10.0 } else { 10.0 }).sum::<f32>() + 20.0,
+        fixed_width: order.iter().map(|&i| if width_of(i) <= SMALL_COLUMN { width_of(i) + 10.0 } else { 10.0 }).sum::<f32>() + 20.0 + lead,
         sort_column: order.iter().position(|&i| i as i32 == st.sort).map(|p| p as i32).unwrap_or(-1),
         sort_ascending: st.asc,
         page: st.page as i32,
@@ -386,6 +421,7 @@ fn show_table(ui: &MainWindow, tname: &str, cols: &[Col], mut rows: Vec<Row>, de
         buttons: ModelRc::new(VecModel::from(page_buttons(st.page, pages))),
         per_page_index: PER_PAGE.iter().position(|&x| x == st.per_page).unwrap_or(1) as i32,
         total: total as i32,
+        expandable,
     };
     let g = ui.global::<Pages>();
     match tname {
@@ -688,6 +724,18 @@ pub fn start(ui: &MainWindow) {
     let weak = ui.as_weak();
     g.on_table_row(move |table, row| {
         let Some(ui) = weak.upgrade() else { return };
+        // Expandable rows open and close on click; the name cell still opens the person.
+        let key = with_p(|p| p.expand_keys.get(table.as_str()).and_then(|k| k.get(row.max(0) as usize).cloned()).flatten());
+        if let Some(key) = key {
+            with_p(|p| {
+                let k = format!("{table}\u{1}{key}");
+                if !p.expanded.remove(&k) {
+                    p.expanded.insert(k);
+                }
+            });
+            refresh_table(&ui, &table);
+            return;
+        }
         if table == "notifications" {
             if let Some(Payload::Notification(id)) = payload(&table, row) {
                 open_note(&ui, &id);

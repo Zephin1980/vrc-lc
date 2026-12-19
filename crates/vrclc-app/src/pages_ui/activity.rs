@@ -10,18 +10,20 @@ pub(super) fn feed(ui: &MainWindow) {
     let all = on(0);
     let q = query("feed");
     let fav = with_p(|p| p.favorites_only.contains("feed"));
+    let mut wanted = Vec::new();
+    let mut commands = Vec::new();
     let rows = with_state(|st| {
         let feed = logged("feed", st.history.as_ref().map(|h| h.recent_friend_feed(5000)));
-        feed.into_iter()
-            .filter_map(|(time, c)| {
-                let (kind, idx, user_id, who, detail) = match &c {
+        let near = Neighbours::of(&feed);
+        feed.iter()
+            .enumerate()
+            .filter_map(|(i, (time, c))| {
+                let time = *time;
+                let (kind, idx, user_id, who, detail) = match c {
                     FriendChange::Moved { user_id, name, location } => ("GPS", 1, user_id, name, place(st, location)),
                     FriendChange::CameOnline { user_id, name, location } => ("Online", 2, user_id, name, place(st, location)),
                     FriendChange::WentOffline { user_id, name } => ("Offline", 3, user_id, name, String::new()),
-                    FriendChange::StatusChanged { user_id, name, status, description } => {
-                        let label = Status::from_api(status).map(Status::label).unwrap_or(status.as_str());
-                        ("Status", 4, user_id, name, if description.is_empty() { label.to_string() } else { format!("{label} · {description}") })
-                    }
+                    FriendChange::StatusChanged { user_id, name, status, description } => ("Status", 4, user_id, name, status_words(status, description)),
                     FriendChange::AvatarChanged { user_id, name, .. } => ("Avatar", 5, user_id, name, "Changed avatar".to_string()),
                     FriendChange::BioChanged { user_id, name, bio } => ("Bio", 6, user_id, name, bio.replace('\n', " ")),
                     _ => return None,
@@ -29,10 +31,14 @@ pub(super) fn feed(ui: &MainWindow) {
                 if !(all || on(idx)) || (fav && !favorite_friend(st, user_id)) || !in_range("feed", Some(time)) || !matches(&q, &[who, &detail]) {
                     return None;
                 }
+                // Stays the same as newer entries arrive above it.
+                let key = format!("{}|{user_id}|{kind}", time.and_utc().timestamp());
+                let more = is_open("feed", &key).then(|| feed_more(st, &feed, &near, i, &mut wanted, &mut commands));
                 Some(Row {
                     keys: vec![time_key(Some(time)), t(kind), t(who), t(&detail)],
                     cells: vec![text(fmt_dt(Some(time))), pill(kind), name(who.clone()), text(detail.clone())],
                     dim: false,
+                    expand: Some(Expand { key, more }),
                     payload: Payload::Person { id: user_id.clone(), name: who.clone() },
                 })
             })
@@ -40,6 +46,161 @@ pub(super) fn feed(ui: &MainWindow) {
     })
     .unwrap_or_default();
     show_table(ui, "feed", &[col("Date", 120.0, true), col("Type", 90.0, true), col("User", 200.0, true), stretch("Detail", 200.0, false)], rows, 0);
+    finish(wanted);
+    for c in commands {
+        send(c);
+    }
+}
+
+fn status_words(status: &str, description: &str) -> String {
+    let label = Status::from_api(status).map(Status::label).unwrap_or(status);
+    if description.is_empty() { label.to_string() } else { format!("{label} · {description}") }
+}
+
+/// For each feed entry (newest first), the same person's nearby entries: the next newer one
+/// of any kind, and the previous older place, status, bio, avatar and coming online.
+#[derive(Default)]
+struct Neighbours {
+    newer: Vec<Option<usize>>,
+    older_place: Vec<Option<usize>>,
+    older_status: Vec<Option<usize>>,
+    older_bio: Vec<Option<usize>>,
+    older_avatar: Vec<Option<usize>>,
+    /// For an Offline entry: when they came online (with no offline in between).
+    online_since: Vec<Option<usize>>,
+}
+
+impl Neighbours {
+    fn of(feed: &[(NaiveDateTime, FriendChange)]) -> Self {
+        let n = feed.len();
+        let mut me = Neighbours { newer: vec![None; n], older_place: vec![None; n], older_status: vec![None; n], older_bio: vec![None; n], older_avatar: vec![None; n], online_since: vec![None; n] };
+        let mut last: HashMap<&str, usize> = HashMap::new();
+        for (i, (_, c)) in feed.iter().enumerate() {
+            let id = change_user(c);
+            me.newer[i] = last.get(id).copied();
+            last.insert(id, i);
+        }
+        let (mut place, mut status, mut bio, mut avatar, mut online): (HashMap<&str, usize>, HashMap<&str, usize>, HashMap<&str, usize>, HashMap<&str, usize>, HashMap<&str, usize>) = Default::default();
+        for (i, (_, c)) in feed.iter().enumerate().rev() {
+            let id = change_user(c);
+            me.older_place[i] = place.get(id).copied();
+            me.older_status[i] = status.get(id).copied();
+            me.older_bio[i] = bio.get(id).copied();
+            me.older_avatar[i] = avatar.get(id).copied();
+            match c {
+                FriendChange::Moved { .. } => {
+                    place.insert(id, i);
+                }
+                FriendChange::CameOnline { .. } => {
+                    place.insert(id, i);
+                    online.insert(id, i);
+                }
+                FriendChange::WentOffline { .. } => me.online_since[i] = online.remove(id),
+                FriendChange::StatusChanged { .. } => {
+                    status.insert(id, i);
+                }
+                FriendChange::BioChanged { .. } => {
+                    bio.insert(id, i);
+                }
+                FriendChange::AvatarChanged { .. } => {
+                    avatar.insert(id, i);
+                }
+                _ => {}
+            }
+        }
+        me
+    }
+}
+
+fn change_user(c: &FriendChange) -> &str {
+    match c {
+        FriendChange::CameOnline { user_id, .. }
+        | FriendChange::WentOffline { user_id, .. }
+        | FriendChange::Moved { user_id, .. }
+        | FriendChange::StatusChanged { user_id, .. }
+        | FriendChange::Added { user_id, .. }
+        | FriendChange::Removed { user_id, .. }
+        | FriendChange::AvatarChanged { user_id, .. }
+        | FriendChange::BioChanged { user_id, .. } => user_id,
+    }
+}
+
+fn between(from: NaiveDateTime, to: NaiveDateTime) -> String {
+    duration_words((to - from).num_minutes().max(0))
+}
+
+/// What an open Feed row shows under it (UI-PAGE-FEED-01).
+fn feed_more(
+    st: &UiState,
+    feed: &[(NaiveDateTime, FriendChange)],
+    near: &Neighbours,
+    i: usize,
+    wanted: &mut Vec<PictureRequest>,
+    commands: &mut Vec<Command>,
+) -> (String, Option<Image>) {
+    let (time, c) = &feed[i];
+    let newer = near.newer[i].map(|j| &feed[j]);
+    let mut lines = Vec::new();
+    let mut picture_out = None;
+    match c {
+        FriendChange::Moved { user_id, location, .. } | FriendChange::CameOnline { user_id, location, .. } => {
+            lines.push(place(st, location));
+            match newer {
+                Some((t2, c2)) => {
+                    let then = match c2 {
+                        FriendChange::WentOffline { .. } => " (until they went offline)",
+                        FriendChange::Moved { .. } | FriendChange::CameOnline { .. } => " (until they moved on)",
+                        _ => "",
+                    };
+                    if matches!(c2, FriendChange::WentOffline { .. } | FriendChange::Moved { .. } | FriendChange::CameOnline { .. }) {
+                        lines.push(format!("Stayed {}{then}", between(*time, *t2)));
+                    }
+                }
+                None => {
+                    let here = st.friends.iter().any(|v| v.friend.user.id == *user_id && matches!(&v.friend.presence, Presence::InGame { location: l } if l == location));
+                    if here {
+                        lines.push(format!("Still there, for {} so far", between(*time, Local::now().naive_local())));
+                    }
+                }
+            }
+            if let Some(j) = near.older_place[i] {
+                if let (t0, FriendChange::Moved { location: before, .. } | FriendChange::CameOnline { location: before, .. }) = &feed[j] {
+                    lines.push(format!("Before: {} ({} earlier)", place(st, before), between(*t0, *time)));
+                }
+            }
+            if let Some(l) = Location::parse(location) {
+                match st.world_briefs.get(&l.world_id) {
+                    Some(w) => picture_out = picture(st, &w.thumbnail_image_url, THUMB_PX, wanted),
+                    None => commands.push(Command::LoadWorldBrief { world_id: l.world_id.clone() }),
+                }
+            }
+        }
+        FriendChange::WentOffline { .. } => match near.online_since[i] {
+            Some(j) => lines.push(format!("Online for {} (since {})", between(feed[j].0, *time), fmt_dt(Some(feed[j].0)))),
+            None => lines.push("When they came online isn't in the feed.".into()),
+        },
+        FriendChange::StatusChanged { status, description, .. } => {
+            lines.push(status_words(status, description));
+            if let Some((t0, FriendChange::StatusChanged { status: s0, description: d0, .. })) = near.older_status[i].map(|j| &feed[j]) {
+                lines.push(format!("Before: {} (set {} earlier)", status_words(s0, d0), between(*t0, *time)));
+            }
+        }
+        FriendChange::AvatarChanged { picture: url, .. } => {
+            picture_out = picture(st, url, THUMB_PX, wanted);
+            lines.push("Their new avatar.".into());
+            if let Some((t0, _)) = near.older_avatar[i].map(|j| &feed[j]) {
+                lines.push(format!("Previous change: {} earlier", between(*t0, *time)));
+            }
+        }
+        FriendChange::BioChanged { bio, .. } => {
+            lines.push(bio.clone());
+            if let Some((_, FriendChange::BioChanged { bio: b0, .. })) = near.older_bio[i].map(|j| &feed[j]) {
+                lines.push(format!("\nBefore:\n{b0}"));
+            }
+        }
+        _ => {}
+    }
+    (lines.join("\n"), picture_out)
 }
 
 // ------------------------------------------------------------------ Friends Locations
@@ -179,4 +340,31 @@ pub(super) fn game_log(ui: &MainWindow) {
     .unwrap_or_default();
     with_p(|p| p.game_payloads = payloads);
     g.set_game_lines(ModelRc::new(VecModel::from(lines)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(min: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, 1).unwrap().and_hms_opt(12, min, 0).unwrap()
+    }
+
+    #[test]
+    fn feed_rows_find_the_same_persons_nearby_entries() {
+        let (a, b) = ("usr_a".to_string(), "usr_b".to_string());
+        // Newest first, as the feed is read.
+        let feed = vec![
+            (at(50), FriendChange::WentOffline { user_id: a.clone(), name: "A".into() }),
+            (at(40), FriendChange::Moved { user_id: b.clone(), name: "B".into(), location: "wrld_x:2".into() }),
+            (at(30), FriendChange::Moved { user_id: a.clone(), name: "A".into(), location: "wrld_y:1".into() }),
+            (at(10), FriendChange::CameOnline { user_id: a.clone(), name: "A".into(), location: "wrld_z:1".into() }),
+        ];
+        let n = Neighbours::of(&feed);
+        assert_eq!(n.newer[2], Some(0), "A's move is followed by going offline, not by B's move");
+        assert_eq!(n.older_place[2], Some(3), "before the move, A was where they came online");
+        assert_eq!(n.online_since[0], Some(3));
+        assert_eq!(n.older_place[1], None, "B has no earlier place");
+        assert_eq!(between(at(10), at(50)), "40 min");
+    }
 }

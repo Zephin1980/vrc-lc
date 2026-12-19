@@ -21,6 +21,7 @@ pub(super) fn my_groups(ui: &MainWindow) {
                         text(if g.is_representing { "Yes" } else { "" }),
                     ],
                     dim: false,
+                    expand: None,
                     payload: Payload::Group { id: g.group_id.clone(), name: g.name.clone() },
                 }
             })
@@ -50,7 +51,7 @@ pub(crate) fn group_tables(ui: &MainWindow) {
                         keys.push(n(0));
                         cells.push(self::button(img.clone(), tip));
                     }
-                    Row { keys, cells, dim: false, payload: Payload::Person { id: m.user_id.clone(), name: m.display_name.clone() } }
+                    Row { keys, cells, dim: false, expand: None, payload: Payload::Person { id: m.user_id.clone(), name: m.display_name.clone() } }
                 })
                 .collect()
         };

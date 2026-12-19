@@ -58,6 +58,7 @@ pub(super) fn notifications(ui: &MainWindow) {
                         button(trash.clone(), "Delete"),
                     ],
                     dim: done || read,
+                    expand: None,
                     payload: Payload::Notification(n_.id.clone()),
                 })
             })

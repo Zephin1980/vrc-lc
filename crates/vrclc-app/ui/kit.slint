@@ -690,6 +690,11 @@ export struct TableRow {
     collapsed: bool,
     // The row's text cells, tab-separated (right-click > Copy row).
     copy: string,
+    // Expandable rows (Feed): open, they show more text and a picture under the cells.
+    expanded: bool,
+    extra: string,
+    extra-picture: image,
+    has-extra-picture: bool,
 }
 
 component Cell inherits Rectangle {
@@ -822,6 +827,9 @@ export component Table inherits Rectangle {
     in property <int> sort-column: -1;
     in property <bool> sort-ascending;
     in property <length> row-height: 30px;
+    // Rows open on click; a chevron in the left margin shows which way.
+    in property <bool> expandable;
+    property <length> lead: root.expandable ? 26px : 10px;
     callback sort(int);
     callback row-clicked(int);
     // Row and column; pinned columns come after the others.
@@ -881,7 +889,7 @@ export component Table inherits Rectangle {
                 header := HorizontalLayout {
                     x: -root.shift;
                     width: max(parent.width, root.fitted-width);
-                    padding-left: 10px;
+                    padding-left: root.lead;
                     padding-right: 10px;
                     spacing: 10px;
                     for c[j] in root.columns: hc := Rectangle {
@@ -987,7 +995,7 @@ export component Table inherits Rectangle {
                 width: root.width - 2px;
                 alignment: start;
                 for r[i] in root.rows: Rectangle {
-                    height: root.row-height;
+                    height: root.row-height + (r.expanded ? more.preferred-height : 0px);
                     background: r.header ? Theme.raised : t.has-hover ? Theme.card-hover : Theme.card;
                     t := TouchArea {
                         clicked => {
@@ -995,13 +1003,15 @@ export component Table inherits Rectangle {
                         }
                     }
                     HorizontalLayout {
+                        y: 0;
+                        height: root.row-height;
                         Rectangle {
                             clip: true;
                             horizontal-stretch: 1;
                             HorizontalLayout {
                                 x: -root.shift;
                                 width: max(parent.width, root.fitted-width);
-                                padding-left: 10px;
+                                padding-left: root.lead;
                                 padding-right: 10px;
                                 spacing: 10px;
                                 for c[j] in r.cells: Cell {
@@ -1030,6 +1040,48 @@ export component Table inherits Rectangle {
                                     root.cell-clicked(i, root.columns.length + k);
                                 }
                             }
+                        }
+                    }
+                    if root.expandable && !r.header: Icon {
+                        x: 7px;
+                        y: (root.row-height - 12px) / 2;
+                        icon: r.expanded ? Icons.chevron-down : Icons.chevron-right;
+                        size: 12px;
+                    }
+                    // The expanded part: always there (flat when closed) so the row can size
+                    // itself from it.
+                    more := HorizontalLayout {
+                        y: root.row-height;
+                        width: root.width - 2px - root.bar-width;
+                        height: r.expanded ? self.preferred-height : 0px;
+                        visible: r.expanded;
+                        padding-left: 44px;
+                        padding-right: 16px;
+                        padding-bottom: 12px;
+                        spacing: 14px;
+                        if r.has-extra-picture: VerticalLayout {
+                            alignment: start;
+                            Rectangle {
+                                width: 160px;
+                                height: 90px;
+                                border-radius: Theme.radius-small;
+                                clip: true;
+                                background: Theme.raised;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: r.extra-picture;
+                                    image-fit: cover;
+                                }
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: r.extra;
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            wrap: word-wrap;
+                            vertical-alignment: top;
                         }
                     }
                     Rectangle {

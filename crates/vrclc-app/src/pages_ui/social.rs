@@ -25,6 +25,7 @@ pub(super) fn friend_log(ui: &MainWindow) {
                     keys: vec![time_key(Some(e.time)), t(kind), t(&who), n(0)],
                     cells: vec![text(fmt_dt(Some(e.time))), pill(kind), name(who), button(trash.clone(), "Delete this entry")],
                     dim: false,
+                    expand: None,
                     payload: if e.id > 0 { Payload::FriendLog(e.id) } else { Payload::Person { id: e.user_id, name: e.display_name } },
                 })
             })
@@ -106,7 +107,7 @@ pub(super) fn friend_list(ui: &MainWindow) {
                     keys.insert(0, n(0));
                     cells.insert(0, check(bulk.contains(&base.id)));
                 }
-                Row { keys, cells, dim: false, payload: Payload::Person { id: base.id.clone(), name: base.display_name.clone() } }
+                Row { keys, cells, dim: false, expand: None, payload: Payload::Person { id: base.id.clone(), name: base.display_name.clone() } }
             })
             .collect::<Vec<_>>()
     })
@@ -165,6 +166,7 @@ pub(super) fn moderation(ui: &MainWindow) {
                     keys: vec![time_key(when), t(label), t(&m.source_display_name), t(&m.target_display_name), n(0)],
                     cells: vec![text(fmt_dt(when)), pill(label), text(m.source_display_name.clone()), name(m.target_display_name.clone()), button(trash.clone(), "Undo this")],
                     dim: false,
+                    expand: None,
                     payload: Payload::Moderation { user_id: m.target_user_id.clone(), kind: m.kind.clone(), name: m.target_display_name.clone() },
                 }
             })

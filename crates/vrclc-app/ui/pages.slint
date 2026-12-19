@@ -25,6 +25,8 @@ export struct TableView {
     buttons: [int],
     per-page-index: int,
     total: int,
+    // Rows open on click to show more (Feed); a chevron marks them.
+    expandable: bool,
 }
 
 // A Friends Locations card.
@@ -241,6 +243,7 @@ export component DataTable inherits VerticalLayout {
         fixed-width: root.view.fixed-width;
         pinned-columns: root.view.pinned-columns;
         pinned-width: root.view.pinned-width;
+        expandable: root.view.expandable;
         sort(c) => {
             Pages.table-sort(root.name, c);
         }

@@ -70,6 +70,7 @@ pub(super) fn players(ui: &MainWindow) {
                         dim(note),
                     ],
                     dim: false,
+                    expand: None,
                     payload: Payload::Person { id: p.user_id.clone(), name: p.name.clone() },
                 }
             })

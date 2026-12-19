@@ -190,6 +190,10 @@ Click opens person details.
 Toolbar: date-range filter (calendar from–to), ★ favorites only, toggles All / GPS / Online /
 Offline / Status / Avatar / Bio (All turns the others off; any combination otherwise), search.
 Table: expandable rows, Date (sortable), Type pill, User, Detail. Paging.
+Clicking a row opens it (a chevron in the margin shows which are open; the name still opens the
+person): GPS/Online show the full place, the world picture, how long they stayed (or "still
+there") and where they were before; Offline shows how long they'd been online; Status and Bio
+show the previous value (the whole bio); Avatar shows the new avatar's picture.
 - Data: UI-DATA-01.
 
 ### UI-PAGE-LOCATIONS-01 Friends Locations
@@ -492,7 +496,7 @@ changes the real group; picture upload types and the events list format are gues
 group-event reload (the 10-minute re-sync is the backstop).
 
 Known gaps against this spec (next round):
-- UI-PAGE-FEED-01: rows don't expand; UI-PAGE-GAMELOG-01: no list/table view switch.
+- UI-PAGE-GAMELOG-01: no list/table view switch.
 - UI-PAGE-NOTIFY-01: no Photo column (group icons aren't in the notification data).
 - UI-PAGE-FAV-02: local groups aren't in the ★ picker yet (use Favorites > Edit Mode > Move to).
 - UI-OWN-01: icon, profile picture and banner need image uploads; not built.

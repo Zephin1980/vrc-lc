@@ -536,6 +536,17 @@ fn fill_pages(ui: &MainWindow) {
         ]),
         25,
     ));
+    // One open row, as after clicking it (UI-PAGE-FEED-01).
+    let mut feed = g.get_feed();
+    feed.expandable = true;
+    if let Some(mut r) = slint::Model::row_data(&feed.rows, 0) {
+        r.expanded = true;
+        r.extra = "Sample World · Friends+ · US West\nStayed 1 h 12 min (until they moved on)\nBefore: Cozy Cabin · Public (2 h earlier)".into();
+        r.has_extra_picture = true;
+        r.extra_picture = sample_picture(320, 180, 60);
+        slint::Model::set_row_data(&feed.rows, 0, r);
+    }
+    g.set_feed(feed);
     g.set_feed_types(ModelRc::new(VecModel::from(vec![false, true, true, false, false, false, false])));
     let loc = |name: &str, status: &str, note: &str, place: &str, hue: u8, bg: bool| LocationCard {
         name: name.into(),
