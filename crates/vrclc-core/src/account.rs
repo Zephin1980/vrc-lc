@@ -7,7 +7,17 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Local, NaiveDateTime};
 use tokio::sync::mpsc;
 
+mod favorites;
+mod friends;
+mod groups;
+mod live;
 mod loads;
+#[cfg(test)]
+mod tests;
+
+use friends::{load_friends, refresh_friends, views};
+use groups::{load_group, reload_my_groups};
+use live::{handle_pipeline, pipeline_stopped, report_health, start_pipeline, stop_pipeline};
 
 use crate::api::{
     ApiClient, ApiConfig, ApiError, Avatar, CurrentUser, Favorite, FavoriteGroup, FavoriteKind, FavoritedThing, Group, GroupMember, GroupPost,
@@ -509,7 +519,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             send(Update::Friends(Vec::new()));
             send(Update::SignedOut { message: None });
         }
-        Command::RefreshFriends => refresh_friends(st, send).await,
         Command::SetStatus { status, description } => {
             let Some(id) = st.me.as_ref().map(|m| m.id.clone()) else {
                 crate::applog::warn("set status: not signed in yet, nothing sent");
@@ -532,65 +541,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't set your status", send).await,
             }
         }
-        Command::InviteMyself { location } => match st.api.invite_myself(&location).await {
-            Ok(()) => send(Update::Done("Invite sent to you in VRChat. Accept it in game to go there.".into())),
-            Err(e) => report(st, e, "Couldn't send the invite", send).await,
-        },
-        Command::InviteFriend { user_id, location, message_slot } => match st.api.invite_user(&user_id, &location, message_slot).await {
-            Ok(()) => send(Update::Done("Invite sent.".into())),
-            Err(e) => report(st, e, "Couldn't send the invite", send).await,
-        },
-        Command::RequestInvite { user_id, message_slot } => match st.api.request_invite(&user_id, message_slot).await {
-            Ok(()) => send(Update::Done("Invite requested.".into())),
-            Err(e) => report(st, e, "Couldn't request an invite", send).await,
-        },
-        Command::SendFriendRequest { user_id } => match st.api.send_friend_request(&user_id).await {
-            Ok(()) => send(Update::Done("Friend request sent.".into())),
-            Err(e) => report(st, e, "Couldn't send the friend request", send).await,
-        },
-        Command::LoadNotifications => match st.api.all_notifications().await {
-            Ok(mut list) => {
-                list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-                send(Update::Notifications(list));
-            }
-            Err(e) => report(st, e, "Couldn't load notifications", send).await,
-        },
-        Command::AcceptFriendRequest { notification_id } => match st.api.accept_friend_request(&notification_id).await {
-            Ok(()) => {
-                send(Update::Done("Friend request accepted.".into()));
-                if let Ok(list) = st.api.all_notifications().await {
-                    send(Update::Notifications(list));
-                }
-            }
-            Err(e) => report(st, e, "Couldn't accept the friend request", send).await,
-        },
-        Command::RespondNotification { notification_id, response_type, data } => {
-            match st.api.respond_notification_v2(&notification_id, &response_type, &data).await {
-                Ok(()) => {
-                    send(Update::Done("Done.".into()));
-                    if let Ok(list) = st.api.all_notifications().await {
-                        send(Update::Notifications(list));
-                    }
-                }
-                Err(e) => report(st, e, "Couldn't answer that notification", send).await,
-            }
-        }
-        Command::DeleteNotification { notification_id } => match st.api.delete_notification_v2(&notification_id).await {
-            Ok(()) => {
-                if let Ok(list) = st.api.all_notifications().await {
-                    send(Update::Notifications(list));
-                }
-            }
-            Err(e) => report(st, e, "Couldn't delete that notification", send).await,
-        },
-        Command::HideNotification { notification_id } => match st.api.hide_notification(&notification_id).await {
-            Ok(()) => {
-                if let Ok(list) = st.api.all_notifications().await {
-                    send(Update::Notifications(list));
-                }
-            }
-            Err(e) => report(st, e, "Couldn't dismiss the notification", send).await,
-        },
         Command::Presence { input, settings } => {
             if !settings.enabled || settings.application_id.trim().is_empty() {
                 if let Some(d) = &st.discord {
@@ -610,197 +560,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             let world = input.as_ref().and_then(|i| st.world_details.get(&i.location.world_id));
             let spec = crate::discord::presence_for(input.as_ref(), world, &settings);
             st.discord.get_or_insert_with(crate::discord::DiscordPresence::start).show(settings.application_id.trim(), spec);
-        }
-        Command::LoadFavorites => load_favorites(st, send).await,
-        Command::LoadSavedMessages => {
-            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-            let invite = st.api.saved_messages(&me, MessageKind::Invite).await;
-            let request = st.api.saved_messages(&me, MessageKind::Request).await;
-            match (invite, request) {
-                (Ok(invite), Ok(request)) => send(Update::SavedMessages { invite, request }),
-                (Err(e), _) | (_, Err(e)) => report(st, e, "Couldn't load your saved messages", send).await,
-            }
-        }
-        Command::SetSavedMessage { kind, slot, text } => {
-            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-            match st.api.set_saved_message(&me, kind, slot, text.trim()).await {
-                Ok(_) => {
-                    send(Update::Done("Message saved.".into()));
-                    let invite = st.api.saved_messages(&me, MessageKind::Invite).await.unwrap_or_default();
-                    let request = st.api.saved_messages(&me, MessageKind::Request).await.unwrap_or_default();
-                    send(Update::SavedMessages { invite, request });
-                }
-                Err(e) => report(st, e, "Couldn't save the message", send).await,
-            }
-        }
-        Command::LoadMyGroups => {
-            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-            match st.api.my_groups(&me).await {
-                Ok(list) => send(Update::MyGroups(list)),
-                Err(e) => report(st, e, "Couldn't load your groups", send).await,
-            }
-        }
-        Command::GroupAdmin { group_id, action } => {
-            let done = match group_admin(&st.api, &group_id, action).await {
-                Ok(done) => done,
-                Err(e) => return report(st, e, "VRChat didn't make that change", send).await,
-            };
-            crate::applog::info(&format!("group {group_id}: {done}"));
-            send(Update::Done(done));
-            reload_group(st, &group_id, send).await;
-        }
-        Command::BanFromGroup { group_id, user_id } => match st.api.ban_from_group(&group_id, &user_id).await {
-            Ok(()) => {
-                send(Update::Done("Banned.".into()));
-                let bans = all_bans(&st.api, &group_id).await;
-                send(Update::GroupBans { group_id, bans });
-            }
-            Err(e) => report(st, e, "Couldn't ban that user", send).await,
-        },
-        Command::UnbanFromGroup { group_id, user_id } => match st.api.unban_from_group(&group_id, &user_id).await {
-            Ok(()) => {
-                send(Update::Done("Unbanned.".into()));
-                let bans = all_bans(&st.api, &group_id).await;
-                send(Update::GroupBans { group_id, bans });
-            }
-            Err(e) => report(st, e, "Couldn't unban that user", send).await,
-        },
-        Command::ImportBans { group_id, user_ids } => {
-            let already: HashSet<String> = all_bans(&st.api, &group_id).await.unwrap_or_default().into_iter().map(|b| b.user_id).collect();
-            let todo: Vec<&String> = user_ids.iter().filter(|id| !already.contains(*id)).collect();
-            let (mut done, mut failed) = (0, 0);
-            for (i, id) in todo.iter().enumerate() {
-                send(Update::Busy(format!("Banning {} of {}…", i + 1, todo.len())));
-                match st.api.ban_from_group(&group_id, id).await {
-                    Ok(()) => done += 1,
-                    Err(ApiError::Unauthorized(_)) => return session_expired(st, send).await,
-                    Err(_) => failed += 1,
-                }
-            }
-            let skipped = user_ids.len() - todo.len();
-            send(Update::Done(format!("Import finished: {done} banned, {skipped} already banned, {failed} failed.")));
-            let bans = all_bans(&st.api, &group_id).await;
-            send(Update::GroupBans { group_id, bans });
-        }
-        Command::GroupMembership { group_id, action } => {
-            let result = match action {
-                Membership::Join => st.api.join_group(&group_id).await.map(|status| match status.as_str() {
-                    "requested" => "Asked to join. The group's moderators will decide.",
-                    _ => "Joined the group.",
-                }),
-                Membership::Leave => st.api.leave_group(&group_id).await.map(|()| "Left the group."),
-                Membership::CancelRequest => st.api.cancel_group_request(&group_id).await.map(|()| "Join request taken back."),
-            };
-            match result {
-                Ok(done) => {
-                    crate::applog::info(&format!("group {group_id}: {done}"));
-                    send(Update::Done(done.into()));
-                    reload_my_groups(st, send).await;
-                    reload_group(st, &group_id, send).await;
-                }
-                Err(e) => report(st, e, "VRChat didn't change your membership", send).await,
-            }
-        }
-        Command::RepresentGroup { group_id, on } => match st.api.represent_group(&group_id, on).await {
-            Ok(()) => {
-                send(Update::Done(if on { "This group now shows on your profile." } else { "This group no longer shows on your profile." }.into()));
-                if let Some(me) = st.me.as_ref().map(|m| m.id.clone()) {
-                    if let Ok(list) = st.api.my_groups(&me).await {
-                        send(Update::MyGroups(list));
-                    }
-                    // Your profile's Represented Group card.
-                    let group = st.api.represented_group(&me).await.ok().flatten();
-                    send(Update::Represented { user_id: me, group });
-                }
-            }
-            Err(e) => report(st, e, "Couldn't change which group you represent", send).await,
-        },
-        Command::AddFavorite { kind, thing_id } => {
-            let groups = match st.api.favorite_groups().await {
-                Ok(g) => g,
-                Err(e) => return report(st, e, "Couldn't load your favorite groups", send).await,
-            };
-            let Some(group) = groups.iter().find(|g| g.kind == kind.api_name()) else {
-                return send(Update::Problem("You have no favorite group for that yet.".into()));
-            };
-            match st.api.add_favorite(kind, &thing_id, &group.name).await {
-                Ok(_) => {
-                    send(Update::Done(format!("Added to {}.", if group.display_name.is_empty() { &group.name } else { &group.display_name })));
-                    load_favorites(st, send).await;
-                }
-                // A full group comes back as an error from VRChat; show what it said.
-                Err(e) => report(st, e, "Couldn't add the favorite", send).await,
-            }
-        }
-        Command::RemoveFavorite { favorite_id } => match st.api.remove_favorite(&favorite_id).await {
-            Ok(()) => {
-                send(Update::Done("Removed from favorites.".into()));
-                load_favorites(st, send).await;
-            }
-            Err(e) => report(st, e, "Couldn't remove the favorite", send).await,
-        },
-        Command::ImportFavorites { kind, ids } => {
-            let groups = match st.api.favorite_groups().await {
-                Ok(g) => g,
-                Err(e) => return report(st, e, "Couldn't load your favorite groups", send).await,
-            };
-            let names: Vec<String> = groups.iter().filter(|g| g.kind == kind.api_name()).map(|g| g.name.clone()).collect();
-            if names.is_empty() {
-                return send(Update::Problem("You have no favorite group for that yet.".into()));
-            }
-            let (mut added, mut failed) = (0, 0);
-            // Fill the groups in order; VRChat refuses a favorite once a group is full.
-            let mut group = 0;
-            for (i, id) in ids.iter().enumerate() {
-                send(Update::Busy(format!("Adding {} of {}…", i + 1, ids.len())));
-                loop {
-                    match st.api.add_favorite(kind, id, &names[group]).await {
-                        Ok(_) => {
-                            added += 1;
-                            break;
-                        }
-                        Err(ApiError::Unauthorized(_)) => return session_expired(st, send).await,
-                        Err(_) if group + 1 < names.len() => group += 1,
-                        Err(_) => {
-                            failed += 1;
-                            break;
-                        }
-                    }
-                }
-            }
-            send(Update::Done(format!("Import finished: {added} added, {failed} not added (already a favorite, or your groups are full).")));
-            load_favorites(st, send).await;
-        }
-        Command::LoadMyAvatars => match st.api.my_avatars().await {
-            Ok(list) => send(Update::MyAvatars(list)),
-            Err(e) => report(st, e, "Couldn't load your avatars", send).await,
-        },
-        Command::SelectAvatar { avatar_id } => match st.api.select_avatar(&avatar_id).await {
-            Ok(()) => {
-                send(Update::Done("Avatar changed.".into()));
-                send(Update::AvatarWorn { avatar_id });
-            }
-            Err(e) => report(st, e, "Couldn't change your avatar", send).await,
-        },
-        Command::Unfriend { user_id } => match st.api.unfriend(&user_id).await {
-            Ok(()) => {
-                send(Update::Done("Removed from your friends.".into()));
-                refresh_friends(st, send).await;
-            }
-            Err(e) => report(st, e, "Couldn't remove that friend", send).await,
-        },
-        Command::BulkUnfriend { user_ids } => {
-            let total = user_ids.len();
-            let mut failed = 0;
-            for (i, id) in user_ids.iter().enumerate() {
-                if st.api.unfriend(id).await.is_err() {
-                    failed += 1;
-                }
-                send(Update::Progress { what: "Unfriending".into(), done: i + 1, total });
-                let_clicks_through(st, send).await;
-            }
-            send(Update::Done(if failed == 0 { format!("Removed {total} friends.") } else { format!("Removed {} friends; {failed} couldn't be removed.", total - failed) }));
-            refresh_friends(st, send).await;
         }
         Command::UpdateProfile { changes } => {
             let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
@@ -831,86 +590,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't save your profile", send).await,
             }
         }
-        Command::LoadModerations => match st.api.player_moderations().await {
-            Ok(list) => send(Update::Moderations(list)),
-            Err(e) => report(st, e, "Couldn't load your blocks and mutes", send).await,
-        },
-        Command::Unmoderate { user_id, kind } => match st.api.unmoderate(&user_id, &kind).await {
-            Ok(()) => {
-                send(Update::Done("Undone.".into()));
-                if let Ok(list) = st.api.player_moderations().await {
-                    send(Update::Moderations(list));
-                }
-            }
-            Err(e) => report(st, e, "Couldn't undo that", send).await,
-        },
-        Command::UpdateFavoriteGroup { kind, name, display_name, visibility } => {
-            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-            match st.api.update_favorite_group(kind.api_name(), &name, &me, display_name.as_deref(), visibility.as_deref()).await {
-                Ok(()) => {
-                    send(Update::Done("Favorite group saved.".into()));
-                    load_favorites(st, send).await;
-                }
-                Err(e) => report(st, e, "Couldn't change the favorite group", send).await,
-            }
-        }
-        Command::LoadUserBriefs { user_ids } => {
-            let total = user_ids.len();
-            for (i, id) in user_ids.iter().enumerate() {
-                if let Ok(u) = st.api.user(id).await {
-                    send(Update::UserBrief(Box::new(u)));
-                }
-                if total > 3 {
-                    send(Update::Progress { what: "Loading profiles".into(), done: i + 1, total });
-                }
-                let_clicks_through(st, send).await;
-            }
-        }
-        Command::LoadMutualCounts { user_ids } => {
-            let total = user_ids.len();
-            for (i, id) in user_ids.iter().enumerate() {
-                if let Ok(m) = st.api.mutual_friends(id).await {
-                    send(Update::MutualCount { user_id: id.clone(), count: m.len() });
-                }
-                send(Update::Progress { what: "Loading mutual friends".into(), done: i + 1, total });
-                let_clicks_through(st, send).await;
-            }
-        }
-        Command::SetUserNote { user_id, note } => match st.api.set_user_note(&user_id, note.trim()).await {
-            Ok(()) => send(Update::Done("VRChat note saved.".into())),
-            Err(e) => report(st, e, "Couldn't save the note on VRChat", send).await,
-        },
-        Command::SetFavoriteGroup { kind, thing_id, group } => {
-            let existing = match st.api.favorites(kind).await {
-                Ok(list) => list.into_iter().find(|f| f.favorite_id == thing_id),
-                Err(e) => return report(st, e, "Couldn't load your favorites", send).await,
-            };
-            if existing.as_ref().is_some_and(|f| group.as_ref().is_some_and(|g| f.tags.contains(g))) {
-                return;
-            }
-            if let Some(f) = existing {
-                if let Err(e) = st.api.remove_favorite(&f.id).await {
-                    return report(st, e, "Couldn't change the favorite", send).await;
-                }
-            }
-            match group {
-                Some(g) => match st.api.add_favorite(kind, &thing_id, &g).await {
-                    Ok(_) => send(Update::Done("Favorite saved.".into())),
-                    // A full group comes back as an error from VRChat; show what it said.
-                    Err(e) => report(st, e, "Couldn't add the favorite", send).await,
-                },
-                None => send(Update::Done("Removed from favorites.".into())),
-            }
-            load_favorites(st, send).await;
-        }
-        Command::CreateInstance { world_id, access, region } => {
-            let Some(owner) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-            match st.api.create_instance(&world_id, access, &region, &owner).await {
-                Ok(inst) if !inst.location.is_empty() => send(Update::InstanceCreated { location: inst.location }),
-                Ok(_) => send(Update::Problem("VRChat created the instance but didn't say where it is.".into())),
-                Err(e) => report(st, e, "Couldn't start a new instance", send).await,
-            }
-        }
         Command::LoadPictures { requests, urgent } => {
             for req in requests {
                 if !req.url.is_empty() && st.pictures_requested.insert(req.clone()) {
@@ -931,129 +610,50 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         | Command::LoadMoreMembers { .. }
         | Command::Search { .. }
         | Command::SearchGroups { .. } => {}
+        // Groups: see groups.rs.
+        c @ (Command::LoadMyGroups
+        | Command::GroupAdmin { .. }
+        | Command::BanFromGroup { .. }
+        | Command::UnbanFromGroup { .. }
+        | Command::ImportBans { .. }
+        | Command::GroupMembership { .. }
+        | Command::RepresentGroup { .. }) => groups::handle(st, c, send).await,
+        // Favorites: see favorites.rs.
+        c @ (Command::LoadFavorites
+        | Command::AddFavorite { .. }
+        | Command::RemoveFavorite { .. }
+        | Command::ImportFavorites { .. }
+        | Command::LoadMyAvatars
+        | Command::SelectAvatar { .. }
+        | Command::UpdateFavoriteGroup { .. }
+        | Command::SetFavoriteGroup { .. }) => favorites::handle(st, c, send).await,
+        // Friends: see friends.rs.
+        c @ (Command::RefreshFriends
+        | Command::InviteMyself { .. }
+        | Command::InviteFriend { .. }
+        | Command::RequestInvite { .. }
+        | Command::SendFriendRequest { .. }
+        | Command::LoadNotifications
+        | Command::AcceptFriendRequest { .. }
+        | Command::RespondNotification { .. }
+        | Command::DeleteNotification { .. }
+        | Command::HideNotification { .. }
+        | Command::LoadSavedMessages
+        | Command::SetSavedMessage { .. }
+        | Command::Unfriend { .. }
+        | Command::BulkUnfriend { .. }
+        | Command::LoadModerations
+        | Command::Unmoderate { .. }
+        | Command::LoadUserBriefs { .. }
+        | Command::LoadMutualCounts { .. }
+        | Command::SetUserNote { .. }
+        | Command::CreateInstance { .. }) => friends::handle(st, c, send).await,
     }
 }
 
-/// After a change: reload the open group, reporting a failure.
-async fn reload_group(st: &mut State, group_id: &str, send: &impl Fn(Update)) {
-    if let Err(e) = load_group(&st.api, group_id, send).await {
-        report(st, e, "Couldn't load that group", send).await;
-    }
-}
 
-/// Loads a group's page: shown after the group itself arrives, then filled in.
-async fn load_group(api: &ApiClient, group_id: &str, send: &impl Fn(Update)) -> Result<(), ApiError> {
-    let started = std::time::Instant::now();
-    // One request for the group itself (the JSON tab and the typed record come from the
-    // same answer), shown at once; the rest follows together.
-    let json = api.group_json(group_id).await?;
-    let group: crate::api::Group = serde_json::from_value(json.clone()).unwrap_or_default();
-    let permissions: Vec<String> = json
-        .pointer("/myMember/permissions")
-        .and_then(|p| p.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-    // Bans and join requests are for members with rights; anyone else is always refused.
-    let member = json.get("myMember").is_some_and(|m| !m.is_null());
-    let first = GroupDetail { group: group.clone(), json: json.clone(), permissions: permissions.clone(), ..GroupDetail::default() };
-    send(Update::GroupDetail(Box::new(first)));
 
-    let gallery = json.pointer("/galleries/0/id").and_then(|v| v.as_str()).map(str::to_string);
-    let (posts, members, bans, announcement, roles, photos, events, requests) = tokio::join!(
-        async { api.group_posts(group_id).await.unwrap_or_default() },
-        async { api.group_members(group_id, 0).await.unwrap_or_default() },
-        async { if member { all_bans(api, group_id).await } else { None } },
-        async { api.group_announcement(group_id).await.ok().flatten() },
-        async { api.group_roles(group_id).await.unwrap_or_default() },
-        async {
-            match &gallery {
-                Some(g) => api.group_gallery_images(group_id, g).await.unwrap_or_default(),
-                None => Vec::new(),
-            }
-        },
-        async { api.group_events(group_id).await.unwrap_or_default() },
-        async {
-            if crate::api::has_permission(&permissions, "group-members-manage") { api.group_join_requests(group_id).await.ok() } else { None }
-        },
-    );
-    crate::applog::info(&format!("group {group_id} loaded in {:.1}s", started.elapsed().as_secs_f32()));
-    send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans, json, announcement, roles, photos, permissions, events, requests })));
-    Ok(())
-}
 
-/// Does one group admin action; the answer is what to tell the user.
-async fn group_admin(api: &ApiClient, group_id: &str, action: GroupAction) -> Result<String, ApiError> {
-    Ok(match action {
-        GroupAction::UpdateInfo(changes) => {
-            api.update_group(group_id, &changes).await?;
-            "Group info saved.".into()
-        }
-        GroupAction::SetPicture { banner, path } => {
-            let png = tokio::task::spawn_blocking(move || picture_as_png(&path)).await.map_err(|e| ApiError::Decode(e.to_string()))?.map_err(ApiError::Decode)?;
-            let file_id = api.upload_image(png, if banner { "gallery" } else { "icon" }).await?;
-            let key = if banner { "bannerId" } else { "iconId" };
-            api.update_group(group_id, &serde_json::json!({ key: file_id })).await?;
-            if banner { "Banner changed." } else { "Icon changed." }.into()
-        }
-        GroupAction::Announce { title, text, notify } => {
-            api.create_group_announcement(group_id, &title, &text, notify).await?;
-            "Announcement posted.".into()
-        }
-        GroupAction::RemoveAnnouncement => {
-            api.delete_group_announcement(group_id).await?;
-            "Announcement removed.".into()
-        }
-        GroupAction::Post { title, text, visibility, notify } => {
-            api.create_group_post(group_id, &title, &text, &visibility, notify).await?;
-            "Posted.".into()
-        }
-        GroupAction::DeletePost { post_id } => {
-            api.delete_group_post(group_id, &post_id).await?;
-            "Post deleted.".into()
-        }
-        GroupAction::CreateEvent(event) => {
-            api.create_group_event(group_id, &event).await?;
-            "Event created.".into()
-        }
-        GroupAction::DeleteEvent { event_id } => {
-            api.delete_group_event(group_id, &event_id).await?;
-            "Event deleted.".into()
-        }
-        GroupAction::SaveRole { role_id, role } => {
-            api.save_group_role(group_id, &role_id, &role).await?;
-            if role_id.is_empty() { "Role created." } else { "Role saved." }.into()
-        }
-        GroupAction::DeleteRole { role_id } => {
-            api.delete_group_role(group_id, &role_id).await?;
-            "Role deleted.".into()
-        }
-        GroupAction::SetMemberRole { user_id, role_id, on } => {
-            api.set_group_member_role(group_id, &user_id, &role_id, on).await?;
-            if on { "Role given." } else { "Role taken away." }.into()
-        }
-        GroupAction::Kick { user_id } => {
-            api.kick_group_member(group_id, &user_id).await?;
-            "Removed from the group.".into()
-        }
-        GroupAction::AnswerJoinRequest { user_id, accept, block } => {
-            api.answer_group_join_request(group_id, &user_id, accept, block).await?;
-            match (accept, block) {
-                (true, _) => "Request accepted.",
-                (false, true) => "Request rejected and blocked.",
-                (false, false) => "Request rejected.",
-            }
-            .into()
-        }
-    })
-}
-
-/// Reads a picture file (PNG, JPEG or WebP) and turns it into the PNG VRChat takes.
-fn picture_as_png(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let img = image::open(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| format!("couldn't make a PNG: {e}"))?;
-    Ok(out.into_inner())
-}
 
 /// Copies what now lives only on the profile page into the user record VRC-LC shows.
 fn merge_profile(user: &mut crate::api::LimitedUser, profile: &crate::api::PublicProfile) {
@@ -1069,32 +669,7 @@ fn merge_profile(user: &mut crate::api::LimitedUser, profile: &crate::api::Publi
     }
 }
 
-/// The whole ban list, or `None` if you can't see it.
-async fn all_bans(api: &ApiClient, group_id: &str) -> Option<Vec<GroupMember>> {
-    let mut all = Vec::new();
-    loop {
-        let page = api.group_bans(group_id, all.len()).await.ok()?;
-        let done = page.len() < 100;
-        all.extend(page);
-        if done || all.len() >= 5000 {
-            return Some(all);
-        }
-    }
-}
 
-async fn load_favorites(st: &mut State, send: &impl Fn(Update)) {
-    let groups = st.api.favorite_groups().await;
-    let friends = st.api.favorites(FavoriteKind::Friend).await;
-    let worlds = st.api.favorite_worlds().await;
-    let avatars = st.api.favorite_avatars().await;
-    match (groups, friends, worlds, avatars) {
-        (Ok(groups), Ok(friends), Ok(worlds), Ok(avatars)) => {
-            let limits = st.api.favorite_limits().await.map(|l| l.max_favorites_per_group).unwrap_or_default();
-            send(Update::Favorites(Box::new(FavoritesView { groups, friends, worlds, avatars, limits })));
-        }
-        (Err(e), ..) | (_, Err(e), ..) | (_, _, Err(e), _) | (.., Err(e)) => report(st, e, "Couldn't load favorites", send).await,
-    }
-}
 
 /// Shows an error, or signs out if the session ended.
 async fn report(st: &mut State, e: ApiError, what: &str, send: &impl Fn(Update)) {
@@ -1126,186 +701,15 @@ const FRIENDS_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 #[cfg(test)]
 const FRIENDS_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Reloads the groups you belong to in the background; problems only go to the log.
-async fn reload_my_groups(st: &mut State, send: &impl Fn(Update)) {
-    let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
-    match st.api.my_groups(&me).await {
-        Ok(list) => send(Update::MyGroups(list)),
-        Err(e) => crate::applog::warn(&format!("reloading your groups: {e}")),
-    }
-}
 
-async fn refresh_friends(st: &mut State, send: &impl Fn(Update)) {
-    send(Update::Busy("Loading friends…".into()));
-    load_friends(st, send, false).await;
-}
 
-/// Loads the whole friends list. `quiet`: a background re-sync, so problems only go to the
-/// log (a short outage shouldn't pop up an error every few minutes).
-async fn load_friends(st: &mut State, send: &impl Fn(Update), quiet: bool) {
-    let online = st.api.friends(false).await;
-    let offline = st.api.friends(true).await;
-    st.friends_failed = !matches!((&online, &offline), (Ok(_), Ok(_)));
-    match (online, offline) {
-        (Ok(on), Ok(off)) => {
-            let snapshot: Vec<FriendSnapshot> = on
-                .iter()
-                .chain(off.iter())
-                .map(|u| FriendSnapshot { user_id: u.id.clone(), display_name: u.display_name.clone(), trust_rank: u.trust_rank().to_string() })
-                .collect();
-            st.friends = Friends::from_lists(on, off);
-            if let Some(h) = &mut st.history {
-                match h.record_friend_snapshot(Local::now().naive_local(), &snapshot) {
-                    Ok(log) if !log.is_empty() => send(Update::FriendLog(log)),
-                    Ok(_) => {}
-                    Err(e) => send(Update::Problem(format!("Couldn't save the friend log: {e}"))),
-                }
-            }
-            look_up_worlds(st).await;
-            send(Update::Friends(views(st)));
-        }
-        (Err(ApiError::Unauthorized(_)), _) | (_, Err(ApiError::Unauthorized(_))) => session_expired(st, send).await,
-        (Err(e), _) | (_, Err(e)) if quiet => crate::applog::warn(&format!("friends re-sync: {e}")),
-        (Err(e), _) | (_, Err(e)) => send(Update::Problem(format!("Couldn't load friends: {e}"))),
-    }
-}
 
-/// Fetches names for worlds friends are in that we don't know yet.
-async fn look_up_worlds(st: &mut State) {
-    let wanted: HashSet<String> = st
-        .friends
-        .sorted()
-        .iter()
-        .filter_map(|f| match &f.presence {
-            Presence::InGame { location } => Location::parse(location).map(|l| l.world_id),
-            _ => None,
-        })
-        .filter(|id| !st.world_names.contains_key(id))
-        .take(WORLD_LOOKUPS_PER_REFRESH)
-        .collect();
-    for id in wanted {
-        if let Ok(world) = st.api.world(&id).await {
-            st.world_names.insert(id, world.name);
-        }
-    }
-}
 
-fn views(st: &State) -> Vec<FriendView> {
-    st.friends
-        .sorted()
-        .into_iter()
-        .map(|f| {
-            let world_name = match &f.presence {
-                Presence::InGame { location } => Location::parse(location).and_then(|l| st.world_names.get(&l.world_id).cloned()),
-                _ => None,
-            };
-            FriendView { friend: f.clone(), world_name }
-        })
-        .collect()
-}
 
-fn start_pipeline(st: &mut State) {
-    stop_pipeline(st);
-    let Some(token) = st.api.session_tokens().auth else { return };
-    let (tx, rx) = mpsc::channel(256);
-    let handle = tokio::spawn(pipeline::run(st.pipeline_config.clone(), token, tx));
-    st.pipeline = Some((handle, rx));
-    st.pipeline_was_connected = false;
-}
 
-fn stop_pipeline(st: &mut State) {
-    if let Some((handle, _)) = st.pipeline.take() {
-        handle.abort();
-    }
-}
 
-/// Sends the connection health if it changed.
-fn report_health(st: &mut State, send: &impl Fn(Update)) {
-    if let Some((ok, detail)) = st.api.reachability() {
-        st.health.servers = Some(ok);
-        st.health.servers_detail = detail;
-    }
-    if st.pipeline.is_none() && st.health.live {
-        st.health.live = false;
-        st.health.live_since = Some(Local::now().naive_local());
-        st.health.live_detail = "signed out".into();
-    }
-    if st.health != st.health_sent {
-        st.health_sent = st.health.clone();
-        send(Update::Health(st.health.clone()));
-    }
-}
 
-async fn handle_pipeline(st: &mut State, ev: PipelineEvent, send: &impl Fn(Update)) {
-    st.health.live_events += 1;
-    match &ev {
-        PipelineEvent::Connected => {
-            crate::applog::info(if st.pipeline_was_connected { "live updates: reconnected" } else { "live updates: connected" });
-            st.health.live = true;
-            st.health.live_since = Some(Local::now().naive_local());
-            st.health.live_detail.clear();
-        }
-        PipelineEvent::Disconnected { reason } => {
-            crate::applog::warn(&format!("live updates: disconnected ({reason}); reconnecting"));
-            st.health.live = false;
-            st.health.live_since = Some(Local::now().naive_local());
-            st.health.live_detail = reason.clone();
-        }
-        _ => {}
-    }
-    match &ev {
-        // After a reconnect we may have missed events; reload the list. The first
-        // connection follows a fresh load, so skip that one.
-        PipelineEvent::Connected => {
-            if std::mem::replace(&mut st.pipeline_was_connected, true) {
-                refresh_friends(st, send).await;
-                reload_my_groups(st, send).await;
-            }
-        }
-        PipelineEvent::GroupsChanged { kind } => {
-            crate::applog::info(&format!("live updates: {kind}; reloading your groups"));
-            reload_my_groups(st, send).await;
-        }
-        PipelineEvent::Notification(n) => send(Update::Notification(n.clone())),
-        PipelineEvent::UserUpdate => {
-            if let Ok(Login::SignedIn(me)) = st.api.current_user().await {
-                crate::applog::info(&format!("your profile changed on VRChat: status {:?} {:?}", me.status, me.status_description));
-                st.me = Some(me.clone());
-                send(Update::Me(me));
-            }
-        }
-        _ => {
-            let changes = st.friends.apply_all(&ev);
-            let any = !changes.is_empty();
-            for change in changes {
-                if let FriendChange::CameOnline { location, .. } | FriendChange::Moved { location, .. } = &change {
-                    if let Some(loc) = Location::parse(location) {
-                        if !st.world_names.contains_key(&loc.world_id) {
-                            if let Ok(w) = st.api.world(&loc.world_id).await {
-                                st.world_names.insert(loc.world_id, w.name);
-                            }
-                        }
-                    }
-                }
-                let time = Local::now().naive_local();
-                if let Some(h) = &mut st.history {
-                    let _ = h.record_friend_change(time, &change);
-                }
-                send(Update::FriendChange { time, change });
-            }
-            if any {
-                send(Update::Friends(views(st)));
-            }
-        }
-    }
-}
 
-async fn pipeline_stopped(st: &mut State, send: &impl Fn(Update)) {
-    let Some((handle, _)) = st.pipeline.take() else { return };
-    if let Ok(PipelineStop::Unauthorized) = handle.await {
-        session_expired(st, send).await;
-    }
-}
 
 async fn session_expired(st: &mut State, send: &impl Fn(Update)) {
     stop_pipeline(st);
@@ -1314,251 +718,4 @@ async fn session_expired(st: &mut State, send: &impl Fn(Update)) {
     st.friends = Friends::default();
     send(Update::Friends(Vec::new()));
     send(Update::SignedOut { message: Some("Your VRChat session ended. Please sign in again.".into()) });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::SessionTokens;
-    use futures_util::SinkExt;
-    use serde_json::json;
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-    use tokio::net::TcpListener;
-    use tokio_tungstenite::tungstenite::Message;
-    use wiremock::matchers::{method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    #[tokio::test]
-    async fn restores_session_loads_friends_and_follows_pipeline() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user/friends"))
-            .and(query_param("offline", "false"))
-            // Loaded once at sign-in; the first pipeline connection doesn't reload it.
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-                { "id": "usr_a", "displayName": "Ann", "location": "wrld_1:5~region(eu)" }
-            ])))
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user/friends"))
-            .and(query_param("offline", "true"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-                { "id": "usr_b", "displayName": "Bo", "location": "offline" }
-            ])))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/worlds/wrld_1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "wrld_1", "name": "Cozy Cabin" })))
-            .expect(1) // looked up once, then cached
-            .mount(&server)
-            .await;
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let ws_addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (tcp, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
-            let online = r#"{"type":"friend-online","content":"{\"userId\":\"usr_b\",\"location\":\"wrld_1:9\"}"}"#;
-            ws.send(Message::Text(online.into())).await.unwrap();
-            while ws.next().await.is_some() {}
-        });
-
-        let store = SecretStore::memory();
-        store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
-        let config = AccountConfig {
-            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
-            pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
-            history_path: None,
-            picture_cache: None,
-        };
-        let updates = Arc::new(Mutex::new(Vec::new()));
-        let (cmd_tx, cmd_rx) = mpsc::channel(8);
-        let sink = updates.clone();
-        let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
-
-        // Wait until Bo shows up as online through the pipeline.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let done = updates.lock().unwrap().iter().any(|u| matches!(u, Update::FriendChange { change: FriendChange::CameOnline { name, .. }, .. } if name == "Bo"));
-            if done {
-                break;
-            }
-            assert!(tokio::time::Instant::now() < deadline, "no pipeline update: {:#?}", updates.lock().unwrap());
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        drop(cmd_tx);
-        task.await.unwrap();
-
-        let updates = updates.lock().unwrap();
-        assert!(updates.iter().any(|u| matches!(u, Update::SignedIn { user, .. } if user.display_name == "Me")));
-        let Some(Update::Friends(last)) = updates.iter().rev().find(|u| matches!(u, Update::Friends(_))) else { panic!("no friends update") };
-        let names: Vec<_> = last.iter().map(|v| (v.friend.user.display_name.as_str(), v.world_name.as_deref())).collect();
-        assert_eq!(names, [("Ann", Some("Cozy Cabin")), ("Bo", Some("Cozy Cabin"))]);
-    }
-
-    #[tokio::test]
-    async fn loads_run_side_by_side() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user/friends"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .mount(&server)
-            .await;
-        // A slow world, then a quick avatar asked for right after it.
-        Mock::given(method("GET"))
-            .and(path("/api/1/worlds/wrld_slow"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "wrld_slow", "name": "Slow World" })).set_delay(Duration::from_millis(800)))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/avatars/avtr_quick"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "avtr_quick", "name": "Quick" })))
-            .mount(&server)
-            .await;
-        // A profile that's gone: its failure is still reported.
-        Mock::given(method("GET"))
-            .and(path("/api/1/users/usr_gone"))
-            .respond_with(ResponseTemplate::new(404).set_body_json(json!({ "error": { "message": "User not found" } })))
-            .mount(&server)
-            .await;
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let ws_addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (tcp, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
-            while ws.next().await.is_some() {}
-        });
-        let store = SecretStore::memory();
-        store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
-        let config = AccountConfig {
-            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
-            pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
-            history_path: None,
-            picture_cache: None,
-        };
-        let updates = Arc::new(Mutex::new(Vec::new()));
-        let (cmd_tx, cmd_rx) = mpsc::channel(8);
-        let sink = updates.clone();
-        let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
-        cmd_tx.send(Command::LoadWorld { world_id: "wrld_slow".into() }).await.unwrap();
-        cmd_tx.send(Command::LoadAvatar { avatar_id: "avtr_quick".into() }).await.unwrap();
-        cmd_tx.send(Command::LoadUser { user_id: "usr_gone".into() }).await.unwrap();
-        let started = tokio::time::Instant::now();
-        let deadline = started + Duration::from_secs(5);
-        let (mut avatar_at, mut world_at) = (None, None);
-        while avatar_at.is_none() || world_at.is_none() {
-            {
-                let u = updates.lock().unwrap();
-                if avatar_at.is_none() && u.iter().any(|u| matches!(u, Update::AvatarInfo(a) if a.id == "avtr_quick")) {
-                    avatar_at = Some(started.elapsed());
-                }
-                if world_at.is_none() && u.iter().any(|u| matches!(u, Update::WorldInfo(w) if w.id == "wrld_slow")) {
-                    world_at = Some(started.elapsed());
-                }
-            }
-            assert!(tokio::time::Instant::now() < deadline, "loads didn't finish: {:#?}", updates.lock().unwrap());
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(avatar_at.unwrap() < Duration::from_millis(500), "the avatar waited for the world: {avatar_at:?}");
-        assert!(world_at.unwrap() >= Duration::from_millis(800));
-        drop(cmd_tx);
-        task.await.unwrap();
-        assert!(updates.lock().unwrap().iter().any(|u| matches!(u, Update::Problem(p) if p.starts_with("Couldn't load that profile"))));
-    }
-
-    #[tokio::test]
-    async fn failed_friends_load_is_retried_soon() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })))
-            .mount(&server)
-            .await;
-        // VRChat has a hiccup on the first load, then answers.
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user/friends"))
-            .and(query_param("offline", "false"))
-            .respond_with(ResponseTemplate::new(502))
-            .up_to_n_times(1)
-            .with_priority(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user/friends"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "usr_a", "displayName": "Ann", "location": "offline" }])))
-            .mount(&server)
-            .await;
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let ws_addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (tcp, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
-            while ws.next().await.is_some() {}
-        });
-        let store = SecretStore::memory();
-        store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
-        let config = AccountConfig {
-            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
-            pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
-            history_path: None,
-            picture_cache: None,
-        };
-        let updates = Arc::new(Mutex::new(Vec::new()));
-        let (cmd_tx, cmd_rx) = mpsc::channel(8);
-        let sink = updates.clone();
-        let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let done = updates.lock().unwrap().iter().any(|u| matches!(u, Update::Friends(list) if list.len() == 1));
-            if done {
-                break;
-            }
-            assert!(tokio::time::Instant::now() < deadline, "friends never loaded: {:#?}", updates.lock().unwrap());
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        drop(cmd_tx);
-        task.await.unwrap();
-        assert!(updates.lock().unwrap().iter().any(|u| matches!(u, Update::Problem(p) if p.contains("Couldn't load friends"))));
-    }
-
-    #[tokio::test]
-    async fn expired_saved_session_asks_to_sign_in_and_forgets_it() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/1/auth/user"))
-            .respond_with(ResponseTemplate::new(401).set_body_json(json!({ "error": { "message": "Missing Credentials" } })))
-            .mount(&server)
-            .await;
-        let store = SecretStore::memory();
-        store.save(&SessionTokens { auth: Some("old".into()), two_factor_auth: None }).await.unwrap();
-        let updates = Arc::new(Mutex::new(Vec::new()));
-        let (cmd_tx, cmd_rx) = mpsc::channel(8);
-        drop(cmd_tx); // run restores, then stops because there are no commands
-        let sink = updates.clone();
-        let config = AccountConfig {
-            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
-            pipeline: PipelineConfig::default(),
-            history_path: None,
-            picture_cache: None,
-        };
-        run(config, store.clone(), cmd_rx, move |u| sink.lock().unwrap().push(u)).await;
-        assert!(matches!(updates.lock().unwrap().last(), Some(Update::SignedOut { message: Some(m) }) if m.contains("expired")));
-        assert_eq!(store.load().await.unwrap(), None);
-    }
-
-    use futures_util::StreamExt;
 }
