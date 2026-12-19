@@ -168,6 +168,8 @@ export global Pages {
     in-out property <string> search-message;
     in-out property <bool> search-by-login;
     in-out property <bool> search-labs;
+    // The results' scroll position; set to 0 when a new search comes back.
+    in-out property <length> search-scroll;
     callback search(int, string);
     callback search-clear();
     callback search-tab-changed(int);
@@ -818,6 +820,8 @@ export component SearchPage2 inherits VerticalLayout {
     HorizontalLayout {
         alignment: end;
         spacing: 16px;
+        // Empty on the Group tab; it mustn't take the results' space.
+        vertical-stretch: 0;
         if Pages.search-tab == 0: Check {
             text: "Sort by last logged in";
             checked <=> Pages.search-by-login;
@@ -845,7 +849,10 @@ export component SearchPage2 inherits VerticalLayout {
         vertical-stretch: 1;
         max-height: 100000px;
         viewport-height: grid.height;
+        viewport-y <=> Pages.search-scroll;
         grid := TileGrid {
+            // Without a y, a short list would be centred in the view.
+            y: 0;
             width: parent.visible-width;
             tiles: Pages.search-tiles;
             rows: Pages.search-rows;

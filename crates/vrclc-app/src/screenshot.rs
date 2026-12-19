@@ -646,6 +646,14 @@ fn fill_pages(ui: &MainWindow) {
     if let Some(t) = std::env::args().skip_while(|a| a != "--search-tab").nth(1).and_then(|t| t.parse().ok()) {
         g.set_search_tab(t);
         g.set_search_labs(true);
+        // A short list, to check it starts at the top.
+        let tiles: Vec<crate::Tile> = ["Example Club", "Sample Society"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| crate::Tile { title: (*n).into(), detail: "EXMPL.1234 · 42 members".into(), round: true, initial: n[..1].into(), col: i as i32, row: 0, ..Default::default() })
+            .collect();
+        g.set_search_tiles(ModelRc::new(VecModel::from(tiles)));
+        g.set_search_rows(1);
     }
     if std::env::args().any(|a| a == "--note") {
         g.set_note(crate::NoteView {

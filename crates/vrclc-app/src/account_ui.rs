@@ -990,6 +990,7 @@ fn apply_update(ui: &MainWindow, update: Update) {
                 st.people = users;
                 st.worlds = worlds;
             });
+            ui.global::<crate::Pages>().set_search_scroll(0.0);
             ui.set_people(set_list("search-people", people));
             ui.set_worlds(set_list("search-worlds", world_items));
         }
@@ -1042,6 +1043,7 @@ fn apply_update(ui: &MainWindow, update: Update) {
         }
         Update::GroupResults { groups, .. } => {
             with_state(|st| st.group_results = groups);
+            ui.global::<crate::Pages>().set_search_scroll(0.0);
             crate::pages_ui::refresh_soon(ui);
         }
         Update::Moderations(list) => {

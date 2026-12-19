@@ -1831,6 +1831,7 @@ pub fn start(ui: &MainWindow) {
     let weak = ui.as_weak();
     g.on_search_tab_changed(move |_| {
         if let Some(ui) = weak.upgrade() {
+            ui.global::<Pages>().set_search_scroll(0.0);
             refresh(&ui);
         }
     });
