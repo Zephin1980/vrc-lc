@@ -283,6 +283,14 @@ empty page can be told apart from a failed read.
 Your groups (right panel) load at sign-in and reload when VRChat reports a group event
 ("group-joined", "group-left", ...), on every reconnect, and with the 10-minute re-sync.
 
+
+### DATA-LOAD-01 Loading speed
+API requests average at most 2 a second, but up to 8 go out together after a quiet spell, so a
+page's requests leave at once; 429 answers still back off. A page shows its first answer as soon
+as it arrives and fills in the rest as it comes: a group's card and Info tab appear after one
+request, and its posts, members, announcement, roles, photos, events (and, for members, bans and
+join requests) are then fetched together. Pictures download up to 4 at a time, starting at least
+150 ms apart; cached ones only wait for a free slot. Each group load's time is logged.
 ### UI-DETAIL-PIC-01 Picture viewer
 On a person, world, avatar or group page, clicking the banner (or big picture) or the round
 icon opens it over the details panel: as large as fits (at most twice its real size), title

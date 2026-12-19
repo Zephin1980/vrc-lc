@@ -307,10 +307,10 @@ impl ApiClient {
         }
     }
 
-    /// Keeps requests to one per `min_interval` on average, but lets a few go together
-    /// after a quiet spell (opening a profile makes several at once).
+    /// Keeps requests to one per `min_interval` on average, but lets a page's worth go
+    /// together after a quiet spell (opening a group makes eight at once).
     async fn wait_turn(&self) {
-        const BURST: u32 = 3;
+        const BURST: u32 = 8;
         let mut next = self.next_request_at.lock().await;
         let now = Instant::now();
         let floor = now.checked_sub(self.config.min_interval * (BURST - 1)).unwrap_or(now);

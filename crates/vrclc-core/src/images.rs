@@ -1,8 +1,9 @@
 //! Pictures from VRChat (profile icons, avatar and world thumbnails), downloaded once
 //! and kept small on disk in `$XDG_CACHE_HOME/vrc-lc/images/`.
 //!
-//! Pictures are fetched one at a time on their own queue, apart from API requests, so a
-//! long friends list never holds up anything else. Only VRChat's own servers are asked.
+//! Pictures are fetched on their own queue, apart from API requests, so a long friends
+//! list never holds up anything else: a few at once, with downloads started at least
+//! `SPACING` apart. Only VRChat's own servers are asked.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -12,8 +13,10 @@ use std::time::Duration;
 use reqwest::Url;
 use tokio::sync::mpsc;
 
-/// Pause between downloads, to stay polite.
+/// Least time between starting two downloads, to stay polite.
 const SPACING: Duration = Duration::from_millis(150);
+/// Pictures fetched at once (cached ones only wait for a slot, not for `SPACING`).
+const PARALLEL: usize = 4;
 /// Pictures bigger than this are refused.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Cached pictures older than this are deleted at startup (pictures change URL when
@@ -82,6 +85,11 @@ impl PictureFetcher {
 
     /// The picture, from the cache or downloaded. The flag says whether it was downloaded.
     pub async fn get(&self, req: &PictureRequest) -> Result<(Picture, bool), String> {
+        self.get_paced(req, None).await
+    }
+
+    /// Like `get`; a download first waits its turn at `gate` (the earliest next start).
+    async fn get_paced(&self, req: &PictureRequest, gate: Option<&tokio::sync::Mutex<tokio::time::Instant>>) -> Result<(Picture, bool), String> {
         let cached = self.cache_path(req);
         if let Some(path) = cached.clone().filter(|p| p.is_file()) {
             let pic = tokio::task::spawn_blocking(move || decode_file(&path)).await.map_err(|e| e.to_string())?;
@@ -92,6 +100,11 @@ impl PictureFetcher {
         let url = Url::parse(&req.url).map_err(|e| format!("bad picture link: {e}"))?;
         if !self.allowed(&url) {
             return Err(format!("not a VRChat picture link: {}", url.host_str().unwrap_or("")));
+        }
+        if let Some(gate) = gate {
+            let mut next = gate.lock().await;
+            tokio::time::sleep_until(*next).await;
+            *next = tokio::time::Instant::now() + SPACING;
         }
         let resp = self.http.get(url).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
@@ -118,40 +131,55 @@ impl PictureFetcher {
     }
 }
 
-/// Fetches requests as they arrive; `urgent` ones (`true`) jump the queue.
+/// Fetches requests as they arrive, `PARALLEL` at a time; `urgent` ones (`true`) jump
+/// the queue.
 pub async fn run_fetcher(fetcher: PictureFetcher, mut requests: mpsc::UnboundedReceiver<(PictureRequest, bool)>, done: mpsc::UnboundedSender<PictureResult>) {
     if let Some(dir) = fetcher.cache_dir.clone() {
         tokio::task::spawn_blocking(move || prune(&dir));
     }
+    let fetcher = Arc::new(fetcher);
+    let gate = Arc::new(tokio::sync::Mutex::new(tokio::time::Instant::now()));
     let mut queue: VecDeque<PictureRequest> = VecDeque::new();
+    let mut running = tokio::task::JoinSet::new();
     let mut failures = 0u32;
+    let mut closed = false;
     loop {
         while let Ok((req, urgent)) = requests.try_recv() {
             if urgent { queue.push_front(req) } else { queue.push_back(req) }
         }
-        let req = match queue.pop_front() {
-            Some(r) => r,
-            None => match requests.recv().await {
-                Some((r, _)) => r,
-                None => return,
-            },
-        };
-        let (picture, downloaded) = match fetcher.get(&req).await {
-            Ok((p, d)) => (Some(Arc::new(p)), d),
-            Err(e) => {
-                // A few are enough to see what's wrong; don't flood the log.
-                failures += 1;
-                if failures <= 5 {
-                    crate::applog::warn(&format!("picture {}: {e}", req.url));
-                }
-                (None, true)
-            }
-        };
-        if done.send(PictureResult { request: req, picture }).is_err() {
+        while running.len() < PARALLEL {
+            let Some(req) = queue.pop_front() else { break };
+            let (fetcher, gate) = (fetcher.clone(), gate.clone());
+            running.spawn(async move {
+                let result = fetcher.get_paced(&req, Some(&gate)).await;
+                (req, result)
+            });
+        }
+        if closed && running.is_empty() {
             return;
         }
-        if downloaded {
-            tokio::time::sleep(SPACING).await;
+        tokio::select! {
+            msg = requests.recv(), if !closed => match msg {
+                Some((req, urgent)) => if urgent { queue.push_front(req) } else { queue.push_back(req) },
+                None => closed = true,
+            },
+            Some(joined) = running.join_next(), if !running.is_empty() => {
+                let Ok((request, result)) = joined else { continue };
+                let picture = match result {
+                    Ok((p, _)) => Some(Arc::new(p)),
+                    Err(e) => {
+                        // A few are enough to see what's wrong; don't flood the log.
+                        failures += 1;
+                        if failures <= 5 {
+                            crate::applog::warn(&format!("picture {}: {e}", request.url));
+                        }
+                        None
+                    }
+                };
+                if done.send(PictureResult { request, picture }).is_err() {
+                    return;
+                }
+            }
         }
     }
 }
@@ -206,6 +234,29 @@ mod tests {
         let img = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]));
         img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
         out
+    }
+
+    #[tokio::test]
+    async fn fetches_several_pictures_at_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(png_bytes(8, 8)).set_delay(Duration::from_millis(400)))
+            .mount(&server)
+            .await;
+        let host = Url::parse(&server.uri()).unwrap().host_str().unwrap().to_string();
+        let f = PictureFetcher { http: reqwest::Client::new(), api_host: host, cache_dir: None };
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (done_tx, mut done) = mpsc::unbounded_channel();
+        let started = std::time::Instant::now();
+        tokio::spawn(run_fetcher(f, rx, done_tx));
+        for i in 0..4 {
+            tx.send((PictureRequest { url: format!("{}/api/1/image/file_{i}/1/256", server.uri()), size: 8 }, false)).unwrap();
+        }
+        for _ in 0..4 {
+            assert!(done.recv().await.unwrap().picture.is_some());
+        }
+        // One at a time would take 4 × 400 ms; together it's one delay plus the start spacing.
+        assert!(started.elapsed() < Duration::from_millis(1300), "took {:?}", started.elapsed());
     }
 
     #[tokio::test]

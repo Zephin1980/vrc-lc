@@ -1035,29 +1035,44 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
 }
 
 async fn load_group(st: &mut State, group_id: &str, send: &impl Fn(Update)) {
-    let group = match st.api.group(group_id).await {
-        Ok(g) => g,
+    let started = std::time::Instant::now();
+    // One request for the group itself (the JSON tab and the typed record come from the
+    // same answer), shown at once; the rest follows together.
+    let json = match st.api.group_json(group_id).await {
+        Ok(j) => j,
         Err(e) => return report(st, e, "Couldn't load that group", send).await,
     };
-    let posts = st.api.group_posts(group_id).await.unwrap_or_default();
-    let members = st.api.group_members(group_id, 0).await.unwrap_or_default();
-    // Seeing bans needs moderation rights; without them this simply fails.
-    let bans = all_bans(&st.api, group_id).await;
-    let json = st.api.group_json(group_id).await.unwrap_or(serde_json::Value::Null);
-    let announcement = st.api.group_announcement(group_id).await.ok().flatten();
-    let roles = st.api.group_roles(group_id).await.unwrap_or_default();
-    let gallery = json.pointer("/galleries/0/id").and_then(|v| v.as_str()).map(str::to_string);
-    let photos = match gallery {
-        Some(g) => st.api.group_gallery_images(group_id, &g).await.unwrap_or_default(),
-        None => Vec::new(),
-    };
+    let group: crate::api::Group = serde_json::from_value(json.clone()).unwrap_or_default();
     let permissions: Vec<String> = json
         .pointer("/myMember/permissions")
         .and_then(|p| p.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
-    let events = st.api.group_events(group_id).await.unwrap_or_default();
-    let requests = if crate::api::has_permission(&permissions, "group-members-manage") { st.api.group_join_requests(group_id).await.ok() } else { None };
+    // Bans and join requests are for members with rights; anyone else is always refused.
+    let member = json.get("myMember").is_some_and(|m| !m.is_null());
+    let first = GroupDetail { group: group.clone(), json: json.clone(), permissions: permissions.clone(), ..GroupDetail::default() };
+    send(Update::GroupDetail(Box::new(first)));
+
+    let api = &st.api;
+    let gallery = json.pointer("/galleries/0/id").and_then(|v| v.as_str()).map(str::to_string);
+    let (posts, members, bans, announcement, roles, photos, events, requests) = tokio::join!(
+        async { api.group_posts(group_id).await.unwrap_or_default() },
+        async { api.group_members(group_id, 0).await.unwrap_or_default() },
+        async { if member { all_bans(api, group_id).await } else { None } },
+        async { api.group_announcement(group_id).await.ok().flatten() },
+        async { api.group_roles(group_id).await.unwrap_or_default() },
+        async {
+            match &gallery {
+                Some(g) => api.group_gallery_images(group_id, g).await.unwrap_or_default(),
+                None => Vec::new(),
+            }
+        },
+        async { api.group_events(group_id).await.unwrap_or_default() },
+        async {
+            if crate::api::has_permission(&permissions, "group-members-manage") { api.group_join_requests(group_id).await.ok() } else { None }
+        },
+    );
+    crate::applog::info(&format!("group {group_id} loaded in {:.1}s", started.elapsed().as_secs_f32()));
     send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans, json, announcement, roles, photos, permissions, events, requests })));
 }
 
