@@ -7,9 +7,11 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Local, NaiveDateTime};
 use tokio::sync::mpsc;
 
+mod loads;
+
 use crate::api::{
     ApiClient, ApiConfig, ApiError, Avatar, CurrentUser, Favorite, FavoriteGroup, FavoriteKind, FavoritedThing, Group, GroupMember, GroupPost,
-    LabsFilter, LimitedUser, LimitedWorld, Login, MessageKind, MyGroup, NewInstanceAccess, SavedMessage, Status, TwoFactorMethod, World,
+    LimitedUser, LimitedWorld, Login, MessageKind, MyGroup, NewInstanceAccess, SavedMessage, Status, TwoFactorMethod, World,
 };
 use crate::friend_history::{FriendLogEntry, FriendSnapshot};
 use crate::history::History;
@@ -298,7 +300,10 @@ impl Default for AccountConfig {
 }
 
 struct State {
-    api: ApiClient,
+    /// Shared with loads running in the background (`loads`).
+    api: std::sync::Arc<ApiClient>,
+    /// Where background loads send their results.
+    out: loads::Out,
     store: SecretStore,
     pipeline_config: PipelineConfig,
     friends: Friends,
@@ -357,8 +362,9 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
     let (pictures, picture_requests) = mpsc::unbounded_channel();
     let (picture_done, mut pictures_done) = mpsc::unbounded_channel();
     tokio::spawn(crate::images::run_fetcher(api.picture_fetcher(config.picture_cache), picture_requests, picture_done));
+    let (back_tx, mut back) = mpsc::unbounded_channel();
     let mut st = State {
-        api,
+        api: std::sync::Arc::new(api),
         store,
         pipeline_config: config.pipeline,
         friends: Friends::default(),
@@ -378,6 +384,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
         health_sent: Health::default(),
         file_sizes: HashMap::new(),
         inbox: commands,
+        out: loads::Out(back_tx),
         deferred: std::collections::VecDeque::new(),
     };
 
@@ -407,6 +414,11 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
                 None => break,
             },
             Some(done) = pictures_done.recv() => send(Update::Picture(done)),
+            Some(b) = back.recv() => match b {
+                loads::Back::Update(u) => send(u),
+                loads::Back::Failed(e, what) => report(&mut st, e, what, &send).await,
+                loads::Back::Learn(f) => f(&mut st),
+            },
             _ = resync.tick() => {
                 retry_armed = false;
                 if st.me.is_some() && st.pipeline.is_some() {
@@ -454,6 +466,11 @@ async fn restore(st: &mut State, send: &impl Fn(Update)) {
 }
 
 async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
+    // Read-only loads run side by side in the background.
+    let cmd = match loads::spawn(st, cmd) {
+        Ok(()) => return,
+        Err(cmd) => cmd,
+    };
     match cmd {
         Command::SignIn { username, password } => {
             send(Update::Busy("Signing in…".into()));
@@ -531,47 +548,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             Ok(()) => send(Update::Done("Friend request sent.".into())),
             Err(e) => report(st, e, "Couldn't send the friend request", send).await,
         },
-        Command::Search { query, include_labs } => {
-            let query = query.trim().to_string();
-            if query.is_empty() {
-                return;
-            }
-            send(Update::Busy(format!("Searching for \"{query}\"…")));
-            let users = st.api.search_users(&query, 30).await;
-            let worlds = st.api.search_worlds(&query, 30, LabsFilter::Exclude).await;
-            let labs = match include_labs {
-                true => st.api.search_worlds(&query, 30, LabsFilter::Only).await,
-                false => Ok(Vec::new()),
-            };
-            let worlds = worlds.and_then(|mut w| {
-                w.extend(labs?);
-                Ok(w)
-            });
-            // Search only finds public worlds, so look through your own too (loaded once).
-            if st.my_worlds.is_none() {
-                match st.api.my_worlds().await {
-                    Ok(mine) => {
-                        crate::applog::info(&format!("search: found {} worlds of yours", mine.len()));
-                        st.my_worlds = Some(mine);
-                    }
-                    Err(e) => crate::applog::warn(&format!("search: couldn't list your worlds: {e}")),
-                }
-            }
-            match (users, worlds) {
-                (Ok(users), Ok(public)) => {
-                    let q = query.to_lowercase();
-                    let mut worlds: Vec<LimitedWorld> =
-                        st.my_worlds.iter().flatten().filter(|w| w.name.to_lowercase().contains(&q) || w.id == query).cloned().collect();
-                    for w in public {
-                        if !worlds.iter().any(|m| m.id == w.id) {
-                            worlds.push(w);
-                        }
-                    }
-                    send(Update::SearchResults { query, users, worlds })
-                }
-                (Err(e), _) | (_, Err(e)) => report(st, e, "Search failed", send).await,
-            }
-        }
         Command::LoadNotifications => match st.api.all_notifications().await {
             Ok(mut list) => {
                 list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -664,7 +640,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't load your groups", send).await,
             }
         }
-        Command::LoadGroup { group_id } => load_group(st, &group_id, send).await,
         Command::GroupAdmin { group_id, action } => {
             let done = match group_admin(&st.api, &group_id, action).await {
                 Ok(done) => done,
@@ -672,16 +647,8 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             };
             crate::applog::info(&format!("group {group_id}: {done}"));
             send(Update::Done(done));
-            load_group(st, &group_id, send).await;
+            reload_group(st, &group_id, send).await;
         }
-        Command::LoadMemberRoles { group_id, user_id } => match st.api.group_member_roles(&group_id, &user_id).await {
-            Ok(role_ids) => send(Update::MemberRoles { group_id, user_id, role_ids }),
-            Err(e) => report(st, e, "Couldn't load that member's roles", send).await,
-        },
-        Command::LoadMoreMembers { group_id, offset } => match st.api.group_members(&group_id, offset).await {
-            Ok(members) => send(Update::GroupMembers { group_id, offset, members }),
-            Err(e) => report(st, e, "Couldn't load more members", send).await,
-        },
         Command::BanFromGroup { group_id, user_id } => match st.api.ban_from_group(&group_id, &user_id).await {
             Ok(()) => {
                 send(Update::Done("Banned.".into()));
@@ -729,7 +696,7 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                     crate::applog::info(&format!("group {group_id}: {done}"));
                     send(Update::Done(done.into()));
                     reload_my_groups(st, send).await;
-                    load_group(st, &group_id, send).await;
+                    reload_group(st, &group_id, send).await;
                 }
                 Err(e) => report(st, e, "VRChat didn't change your membership", send).await,
             }
@@ -815,59 +782,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             }
             Err(e) => report(st, e, "Couldn't change your avatar", send).await,
         },
-        Command::LoadWorld { world_id } => match st.api.world_with_json(&world_id).await {
-            Ok((w, json)) => {
-                st.world_names.insert(w.id.clone(), w.name.clone());
-                let packages = w.unity_packages.clone();
-                send(Update::WorldInfo(Box::new(w)));
-                send(Update::Json { id: world_id.clone(), json });
-                // Download size of the newest build for each platform (UI-DATA-06).
-                let mut sizes = Vec::new();
-                for (key, word) in [("standalonewindows", "PC"), ("android", "Android"), ("ios", "iOS")] {
-                    let newest = packages.iter().filter(|p| p.platform == key).filter_map(|p| crate::api::file_ref(&p.asset_url)).max_by_key(|(_, v)| *v);
-                    let Some((file, version)) = newest else { continue };
-                    let size = match st.file_sizes.get(&(file.clone(), version)) {
-                        Some(s) => Some(*s),
-                        None => st.api.file_size(&file, version).await.ok().flatten(),
-                    };
-                    if let Some(size) = size {
-                        st.file_sizes.insert((file, version), size);
-                        sizes.push((word.to_string(), size));
-                    }
-                }
-                if !sizes.is_empty() {
-                    send(Update::WorldSizes { world_id, sizes });
-                }
-            }
-            Err(e) => report(st, e, "Couldn't load that world", send).await,
-        },
-        Command::LoadAvatar { avatar_id } => match st.api.avatar_with_json(&avatar_id).await {
-            Ok((a, json)) => {
-                send(Update::AvatarInfo(Box::new(a)));
-                send(Update::Json { id: avatar_id, json });
-            }
-            Err(e) => report(st, e, "Couldn't load that avatar's details", send).await,
-        },
-        Command::LoadUserTab { user_id, tab } => {
-            let items = load_user_tab(st, &user_id, tab).await.map_err(|e| e.to_string());
-            send(Update::UserTab { user_id, tab, items });
-        }
-        Command::LoadWorldBrief { world_id } => {
-            if let Ok(w) = st.api.world(&world_id).await {
-                st.world_names.insert(w.id.clone(), w.name.clone());
-                send(Update::WorldBrief(Box::new(w)));
-            }
-        }
-        Command::LoadGroupName { group_id } => {
-            let name = st.api.group(&group_id).await.ok().map(|g| g.name).filter(|n| !n.is_empty());
-            send(Update::GroupName { group_id, name });
-        }
-        Command::LoadInstanceInfo { location } => {
-            if let Ok(mut info) = st.api.instance(&location).await {
-                info.location = location;
-                send(Update::InstanceInfo(Box::new(info)));
-            }
-        }
         Command::Unfriend { user_id } => match st.api.unfriend(&user_id).await {
             Ok(()) => {
                 send(Update::Done("Removed from your friends.".into()));
@@ -917,10 +831,6 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't save your profile", send).await,
             }
         }
-        Command::SearchGroups { query } => match st.api.search_groups(query.trim(), 50).await {
-            Ok(groups) => send(Update::GroupResults { query, groups }),
-            Err(e) => report(st, e, "Group search failed", send).await,
-        },
         Command::LoadModerations => match st.api.player_moderations().await {
             Ok(list) => send(Update::Moderations(list)),
             Err(e) => report(st, e, "Couldn't load your blocks and mutes", send).await,
@@ -1008,40 +918,35 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 }
             }
         }
-        Command::LoadUser { user_id } => match st.api.user_with_json(&user_id).await {
-            Ok((mut user, json)) => {
-                // Show what's here now; the bio and links follow from the profile page.
-                send(Update::UserProfile(Box::new(user.clone())));
-                let as_self = st.me.as_ref().is_some_and(|m| m.id == user_id);
-                // The JSON tab shows both responses: the user record and the profile page.
-                let mut both = serde_json::Map::new();
-                both.insert("user".into(), json);
-                match st.api.public_profile_with_json(&user_id, as_self).await {
-                    Ok((profile, profile_json)) => {
-                        merge_profile(&mut user, &profile);
-                        both.insert("profile".into(), profile_json);
-                        send(Update::PublicProfile { user_id: user_id.clone(), profile: Box::new(profile) });
-                        send(Update::UserProfile(Box::new(user)));
-                    }
-                    Err(e) => crate::applog::warn(&format!("profile page for {user_id}: {e}")),
-                }
-                send(Update::Json { id: user_id.clone(), json: serde_json::Value::Object(both) });
-                let group = st.api.represented_group(&user_id).await.ok().flatten();
-                send(Update::Represented { user_id, group });
-            }
-            Err(e) => report(st, e, "Couldn't load that profile", send).await,
-        },
+        // Started in the background by `loads::spawn` above; they never get here.
+        Command::LoadUser { .. }
+        | Command::LoadWorld { .. }
+        | Command::LoadAvatar { .. }
+        | Command::LoadUserTab { .. }
+        | Command::LoadWorldBrief { .. }
+        | Command::LoadGroupName { .. }
+        | Command::LoadInstanceInfo { .. }
+        | Command::LoadGroup { .. }
+        | Command::LoadMemberRoles { .. }
+        | Command::LoadMoreMembers { .. }
+        | Command::Search { .. }
+        | Command::SearchGroups { .. } => {}
     }
 }
 
-async fn load_group(st: &mut State, group_id: &str, send: &impl Fn(Update)) {
+/// After a change: reload the open group, reporting a failure.
+async fn reload_group(st: &mut State, group_id: &str, send: &impl Fn(Update)) {
+    if let Err(e) = load_group(&st.api, group_id, send).await {
+        report(st, e, "Couldn't load that group", send).await;
+    }
+}
+
+/// Loads a group's page: shown after the group itself arrives, then filled in.
+async fn load_group(api: &ApiClient, group_id: &str, send: &impl Fn(Update)) -> Result<(), ApiError> {
     let started = std::time::Instant::now();
     // One request for the group itself (the JSON tab and the typed record come from the
     // same answer), shown at once; the rest follows together.
-    let json = match st.api.group_json(group_id).await {
-        Ok(j) => j,
-        Err(e) => return report(st, e, "Couldn't load that group", send).await,
-    };
+    let json = api.group_json(group_id).await?;
     let group: crate::api::Group = serde_json::from_value(json.clone()).unwrap_or_default();
     let permissions: Vec<String> = json
         .pointer("/myMember/permissions")
@@ -1053,7 +958,6 @@ async fn load_group(st: &mut State, group_id: &str, send: &impl Fn(Update)) {
     let first = GroupDetail { group: group.clone(), json: json.clone(), permissions: permissions.clone(), ..GroupDetail::default() };
     send(Update::GroupDetail(Box::new(first)));
 
-    let api = &st.api;
     let gallery = json.pointer("/galleries/0/id").and_then(|v| v.as_str()).map(str::to_string);
     let (posts, members, bans, announcement, roles, photos, events, requests) = tokio::join!(
         async { api.group_posts(group_id).await.unwrap_or_default() },
@@ -1074,6 +978,7 @@ async fn load_group(st: &mut State, group_id: &str, send: &impl Fn(Update)) {
     );
     crate::applog::info(&format!("group {group_id} loaded in {:.1}s", started.elapsed().as_secs_f32()));
     send(Update::GroupDetail(Box::new(GroupDetail { group, posts, members, bans, json, announcement, roles, photos, permissions, events, requests })));
+    Ok(())
 }
 
 /// Does one group admin action; the answer is what to tell the user.
@@ -1175,60 +1080,6 @@ async fn all_bans(api: &ApiClient, group_id: &str) -> Option<Vec<GroupMember>> {
             return Some(all);
         }
     }
-}
-
-async fn load_user_tab(st: &mut State, user_id: &str, tab: UserTab) -> Result<Vec<TabItem>, ApiError> {
-    Ok(match tab {
-        UserTab::Groups => st
-            .api
-            .user_groups(user_id)
-            .await?
-            .into_iter()
-            .map(|g| TabItem {
-                section: if g.owner_id == user_id { "own".into() } else { String::new() },
-                detail: format!("{} members", g.member_count),
-                id: g.group_id,
-                name: g.name,
-                picture_url: g.icon_url,
-                status: String::new(),
-            })
-            .collect(),
-        UserTab::Worlds => st
-            .api
-            .user_worlds(user_id)
-            .await?
-            .into_iter()
-            .map(|w| TabItem { detail: format!("{} people now", w.occupants), id: w.id, name: w.name, picture_url: w.thumbnail_image_url, ..Default::default() })
-            .collect(),
-        UserTab::FavoriteWorlds => st
-            .api
-            .user_favorite_worlds(user_id)
-            .await?
-            .into_iter()
-            .map(|w| TabItem {
-                detail: format!("{} people now", w.occupants),
-                section: w.favorite_group,
-                id: w.id,
-                name: w.name,
-                picture_url: w.thumbnail_image_url,
-                status: String::new(),
-            })
-            .collect(),
-        UserTab::Avatars => st
-            .api
-            .user_avatars(user_id)
-            .await?
-            .into_iter()
-            .map(|a| TabItem { detail: a.release_status, id: a.id, name: a.name, picture_url: a.thumbnail_image_url, ..Default::default() })
-            .collect(),
-        UserTab::MutualFriends => st
-            .api
-            .mutual_friends(user_id)
-            .await?
-            .into_iter()
-            .map(|m| TabItem { detail: m.status_description, id: m.id, name: m.display_name, picture_url: m.icon_url, status: m.status, section: String::new() })
-            .collect(),
-    })
 }
 
 async fn load_favorites(st: &mut State, send: &impl Fn(Update)) {
@@ -1552,6 +1403,81 @@ mod tests {
         let Some(Update::Friends(last)) = updates.iter().rev().find(|u| matches!(u, Update::Friends(_))) else { panic!("no friends update") };
         let names: Vec<_> = last.iter().map(|v| (v.friend.user.display_name.as_str(), v.world_name.as_deref())).collect();
         assert_eq!(names, [("Ann", Some("Cozy Cabin")), ("Bo", Some("Cozy Cabin"))]);
+    }
+
+    #[tokio::test]
+    async fn loads_run_side_by_side() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/auth/user/friends"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&server)
+            .await;
+        // A slow world, then a quick avatar asked for right after it.
+        Mock::given(method("GET"))
+            .and(path("/api/1/worlds/wrld_slow"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "wrld_slow", "name": "Slow World" })).set_delay(Duration::from_millis(800)))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/avatars/avtr_quick"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "avtr_quick", "name": "Quick" })))
+            .mount(&server)
+            .await;
+        // A profile that's gone: its failure is still reported.
+        Mock::given(method("GET"))
+            .and(path("/api/1/users/usr_gone"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({ "error": { "message": "User not found" } })))
+            .mount(&server)
+            .await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        let store = SecretStore::memory();
+        store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
+        let config = AccountConfig {
+            api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
+            pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
+            history_path: None,
+            picture_cache: None,
+        };
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let (cmd_tx, cmd_rx) = mpsc::channel(8);
+        let sink = updates.clone();
+        let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
+        cmd_tx.send(Command::LoadWorld { world_id: "wrld_slow".into() }).await.unwrap();
+        cmd_tx.send(Command::LoadAvatar { avatar_id: "avtr_quick".into() }).await.unwrap();
+        cmd_tx.send(Command::LoadUser { user_id: "usr_gone".into() }).await.unwrap();
+        let started = tokio::time::Instant::now();
+        let deadline = started + Duration::from_secs(5);
+        let (mut avatar_at, mut world_at) = (None, None);
+        while avatar_at.is_none() || world_at.is_none() {
+            {
+                let u = updates.lock().unwrap();
+                if avatar_at.is_none() && u.iter().any(|u| matches!(u, Update::AvatarInfo(a) if a.id == "avtr_quick")) {
+                    avatar_at = Some(started.elapsed());
+                }
+                if world_at.is_none() && u.iter().any(|u| matches!(u, Update::WorldInfo(w) if w.id == "wrld_slow")) {
+                    world_at = Some(started.elapsed());
+                }
+            }
+            assert!(tokio::time::Instant::now() < deadline, "loads didn't finish: {:#?}", updates.lock().unwrap());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(avatar_at.unwrap() < Duration::from_millis(500), "the avatar waited for the world: {avatar_at:?}");
+        assert!(world_at.unwrap() >= Duration::from_millis(800));
+        drop(cmd_tx);
+        task.await.unwrap();
+        assert!(updates.lock().unwrap().iter().any(|u| matches!(u, Update::Problem(p) if p.starts_with("Couldn't load that profile"))));
     }
 
     #[tokio::test]

@@ -1809,10 +1809,10 @@ pub fn start(ui: &MainWindow) {
             return;
         }
         if tab == 2 {
-            send(Command::SearchGroups { query: q });
+            crate::account_ui::search(Command::SearchGroups { query: q });
         } else {
             let labs = weak.upgrade().map(|ui| ui.global::<Pages>().get_search_labs()).unwrap_or(false);
-            send(Command::Search { query: q, include_labs: labs });
+            crate::account_ui::search(Command::Search { query: q, include_labs: labs });
         }
     });
     let weak = ui.as_weak();

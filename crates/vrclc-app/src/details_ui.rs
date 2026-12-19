@@ -79,6 +79,11 @@ fn current() -> Option<Nav> {
     with_d(|d| d.stack.last().cloned())
 }
 
+/// Whether the details view is showing this group.
+pub(crate) fn is_open_group(group_id: &str) -> bool {
+    matches!(current(), Some(Nav::Group { id, .. }) if id == group_id)
+}
+
 // ------------------------------------------------------------------ opening
 
 /// Opens something in the details view. `push` keeps the breadcrumb (opened from inside

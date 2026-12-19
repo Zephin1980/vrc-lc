@@ -75,6 +75,8 @@ pub(crate) struct UiState {
     pub(crate) toast_timer: Timer,
     /// Loaded pictures, by `picture_key`.
     pub(crate) pictures: crate::picture_cache::PictureCache,
+    /// The last search asked for; results for any other are stale (searches run side by side).
+    pub(crate) search_query: String,
     /// The friends list as shown, updated in place when pictures arrive.
     pub(crate) friend_rows: Rc<VecModel<FriendRow>>,
     /// Which friend rows show which icon URL.
@@ -195,6 +197,7 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         profile: None,
         toast_timer: Timer::default(),
         pictures: crate::picture_cache::PictureCache::new(),
+        search_query: String::new(),
         friend_rows: Rc::new(VecModel::default()),
         icon_rows: HashMap::new(),
         lists: Lists::default(),
@@ -276,7 +279,6 @@ fn connect_callbacks(ui: &MainWindow) {
     });
     ui.on_sign_out(|| send(Command::SignOut));
     ui.on_refresh_friends(|| send(Command::RefreshFriends));
-    ui.on_search(|q, include_labs| send(Command::Search { query: q.to_string(), include_labs }));
     let weak = ui.as_weak();
     ui.on_quick_search(move |q| {
         let q = q.trim().to_string();
@@ -287,7 +289,7 @@ fn connect_callbacks(ui: &MainWindow) {
             ui.set_page("search".into());
             ui.invoke_page_changed("search".into());
         }
-        send(Command::Search { query: q, include_labs: false });
+        search(Command::Search { query: q, include_labs: false });
     });
 
     let weak = ui.as_weak();
@@ -820,6 +822,9 @@ fn apply_update(ui: &MainWindow, update: Update) {
             show_notices(ui);
         }
         Update::SearchResults { query, users, worlds } => {
+            if !is_current_search(&query) {
+                return;
+            }
             toast(ui, &format!("{} people and {} worlds match \"{query}\"", users.len(), worlds.len()));
             with_state(|st| {
                 st.people = users;
@@ -874,7 +879,10 @@ fn apply_update(ui: &MainWindow, update: Update) {
             with_state(|st| st.group_names.insert(group_id, name));
             crate::details_ui::refresh(ui);
         }
-        Update::GroupResults { groups, .. } => {
+        Update::GroupResults { query, groups } => {
+            if !is_current_search(&query) {
+                return;
+            }
             with_state(|st| st.group_results = groups);
             ui.global::<crate::Pages>().set_search_scroll(0.0);
             crate::pages_ui::refresh_soon(ui);
@@ -953,6 +961,11 @@ fn apply_update(ui: &MainWindow, update: Update) {
             crate::details_ui::refresh(ui);
         }
         Update::GroupDetail(detail) => {
+            // Loads run side by side: a slower one for a group you've since left mustn't
+            // replace the one now open.
+            if !crate::details_ui::is_open_group(&detail.group.id) {
+                return;
+            }
             with_state(|st| {
                 st.more_members = detail.members.len() >= 100;
                 st.group = Some(*detail);
@@ -1326,6 +1339,20 @@ pub(crate) fn show_friends(ui: &MainWindow) {
     if !wanted.is_empty() {
         send(Command::LoadPictures { requests: wanted, urgent: false });
     }
+}
+
+/// Sends a people/world or group search, remembering it as the current one.
+pub(crate) fn search(cmd: Command) {
+    let query = match &cmd {
+        Command::Search { query, .. } | Command::SearchGroups { query } => query.trim().to_string(),
+        _ => return send(cmd),
+    };
+    with_state(|st| st.search_query = query);
+    send(cmd);
+}
+
+fn is_current_search(query: &str) -> bool {
+    with_state(|st| st.search_query == query.trim()).unwrap_or(true)
 }
 
 /// A picture arrived: put it on every row and popup showing it.
