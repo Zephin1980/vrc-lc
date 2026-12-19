@@ -149,6 +149,27 @@ impl ApiClient {
         self.send(|| self.request(Method::PUT, &path).json(&body)).await?;
         Ok(())
     }
+
+    /// Joins an open group, or asks to join one that takes requests. Returns your
+    /// membership status afterwards: `member` or `requested`.
+    pub async fn join_group(&self, group_id: &str) -> ApiResult<String> {
+        let path = format!("groups/{}/join", utf8_percent_encode(group_id, URI_COMPONENT));
+        let v: serde_json::Value = decode(self.send(|| self.request(Method::POST, &path)).await?).await?;
+        Ok(v.get("membershipStatus").and_then(|x| x.as_str()).unwrap_or("member").to_string())
+    }
+
+    pub async fn leave_group(&self, group_id: &str) -> ApiResult<()> {
+        let path = format!("groups/{}/leave", utf8_percent_encode(group_id, URI_COMPONENT));
+        self.send(|| self.request(Method::POST, &path)).await?;
+        Ok(())
+    }
+
+    /// Takes back your request to join.
+    pub async fn cancel_group_request(&self, group_id: &str) -> ApiResult<()> {
+        let path = format!("groups/{}/requests", utf8_percent_encode(group_id, URI_COMPONENT));
+        self.send(|| self.request(Method::DELETE, &path)).await?;
+        Ok(())
+    }
 }
 
 /// Pulls user IDs out of pasted text or a file: anything shaped like `usr_<uuid>`, in

@@ -101,6 +101,8 @@ pub enum Command {
     /// Bans every listed user who isn't banned already, one at a time.
     ImportBans { group_id: String, user_ids: Vec<String> },
     RepresentGroup { group_id: String, on: bool },
+    /// Join (or ask to join), leave, or take back a join request.
+    GroupMembership { group_id: String, action: Membership },
     SelectAvatar { avatar_id: String },
     CreateInstance { world_id: String, access: NewInstanceAccess, region: String },
     /// Where you are now, for Discord Rich Presence (`None`: not in a world).
@@ -240,6 +242,13 @@ pub struct GroupDetail {
 }
 
 /// What a group admin can do from VRC-LC (UI-DET-GROUP-ADMIN-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Membership {
+    Join,
+    Leave,
+    CancelRequest,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum GroupAction {
     /// Name, description, rules, links, languages, joinState… with VRChat's field names.
@@ -705,6 +714,25 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
             send(Update::Done(format!("Import finished: {done} banned, {skipped} already banned, {failed} failed.")));
             let bans = all_bans(&st.api, &group_id).await;
             send(Update::GroupBans { group_id, bans });
+        }
+        Command::GroupMembership { group_id, action } => {
+            let result = match action {
+                Membership::Join => st.api.join_group(&group_id).await.map(|status| match status.as_str() {
+                    "requested" => "Asked to join. The group's moderators will decide.",
+                    _ => "Joined the group.",
+                }),
+                Membership::Leave => st.api.leave_group(&group_id).await.map(|()| "Left the group."),
+                Membership::CancelRequest => st.api.cancel_group_request(&group_id).await.map(|()| "Join request taken back."),
+            };
+            match result {
+                Ok(done) => {
+                    crate::applog::info(&format!("group {group_id}: {done}"));
+                    send(Update::Done(done.into()));
+                    reload_my_groups(st, send).await;
+                    load_group(st, &group_id, send).await;
+                }
+                Err(e) => report(st, e, "VRChat didn't change your membership", send).await,
+            }
         }
         Command::RepresentGroup { group_id, on } => match st.api.represent_group(&group_id, on).await {
             Ok(()) => {

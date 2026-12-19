@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use chrono::{Datelike, Local, NaiveDateTime};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use vrclc_core::account::{Command, GroupDetail, TabItem, UserTab};
+use vrclc_core::account::{Command, GroupDetail, Membership, TabItem, UserTab};
 use vrclc_core::api::{Avatar, FavoriteKind, LimitedUser, NewInstanceAccess, REGIONS, World, user_ids_in};
 use vrclc_core::friends::Presence;
 use vrclc_core::images::PictureRequest;
@@ -646,6 +646,19 @@ pub fn connect(ui: &MainWindow) {
     d.on_group_represent(|on| {
         if let Some(Some(group_id)) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())) {
             send(Command::RepresentGroup { group_id, on });
+        }
+    });
+    let weak = ui.as_weak();
+    d.on_group_membership(move |a| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(Some((group_id, name))) = with_state(|st| st.group.as_ref().map(|g| (g.group.id.clone(), g.group.name.clone()))) else { return };
+        match a {
+            1 => send(Command::GroupMembership { group_id, action: Membership::Join }),
+            3 => send(Command::GroupMembership { group_id, action: Membership::CancelRequest }),
+            2 => ask(&ui, "Leave group", &format!("Leave {name}? You may need an invite or approval to get back in."), "Leave", move |_| {
+                send(Command::GroupMembership { group_id, action: Membership::Leave });
+            }),
+            _ => {}
         }
     });
     d.on_group_more_members(|| {
@@ -1712,6 +1725,24 @@ fn world_view(st: &mut UiState, wanted: &mut Vec<Want>) -> WorldView {
     }
 }
 
+/// The group page's membership button for your status (`membershipStatus`) and the group's
+/// join setting: (label, action) with action 1 join, 2 leave, 3 take back a request.
+fn membership_button(status: &str, member: bool, owner: bool, join_state: &str) -> (&'static str, i32) {
+    match status {
+        _ if owner => ("", 0), // owners can't leave their own group
+        "member" => ("Leave group", 2),
+        _ if member => ("Leave group", 2),
+        "requested" => ("Cancel request", 3),
+        "invited" => ("Accept invite", 1),
+        "banned" | "userblocked" => ("", 0),
+        _ => match join_state {
+            "open" => ("Join group", 1),
+            "request" => ("Request to join", 1),
+            _ => ("", 0),
+        },
+    }
+}
+
 /// The group's view plus its member and ban rows (turned into lists by the caller).
 fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Vec<crate::lists::Item>, Vec<crate::lists::Item>) {
     let Some(d) = &st.group else { return (GroupView::default(), Vec::new(), Vec::new()) };
@@ -1802,6 +1833,9 @@ fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Vec<crate::li
             m.row.action = "Manage".into();
         }
     }
+    let is_owner = st.me.as_ref().is_some_and(|m| m.id == g.owner_id);
+    let status = d.json.get("membershipStatus").and_then(|x| x.as_str()).unwrap_or("");
+    let (join_label, join_action) = membership_button(status, mine.is_some(), is_owner, &g.join_state);
     let tab = with_d(|dd| dd.tab);
     let view = GroupView {
         open: true,
@@ -1825,6 +1859,8 @@ fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> (GroupView, Vec<crate::li
         links: ModelRc::new(VecModel::from(links)),
         owner: owner.into(),
         is_owner: st.me.as_ref().is_some_and(|m| m.id == g.owner_id),
+        join_label: join_label.into(),
+        join_action,
         chips: ModelRc::new(VecModel::from(chips)),
         info: ModelRc::new(VecModel::from(info)),
         local: ModelRc::new(VecModel::from(local)),
@@ -1989,6 +2025,19 @@ fn _uses(_: &History) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn group_membership_button_follows_status_and_join_setting() {
+        assert_eq!(membership_button("", false, false, "open"), ("Join group", 1));
+        assert_eq!(membership_button("inactive", false, false, "request"), ("Request to join", 1));
+        assert_eq!(membership_button("", false, false, "invite"), ("", 0));
+        assert_eq!(membership_button("", false, false, "closed"), ("", 0));
+        assert_eq!(membership_button("invited", false, false, "invite"), ("Accept invite", 1));
+        assert_eq!(membership_button("requested", false, false, "request"), ("Cancel request", 3));
+        assert_eq!(membership_button("member", true, false, "open"), ("Leave group", 2));
+        assert_eq!(membership_button("member", true, true, "open"), ("", 0));
+        assert_eq!(membership_button("banned", false, false, "open"), ("", 0));
+    }
+
     #[test]
     fn bio_links_are_sorted_by_site() {
         assert_eq!(super::link_site("https://x.com/someone"), ("x", "X (Twitter)"));

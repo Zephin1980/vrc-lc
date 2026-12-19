@@ -361,6 +361,10 @@ Card: banner, round icon, crown + name, owner, language, pills (Public/Private, 
 Invite, Joined), "…". Info: short code, members, online members, created. Local stats: last
 visited, join count. Member info: visibility, joined at, roles. Tabs: Info (description,
 announcement, rules), Posts, Events, Members, Photos, JSON. Existing moderation features stay.
+A membership button under the pills, styled like Add friend on a person's page, follows your
+status and the group's join setting: Join group (open), Request to join (request), Accept invite
+(invited), Cancel request (requested), Leave group (member; asks first). None for owners, banned
+or blocked, or invite-only and closed groups you aren't invited to.
 
 ### UI-DET-GROUP-ADMIN-01 Running a group
 What you can change follows your permissions in the group (`myMember.permissions`; the owner

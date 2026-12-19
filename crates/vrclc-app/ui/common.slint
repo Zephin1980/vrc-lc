@@ -304,6 +304,10 @@ export struct GroupView {
     representing: bool,
     // You're a member (so you can show it on your profile).
     is-member: bool,
+    // The membership button: "Join group", "Request to join", "Accept invite",
+    // "Cancel request" or "Leave group"; "" for none. Action: 1 join, 2 leave, 3 cancel.
+    join-label: string,
+    join-action: int,
     posts: [ResultRow],
     members: [RichRow],
     more-members: bool,

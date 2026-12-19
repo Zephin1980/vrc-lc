@@ -1416,6 +1416,7 @@ component WorldInstances inherits VerticalLayout {
 component GroupLeft inherits VerticalLayout {
     in property <GroupView> g;
     callback represent(bool);
+    callback membership(int);
     spacing: 10px;
     Card {
         pad: 0;
@@ -1467,9 +1468,18 @@ component GroupLeft inherits VerticalLayout {
                 ChipRow {
                     chips: root.g.chips;
                 }
-                if root.g.is-member: HorizontalLayout {
+                if root.g.is-member || root.g.join-label != "": HorizontalLayout {
                     alignment: start;
-                    KButton {
+                    spacing: 8px;
+                    // Same style as Add friend on a person's page.
+                    if root.g.join-label != "": KButton {
+                        text: root.g.join-label;
+                        primary: root.g.join-action != 2;
+                        clicked => {
+                            root.membership(root.g.join-action);
+                        }
+                    }
+                    if root.g.is-member: KButton {
                         text: root.g.representing ? "Stop showing on my profile" : "Show on my profile";
                         clicked => {
                             root.represent(!root.g.representing);
@@ -1549,6 +1559,8 @@ export global Details {
     callback instance-friend(int, int);
     callback save-world-memo(string);
     callback group-represent(bool);
+    // 1 join (or ask to), 2 leave, 3 take back a join request.
+    callback group-membership(int);
     callback group-more-members();
     callback group-ban(string);
     callback group-unban(int);
@@ -1699,6 +1711,9 @@ export component DetailContent inherits Rectangle {
                         g: Details.group;
                         represent(on) => {
                             Details.group-represent(on);
+                        }
+                        membership(a) => {
+                            Details.group-membership(a);
                         }
                     }
                     if Details.kind == 3: VerticalLayout {
