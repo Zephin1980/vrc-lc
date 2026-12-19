@@ -6,8 +6,7 @@ users. Last updated 2026-12-14.
 
 ## State
 
-- Version 0.1.0-alpha.2 is the latest release. `main` has newer work since (see SPEC 9a,
-  round 3) that hasn't been released.
+- Version 0.1.0-beta.1 is the latest release (2026-12-19).
 - Features built but not yet tried against the real VRChat account are listed in SPEC 9a.
 
 ## Build, test, install
@@ -23,8 +22,8 @@ users. Last updated 2026-12-14.
 - VRC-LC is single-instance: after an install, quit it from the tray and relaunch to load the
   new build.
 - Errors and logs: `~/.local/state/vrc-lc/vrc-lc.log`.
-- Slint prints about 40 binding-loop and `viewport-height` deprecation warnings that predate
-  current work; compare counts before and after a change.
+- The build is warning-free (Slint included); keep it that way. A Slint binding-loop warning
+  usually means an element's size depends on itself; fixed limits on the outer element fix it.
 
 ## Layout
 
@@ -56,7 +55,7 @@ users. Last updated 2026-12-14.
    `packaging/arch/PKGBUILD`.
 2. Write `.github/release-notes/v<version>.md`.
 3. Commit, tag `v<version>`, push the tag. Tags containing "-" become pre-releases. Rename
-   the release title to the "VRC-LC 0.1.0 alpha N" style if CI names it differently.
+   the release title to the "VRC-LC 0.1.0 beta N" style if CI names it differently.
 
 ## Known loose ends
 

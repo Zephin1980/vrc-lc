@@ -15,7 +15,7 @@ A companion app for VRChat players on Linux. VRChat runs under Proton; VRC-LC re
 the game writes inside its Proton prefix and shows where you are, who is with you and what
 happened, without Wine, .NET or Electron.
 
-**Status: alpha.** Working today:
+**Status: beta.** Working today:
 
 - finds VRChat's Proton prefix and imports every game log into a local history database
   (VRChat deletes its own logs quickly), then follows the live log
@@ -23,7 +23,11 @@ happened, without Wine, .NET or Electron.
 - signing in to VRChat (with authenticator, email or recovery codes), kept in the system keyring
 - a live friends list and a feed of friends coming online, moving and inviting you
 - profiles, search, world pages with live instances, joining and starting instances
-- favorites, your avatars, groups (with ban-list import), saved invite messages, status presets
+- favorites, your avatars, saved invite messages, status presets
+- groups: join, leave and request, members and bans, and running a group you manage (info,
+  pictures, announcements, posts, events, roles, join requests)
+- notifications with read/unread, a details window and answers from the app
+- copy and paste on names, places and messages, plus bio links shown as site icons
 - Discord Rich Presence (with your own Discord application ID)
 - a SteamVR overlay: a wrist panel with your world and recent events, and pop-ups for invites
 - light, dark or system theme
