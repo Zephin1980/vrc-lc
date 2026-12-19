@@ -505,7 +505,6 @@ changes the real group; picture upload types and the events list format are gues
 group-event reload (the 10-minute re-sync is the backstop).
 
 Known gaps against this spec (next round):
-- UI-OWN-01: icon, profile picture and banner need image uploads; not built.
 - Unverified against the real API (community docs only): the profile page endpoint
   (GET/PUT /profile/{id}; the format of `languages` is guessed from what VRChat sends),
   newer notifications (GET /notifications, respond, delete, notification-v2 events),
@@ -530,3 +529,6 @@ Known gaps against this spec (next round):
   lights; show the playing video URL; zoom setting with shortcuts.
 - 2026-11-30 Details: popup by default, setting to dock to a side.
 - 2026-11-30 Custom dashboards: deferred (was on the original feature plan's remaining list).
+- 2026-12-19 Image uploads (UI-OWN-01 icon, profile picture, banner): deferred. They need VRChat+,
+  which the maintainer doesn't have to test with, and setting an uploaded picture isn't in the
+  community API docs.
