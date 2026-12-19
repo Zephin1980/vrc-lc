@@ -147,10 +147,7 @@ pub fn list_backups(dir: &Path) -> Vec<(PathBuf, SettingsBackup)> {
 /// True if Wine might still have the prefix's registry open (it writes `user.reg` on
 /// exit, which would undo a restore).
 pub fn wine_running() -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else { return false };
-    entries.filter_map(|e| e.ok()).any(|e| {
-        std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| matches!(c.trim(), "wineserver" | "wineserver64"))
-    })
+    crate::process::wineserver_running_now()
 }
 
 #[cfg(test)]

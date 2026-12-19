@@ -17,7 +17,6 @@ use vrclc_core::api::{
     Avatar, CurrentUser, FavoriteKind, GroupMember, LimitedUser, LimitedWorld, MessageKind, MyGroup, SavedMessage, Status,
     TwoFactorMethod, World,
 };
-use vrclc_core::friend_history::{FriendLogEntry, FriendLogKind};
 use vrclc_core::friends::{Friend, FriendChange, Presence};
 use vrclc_core::friends_list::{self, FavoriteGroupInfo};
 use vrclc_core::images::{PictureRequest, PictureResult};
@@ -29,13 +28,12 @@ use vrclc_core::settings::StatusPreset;
 use vrclc_core::{History, Location, Settings};
 
 use crate::lists::{self, ICON_PX, Item, Lists, Target, picture_key};
-use crate::{Details, MyStatus, EventRow, FriendRow, MainWindow, MessageRow, NoticeRow, RichRow};
+use crate::{Details, MyStatus, FriendRow, MainWindow, MessageRow, NoticeRow, RichRow};
 
 /// How many friends one favorite group holds (VRChat's limit; shown as "used/total").
 const FRIEND_GROUP_LIMIT: usize = 150;
 
 /// How many feed and log rows to keep on screen.
-const MAX_FEED: usize = 500;
 /// How long a short message after an action stays in the status bar.
 const TOAST_TIME: Duration = Duration::from_secs(6);
 
@@ -74,13 +72,9 @@ pub(crate) struct UiState {
     /// The IDs of the notifications in the bell's list, in its order.
     pub(crate) notice_ids: Vec<String>,
     pub(crate) profile: Option<ProfileSubject>,
-    /// Newest first.
-    pub(crate) feed: Vec<EventRow>,
-    /// Newest first.
-    pub(crate) friend_log: Vec<EventRow>,
     pub(crate) toast_timer: Timer,
     /// Loaded pictures, by `picture_key`.
-    pub(crate) pictures: HashMap<String, slint::Image>,
+    pub(crate) pictures: crate::picture_cache::PictureCache,
     /// The friends list as shown, updated in place when pictures arrive.
     pub(crate) friend_rows: Rc<VecModel<FriendRow>>,
     /// Which friend rows show which icon URL.
@@ -92,7 +86,6 @@ pub(crate) struct UiState {
     /// The picture the viewer is showing (or waiting for), at full size.
     pub(crate) viewer_url: Option<String>,
     /// Folded sections of the Favorites and Avatars lists, as "list/key".
-    pub(crate) collapsed: std::collections::HashSet<String>,
     /// Raw API data for the details views, by ID.
     pub(crate) json: HashMap<String, serde_json::Value>,
     /// Represented groups, by user ID (`None`: none).
@@ -200,16 +193,13 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
         notices: Vec::new(),
         notice_ids: Vec::new(),
         profile: None,
-        feed: Vec::new(),
-        friend_log: Vec::new(),
         toast_timer: Timer::default(),
-        pictures: HashMap::new(),
+        pictures: crate::picture_cache::PictureCache::new(),
         friend_rows: Rc::new(VecModel::default()),
         icon_rows: HashMap::new(),
         lists: Lists::default(),
         viewer_url: None,
         avatar: None,
-        collapsed: Default::default(),
         json: HashMap::new(),
         represented: HashMap::new(),
         user_tabs: HashMap::new(),
@@ -234,7 +224,6 @@ pub fn start(ui: &MainWindow, settings: Arc<Mutex<Settings>>, tray_running: Arc<
     }
     ui.set_friends(ModelRc::from(state.friend_rows.clone()));
     STATE.with(|s| *s.borrow_mut() = Some(state));
-    load_saved(ui);
     show_presets(ui);
     connect_callbacks(ui);
     crate::details_ui::connect(ui);
@@ -399,32 +388,10 @@ fn connect_callbacks(ui: &MainWindow) {
         let Some(ui) = weak.upgrade() else { return };
         match with_state(|st| st.lists.target(&list, row.max(0) as usize)).flatten() {
             Some(Target::Person { id, name }) => crate::details_ui::open(&ui, crate::details_ui::Nav::Person { id, name }, false),
-            Some(Target::World(id)) => crate::details_ui::open(&ui, crate::details_ui::Nav::World { name: String::new(), id }, false),
-            Some(Target::Avatar(id)) => crate::details_ui::open(&ui, crate::details_ui::Nav::Avatar { name: String::new(), id }, false),
             Some(Target::Group(i)) => ui.invoke_group_clicked(i as i32),
             _ => {}
         }
     });
-    ui.on_list_action(|list, row| {
-        // The only row buttons are "Use" on avatars.
-        if let Some(Some(Target::Avatar(id))) = with_state(|st| st.lists.target(&list, row.max(0) as usize)) {
-            send(Command::SelectAvatar { avatar_id: id });
-        }
-    });
-    let weak = ui.as_weak();
-    ui.on_list_toggle(move |list, key| {
-        let Some(ui) = weak.upgrade() else { return };
-        with_state(|st| {
-            let k = format!("{list}/{key}");
-            if !st.collapsed.remove(&k) {
-                st.collapsed.insert(k);
-            }
-        });
-        show_favorites(&ui);
-        show_avatars(&ui);
-    });
-
-
 
     ui.on_refresh_favorites(|| send(Command::LoadFavorites));
     ui.on_refresh_avatars(|| {
@@ -569,57 +536,8 @@ pub(crate) fn person_item(id: &str, name: &str, detail: String, status: &str, pi
     }
 }
 
-fn thing_item(title: &str, detail: String, picture_url: &str, target: Target, action: &str) -> Item {
-    Item {
-        row: RichRow { title: title.into(), detail: detail.into(), action: action.into(), ..Default::default() },
-        target,
-        picture_url: picture_url.to_string(),
-    }
-}
 
-/// Items grouped under one header per favorite group, folded ones left out.
-fn grouped(list: &str, collapsed: &std::collections::HashSet<String>, sections: Vec<(String, String, Vec<Item>)>) -> Vec<Item> {
-    let mut out = Vec::new();
-    for (key, title, items) in sections {
-        let folded = collapsed.contains(&format!("{list}/{key}"));
-        out.push(Item::header(&key, &title, items.len(), folded));
-        if !folded {
-            out.extend(items);
-        }
-    }
-    out
-}
 
-pub(crate) fn show_avatars(ui: &MainWindow) {
-    let Some((mine, favs, counts)) = with_state(|st| {
-        let mine: Vec<Item> = st
-            .my_avatars
-            .iter()
-            .map(|a| thing_item(&a.name, (if a.release_status == "public" { "Public" } else { "Private" }).to_string(), &a.thumbnail_image_url, Target::Avatar(a.id.clone()), "Use"))
-            .collect();
-        let sections: Vec<(String, String, Vec<Item>)> = fav_groups(&st.favorites, FavoriteKind::Avatar)
-            .into_iter()
-            .map(|g| {
-                let items = st
-                    .favorites
-                    .avatars
-                    .iter()
-                    .filter(|a| a.favorite_group == g.name)
-                    .map(|a| thing_item(&a.name, format!("by {}", a.author_name), &a.thumbnail_image_url, Target::Avatar(a.id.clone()), "Use"))
-                    .collect();
-                (g.name.clone(), fav_group_title(g), items)
-            })
-            .collect();
-        let counts = (st.my_avatars.len(), st.favorites.avatars.len());
-        (mine, grouped("fav-avatars", &st.collapsed, sections), counts)
-    }) else {
-        return;
-    };
-    ui.set_my_avatars(set_list("my-avatars", mine));
-    ui.set_fav_avatars(set_list("fav-avatars", favs));
-    ui.set_my_avatars_title(format!("Your avatars ({})", counts.0).into());
-    ui.set_fav_avatars_title(format!("Favorite avatars ({})", counts.1).into());
-}
 
 
 /// 48210 as "48,210".
@@ -656,60 +574,6 @@ fn group_name(favs: &FavoritesView, tag: &str) -> String {
         .unwrap_or_else(|| tag.to_string())
 }
 
-pub(crate) fn show_favorites(ui: &MainWindow) {
-    let Some((friends, worlds, counts)) = with_state(|st| {
-        let favs = &st.favorites;
-        let friend_sections = fav_groups(favs, FavoriteKind::Friend)
-            .into_iter()
-            .map(|g| {
-                let mut items: Vec<(u8, Item)> = favs
-                    .friends
-                    .iter()
-                    .filter(|f| f.tags.contains(&g.name))
-                    .map(|f| {
-                        let view = st.friends.iter().find(|v| v.friend.user.id == f.favorite_id);
-                        match view {
-                            Some(v) => {
-                                let u = &v.friend.user;
-                                let (place, status, rank) = match &v.friend.presence {
-                                    Presence::InGame { location } => (place_text(location, v.world_name.as_deref()), u.status.as_str(), 0),
-                                    Presence::Website => (u.platform_name().to_string(), u.status.as_str(), 1),
-                                    Presence::Offline => ("Offline".to_string(), "offline", 2),
-                                };
-                                (rank, person_item(&u.id, &u.display_name, place, status, u.icon_url()))
-                            }
-                            None => (3, person_item(&f.favorite_id, "Not on your friends list", String::new(), "", "")),
-                        }
-                    })
-                    .collect();
-                // In VRChat first, then elsewhere, then offline; by name within each.
-                items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.row.title.to_lowercase().cmp(&b.1.row.title.to_lowercase())));
-                (g.name.clone(), fav_group_title(g), items.into_iter().map(|(_, i)| i).collect())
-            })
-            .collect();
-        let world_sections = fav_groups(favs, FavoriteKind::World)
-            .into_iter()
-            .map(|g| {
-                let items = favs
-                    .worlds
-                    .iter()
-                    .filter(|w| w.favorite_group == g.name)
-                    .map(|w| thing_item(&w.name, format!("by {} · {} people now", w.author_name, w.occupants), &w.thumbnail_image_url, Target::World(w.id.clone()), ""))
-                    .collect();
-                (g.name.clone(), fav_group_title(g), items)
-            })
-            .collect();
-        let counts = (favs.friends.len(), favs.worlds.len());
-        (grouped("fav-friends", &st.collapsed, friend_sections), grouped("fav-worlds", &st.collapsed, world_sections), counts)
-    }) else {
-        return;
-    };
-    ui.set_fav_friends(set_list("fav-friends", friends));
-    ui.set_fav_worlds(set_list("fav-worlds", worlds));
-    ui.set_fav_friends_title(format!("Friends ({})", counts.0).into());
-    ui.set_fav_worlds_title(format!("Worlds ({})", counts.1).into());
-    show_avatars(ui);
-}
 
 /// Writes friends, favorites, avatars and notes into a new folder under Documents/VRC-LC.
 fn export_now() -> std::io::Result<std::path::PathBuf> {
@@ -872,7 +736,6 @@ fn apply_update(ui: &MainWindow, update: Update) {
         Update::SignedOut { message } => {
             ui.set_account_state(0);
             ui.set_account_message(message.unwrap_or_default().into());
-            ui.set_friends_summary("Sign in under Settings > Account to see your friends.".into());
             // Signing in happens on the Account page.
             ui.set_menu_settings_open(true);
             ui.set_page("account".into());
@@ -947,9 +810,9 @@ fn apply_update(ui: &MainWindow, update: Update) {
         }
         Update::Picture(result) => show_picture(ui, result),
         Update::Health(h) => crate::shell_ui::set_health(h),
-        Update::FriendChange { time, change } => push_feed(ui, time, describe_change(&change)),
+        Update::FriendChange { time, change } => push_feed(time, describe_change(&change)),
         Update::Notification(n) => {
-            push_feed(ui, Local::now().naive_local(), describe_notification(&n));
+            push_feed(Local::now().naive_local(), describe_notification(&n));
             send(Command::LoadNotifications);
         }
         Update::Notifications(list) => {
@@ -957,42 +820,12 @@ fn apply_update(ui: &MainWindow, update: Update) {
             show_notices(ui);
         }
         Update::SearchResults { query, users, worlds } => {
-            let friends: std::collections::HashSet<String> = with_state(|st| st.friends.iter().map(|v| v.friend.user.id.clone()).collect()).unwrap_or_default();
-            let people: Vec<Item> = users
-                .iter()
-                .map(|u| {
-                    let mut detail = u.trust_rank().to_string();
-                    if friends.contains(&u.id) || u.is_friend {
-                        detail.push_str(" · Friend");
-                    }
-                    if !u.status_description.is_empty() {
-                        detail.push_str(&format!(" · {}", u.status_description));
-                    }
-                    person_item(&u.id, &u.display_name, detail, "", u.icon_url())
-                })
-                .collect();
-            let my_name = with_state(|st| st.me.as_ref().map(|m| m.display_name.clone())).flatten().unwrap_or_default();
-            let world_items: Vec<Item> = worlds
-                .iter()
-                .map(|w| {
-                    let mine = !my_name.is_empty() && w.author_name == my_name;
-                    let labs = if w.is_labs() { "Labs · " } else { "" };
-                    let detail = match (mine, w.release_status.as_str()) {
-                        (true, "private") => format!("Yours · Private · {labs}{} people now", w.occupants),
-                        (true, _) => format!("Yours · Public · {labs}{} people now · capacity {}", w.occupants, w.capacity),
-                        _ => format!("by {} · {labs}{} people now · capacity {}", w.author_name, w.occupants, w.capacity),
-                    };
-                    thing_item(&w.name, detail, &w.thumbnail_image_url, Target::World(w.id.clone()), "")
-                })
-                .collect();
             toast(ui, &format!("{} people and {} worlds match \"{query}\"", users.len(), worlds.len()));
             with_state(|st| {
                 st.people = users;
                 st.worlds = worlds;
             });
             ui.global::<crate::Pages>().set_search_scroll(0.0);
-            ui.set_people(set_list("search-people", people));
-            ui.set_worlds(set_list("search-worlds", world_items));
         }
         Update::WorldInfo(world) => {
             with_state(|st| {
@@ -1066,7 +899,6 @@ fn apply_update(ui: &MainWindow, update: Update) {
         }
         Update::Favorites(favs) => {
             with_state(|st| st.favorites = *favs);
-            show_favorites(ui);
             show_friends(ui);
             crate::details_ui::refresh(ui);
             crate::details_ui::refresh(ui);
@@ -1147,7 +979,6 @@ fn apply_update(ui: &MainWindow, update: Update) {
         }
         Update::MyAvatars(list) => {
             with_state(|st| st.my_avatars = list);
-            show_avatars(ui);
         }
         Update::UserProfile(user) => {
             with_state(|st| {
@@ -1165,17 +996,8 @@ fn apply_update(ui: &MainWindow, update: Update) {
             });
             crate::details_ui::refresh(ui);
         }
-        Update::FriendLog(entries) => {
-            let rows = with_state(|st| {
-                for e in entries {
-                    st.friend_log.insert(0, log_row(&e));
-                }
-                st.friend_log.truncate(MAX_FEED);
-                st.friend_log.clone()
-            })
-            .unwrap_or_default();
-            ui.set_friend_log(ModelRc::new(VecModel::from(rows)));
-        }
+        // The Friend Log page reads the history database itself.
+        Update::FriendLog(_) => {}
         Update::Problem(text) => {
             vrclc_core::applog::warn(&text);
             ui.set_account_message(text.clone().into());
@@ -1312,23 +1134,6 @@ fn notice_time(created_at: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Shows the activity feed and friendship log saved by earlier runs.
-fn load_saved(ui: &MainWindow) {
-    let (feed, log) = with_state(|st| {
-        let Some(history) = &st.history else { return (Vec::new(), Vec::new()) };
-        st.feed = history
-            .recent_friend_feed(MAX_FEED)
-            .unwrap_or_default()
-            .iter()
-            .map(|(time, change)| EventRow { time: day_time(*time).into(), text: describe_change(change).into() })
-            .collect();
-        st.friend_log = history.friend_log(MAX_FEED).unwrap_or_default().iter().map(log_row).collect();
-        (st.feed.clone(), st.friend_log.clone())
-    })
-    .unwrap_or_default();
-    ui.set_feed(ModelRc::new(VecModel::from(feed)));
-    ui.set_friend_log(ModelRc::new(VecModel::from(log)));
-}
 
 /// "21:05" for today, "Nov 3 21:05" for earlier days.
 fn day_time(t: NaiveDateTime) -> String {
@@ -1339,26 +1144,10 @@ fn day_time(t: NaiveDateTime) -> String {
     }
 }
 
-fn log_row(e: &FriendLogEntry) -> EventRow {
-    let text = match &e.kind {
-        FriendLogKind::Added => format!("{} became your friend", e.display_name),
-        FriendLogKind::Removed => format!("{} is no longer your friend", e.display_name),
-        FriendLogKind::Renamed { from, to } => format!("{from} is now called {to}"),
-        FriendLogKind::TrustChanged { from, to } => format!("{}: {from} → {to}", e.display_name),
-    };
-    // The log spans months, so always show the date.
-    EventRow { time: e.time.format("%b %-d").to_string().into(), text: text.into() }
-}
 
-fn push_feed(ui: &MainWindow, time: NaiveDateTime, text: String) {
-    crate::overlay_ui::feed(time.format("%H:%M").to_string(), text.clone());
-    let rows = with_state(|st| {
-        st.feed.insert(0, EventRow { time: day_time(time).into(), text: text.into() });
-        st.feed.truncate(MAX_FEED);
-        st.feed.clone()
-    })
-    .unwrap_or_default();
-    ui.set_feed(ModelRc::new(VecModel::from(rows)));
+/// Passes a friend change to the VR overlay's feed (the Feed page reads the history).
+fn push_feed(time: NaiveDateTime, text: String) {
+    crate::overlay_ui::feed(time.format("%H:%M").to_string(), text);
 }
 
 fn describe_change(change: &FriendChange) -> String {
@@ -1412,11 +1201,8 @@ pub(crate) fn place_text(location: &str, world_name: Option<&str>) -> String {
 }
 
 pub(crate) fn show_friends(ui: &MainWindow) {
-    let Some((summary, wanted)) = with_state(|st| {
+    let Some(wanted) = with_state(|st| {
         let list = &st.friends;
-        let in_game = list.iter().filter(|v| matches!(v.friend.presence, Presence::InGame { .. })).count();
-        let website = list.iter().filter(|v| v.friend.presence == Presence::Website).count();
-        let summary = format!("{} friends · {in_game} in VRChat · {website} on another platform", list.len());
 
         let settings = st.settings.lock().unwrap().friends_list.clone();
         let favorites: Vec<FavoriteGroupInfo> = st
@@ -1528,11 +1314,10 @@ pub(crate) fn show_friends(ui: &MainWindow) {
         }
         st.friend_rows.set_vec(rows);
         st.icon_rows = icon_rows;
-        (summary, wanted)
+        wanted
     }) else {
         return;
     };
-    ui.set_friends_summary(summary.into());
     if let Some((online, total)) = with_state(|st| {
         (st.friends.iter().filter(|v| matches!(v.friend.presence, Presence::InGame { .. })).count(), st.friends.len())
     }) {

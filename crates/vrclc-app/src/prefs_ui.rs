@@ -36,7 +36,7 @@ pub fn start(ui: &MainWindow) {
         let Some(ui) = weak.upgrade() else { return };
         let result = (|| -> Result<String, String> {
             // Wine writes user.reg when it exits, which would undo the restore.
-            if vrchat_running() || wine_running() {
+            if vrclc_core::process::vrchat_running_now() || wine_running() {
                 return Err("close VRChat first (and wait a few seconds for Wine to finish)".into());
             }
             let dir = backup_dir().ok_or("no home folder")?;
@@ -66,5 +66,6 @@ pub fn refresh(ui: &MainWindow) {
         .map(|(_, b)| ResultRow { title: format!("Saved {}", b.saved_at).into(), detail: format!("{} settings", b.entries.len()).into() })
         .collect();
     ui.set_vrchat_backups(ModelRc::new(VecModel::from(rows)));
-    ui.set_vrchat_closed(!vrchat_running() && !wine_running());
+    // Only a hint for the buttons; the save itself checks again with a fresh look.
+    ui.set_vrchat_closed(!vrchat_running() && !vrclc_core::process::wineserver_running());
 }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::{Local, NaiveDateTime};
+use chrono::NaiveDateTime;
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use vrclc_core::process::vrchat_running;
 use vrclc_core::overlay_protocol::{OverlayEvent, ToastSpot};
@@ -18,6 +18,7 @@ mod details_ui;
 mod group_admin_ui;
 mod pages_ui;
 mod lists;
+mod picture_cache;
 mod screenshot;
 mod tray;
 mod brand;
@@ -45,27 +46,25 @@ struct App {
     first_poll: bool,
     error: Option<String>,
     /// Set when the history file couldn't be opened and history lives in memory only.
-    history_warning: Option<String>,
     /// Game-log lines read in the last poll (for the Game Log menu dot).
     new_lines: usize,
 }
 
 impl App {
     fn new(my_location: Rc<RefCell<Option<String>>>, last_presence: Rc<RefCell<Option<vrclc_core::discord::PresenceInput>>>) -> Self {
-        let mut history_warning = None;
         let history = match History::default_path().map(|p| (History::open(&p), p)) {
             Some((Ok(h), _)) => h,
             Some((Err(e), p)) => {
-                history_warning = Some(format!("History isn't being saved ({}: {e})", p.display()));
+                vrclc_core::applog::warn(&format!("History isn't being saved ({}: {e})", p.display()));
                 History::open_in_memory().expect("in-memory database")
             }
             None => {
-                history_warning = Some("History isn't being saved (no home folder)".into());
+                vrclc_core::applog::warn("History isn't being saved (no home folder)");
                 History::open_in_memory().expect("in-memory database")
             }
         };
         let recorder = find_vrchat().into_iter().next().map(|install| Recorder::new(history, install));
-        Self { my_location, last_presence, overlay_seen: RefCell::new(None), recorder, running: false, running_since: None, first_poll: true, error: None, history_warning, new_lines: 0 }
+        Self { my_location, last_presence, overlay_seen: RefCell::new(None), recorder, running: false, running_since: None, first_poll: true, error: None, new_lines: 0 }
     }
 
     /// Imports anything new. Returns true if the window needs redrawing.
@@ -87,7 +86,10 @@ impl App {
             }
             Err(e) => {
                 let msg = e.to_string();
-                changed |= self.error.as_deref() != Some(msg.as_str());
+                if self.error.as_deref() != Some(msg.as_str()) {
+                    vrclc_core::applog::warn(&format!("reading the game log: {msg}"));
+                    changed = true;
+                }
                 self.error = Some(msg);
             }
         }
@@ -128,39 +130,6 @@ impl App {
             }
             None => overlay_ui::set_where(String::new(), String::new()),
         }
-        match instance {
-            Some((rec, inst)) => {
-                let name = inst.world_name.as_deref().unwrap_or("Unknown world");
-                let title = if self.running { name.to_string() } else { format!("Last visited: {name}") };
-                ui.set_world_name(title.into());
-                let region = inst.location.region.as_deref().map(|r| format!(", region {r}")).unwrap_or_default();
-                ui.set_instance_details(
-                    format!(
-                        "{} instance #{}{region}, joined {}",
-                        inst.location.access,
-                        inst.location.instance_name,
-                        inst.joined_at.format("%Y-%m-%d %H:%M")
-                    )
-                    .into(),
-                );
-                // While VRChat runs, list who is here now; afterwards, everyone who was there.
-                let players = rec.history.players(inst.id, self.running).unwrap_or_default();
-                let label = if self.running { "Players here" } else { "Players seen" };
-                ui.set_players_title(format!("{label} ({})", players.len()).into());
-                let rows: Vec<PlayerRow> = players
-                    .iter()
-                    .map(|p| PlayerRow { name: p.name.clone().into(), since: p.joined_at.format("%H:%M").to_string().into() })
-                    .collect();
-                ui.set_players(ModelRc::new(VecModel::from(rows)));
-            }
-            None => {
-                ui.set_world_name("Not in a world".into());
-                ui.set_instance_details(SharedString::new());
-                ui.set_players_title("Players here".into());
-                ui.set_players(ModelRc::default());
-            }
-        }
-
         let feed = self.recorder.as_ref().and_then(|rec| rec.history.recent_feed(MAX_EVENTS).ok()).unwrap_or_default();
         // Send events newer than the last one the overlay got, oldest first. The first
         // time, only remember where we are, so old history isn't replayed into VR.
@@ -189,9 +158,6 @@ impl App {
             }
             *self.overlay_seen.borrow_mut() = Some(key(newest));
         }
-        let events: Vec<EventRow> = feed.iter().map(|f| EventRow { time: short_time(f.time).into(), text: describe(&f.event).into() }).collect();
-        ui.set_events(ModelRc::new(VecModel::from(events)));
-        ui.set_status(self.status().into());
     }
 
     /// What the status bar shows about the game and its log.
@@ -208,34 +174,6 @@ impl App {
             last_event: rec.history.recent_feed(1).ok().and_then(|f| f.first().map(|e| e.time)),
             video,
         }
-    }
-
-    fn status(&self) -> String {
-        if let Some(err) = &self.error {
-            return format!("Problem: {err}");
-        }
-        let Some(rec) = &self.recorder else {
-            return "VRChat not found. Install it through Steam with Proton, then restart VRC-LC.".into();
-        };
-        let file = rec.current_log().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let base = match (self.running, file) {
-            (true, Some(f)) => format!("VRChat is running · reading {f}"),
-            (false, Some(_)) => "VRChat isn't running · showing your history".to_string(),
-            (_, None) => format!("No VRChat logs yet in {}", rec.install().log_dir().display()),
-        };
-        match &self.history_warning {
-            Some(w) => format!("{base} · {w}"),
-            None => base,
-        }
-    }
-}
-
-/// "14:05" for today, "Nov 3 14:05" for earlier days.
-fn short_time(t: NaiveDateTime) -> String {
-    if t.date() == Local::now().date_naive() {
-        t.format("%H:%M").to_string()
-    } else {
-        t.format("%b %-d %H:%M").to_string()
     }
 }
 

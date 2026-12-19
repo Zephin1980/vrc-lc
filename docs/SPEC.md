@@ -92,6 +92,11 @@ selected). Clickable rows and cards keep their click and get a right-click menu 
 (name, location, status message), table cells (Copy, Copy row), lists, location cards, Game Log
 lines, favorite and avatar cards.
 
+### UI-SHELL-TOAST-01 Action messages
+After an action, a short message ("Joined the group.", "Couldn't load that group: …") floats
+just above the status bar, centred and above any open dialog, for 6 s; clicking it closes it
+early. Problems are also written to the log.
+
 ## 3. Status bar (UI-BAR)
 
 ### UI-BAR-01 Lights
@@ -291,6 +296,10 @@ as it arrives and fills in the rest as it comes: a group's card and Info tab app
 request, and its posts, members, announcement, roles, photos, events (and, for members, bans and
 join requests) are then fetched together. Pictures download up to 4 at a time, starting at least
 150 ms apart; cached ones only wait for a free slot. Each group load's time is logged.
+Decoded pictures kept in memory are capped at about 96 MB; past that the oldest are dropped and
+reload from the disk cache when shown again. Checks for whether VRChat, SteamVR or Wine is running
+remember the process once found and only re-check that one; while it isn't running, the full
+process list is read at most every 3 s (writing VRChat's settings always checks afresh).
 ### UI-DETAIL-PIC-01 Picture viewer
 On a person, world, avatar or group page, clicking the banner (or big picture) or the round
 icon opens it over the details panel: as large as fits (at most twice its real size), title

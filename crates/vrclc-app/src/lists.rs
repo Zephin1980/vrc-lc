@@ -21,11 +21,7 @@ pub fn picture_key(url: &str, size: u32) -> String {
 /// What a row stands for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
-    /// A header or nothing to open.
-    None,
     Person { id: String, name: String },
-    World(String),
-    Avatar(String),
     /// One of your groups, by its place in the groups list.
     Group(usize),
 }
@@ -35,16 +31,6 @@ pub struct Item {
     pub target: Target,
     /// The row's picture (`round` rows get an icon, others a thumbnail).
     pub picture_url: String,
-}
-
-impl Item {
-    pub fn header(key: &str, title: &str, count: usize, collapsed: bool) -> Item {
-        Item {
-            row: RichRow { header: true, key: key.into(), title: title.into(), count: count.to_string().into(), collapsed, ..Default::default() },
-            target: Target::None,
-            picture_url: String::new(),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -62,7 +48,7 @@ pub struct Lists {
 
 impl Lists {
     /// Replaces a list's rows. Returns its model and the pictures it still needs.
-    pub fn set(&mut self, name: &'static str, items: Vec<Item>, pictures: &HashMap<String, slint::Image>) -> (ModelRc<RichRow>, Vec<PictureRequest>) {
+    pub fn set(&mut self, name: &'static str, items: Vec<Item>, pictures: &crate::picture_cache::PictureCache) -> (ModelRc<RichRow>, Vec<PictureRequest>) {
         let list = self.lists.entry(name).or_default();
         list.waiting.clear();
         list.targets.clear();

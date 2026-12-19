@@ -8,7 +8,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
 
-use crate::{Chip, Details, MyStatus, InfoPair, InstanceRow, JsonRow, Tile, StatusLight, AvatarView, EventRow, FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, WorldView};
+use crate::{Chip, Details, MyStatus, InfoPair, InstanceRow, JsonRow, Tile, StatusLight, AvatarView,  FriendRow, GroupView, MainWindow, MessageRow, NoticeRow, ProfileView, ResultRow, RichRow, WorldView};
 
 struct OffscreenPlatform {
     window: Rc<MinimalSoftwareWindow>,
@@ -312,6 +312,9 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         ui.set_new_pages(crate::NewPages { feed: true, gamelog: true, social_log: true, notifications: true, screenshots: true });
     }
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(t) = arg("--toast") {
+        ui.set_toast(t.into());
+    }
     let look = vrclc_core::settings::LookSettings {
         accent: arg("--accent").unwrap_or_default(),
         background: arg("--background").and_then(|b| b.parse().ok()).unwrap_or(0),
@@ -398,19 +401,6 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_unread(2);
     ui.set_friends_tab_title("Friends (4/6)".into());
     ui.set_groups_tab_title("Groups (2)".into());
-    ui.set_world_name("Sample World".into());
-    ui.set_instance_details("Friends+ instance #12345, region eu, joined 2026-11-04 21:05".into());
-    let players = ["Sample Player", "Another Person", "Third Example"];
-    ui.set_players_title(format!("Players here ({})", players.len()).into());
-    ui.set_players(ModelRc::new(VecModel::from(
-        players.iter().map(|n| PlayerRow { name: (*n).into(), since: "21:05".into() }).collect::<Vec<_>>(),
-    )));
-    ui.set_events(ModelRc::new(VecModel::from(vec![
-        EventRow { time: "21:06".into(), text: "Third Example joined".into() },
-        EventRow { time: "21:05".into(), text: "World: Sample World".into() },
-        EventRow { time: "21:05".into(), text: "Joined an instance (Friends+)".into() },
-    ])));
-    ui.set_friends_summary("6 friends · 4 in VRChat · 1 on another platform".into());
     let header = |key: &str, title: &str, count: i32, collapsed: bool| FriendRow {
         header: true,
         key: key.into(),
@@ -445,24 +435,6 @@ fn fill_sample(ui: &MainWindow) {
         header("elsewhere", "ACTIVE (1)", 1, false),
         friend("Web Watcher", "active", "Website", "", false, 0),
     ])));
-    ui.set_feed(ModelRc::new(VecModel::from(vec![
-        EventRow { time: "21:10".into(), text: "Example Friend invited you to Sample World".into() },
-        EventRow { time: "21:02".into(), text: "Busy Bee is now in an Invite+ instance".into() },
-        EventRow { time: "20:58".into(), text: "Sleepy went offline".into() },
-    ])));
-    ui.set_friend_log(ModelRc::new(VecModel::from(vec![
-        EventRow { time: "Nov 4".into(), text: "Old Name is now called New Name".into() },
-        EventRow { time: "Nov 2".into(), text: "Example Friend: User → Known User".into() },
-        EventRow { time: "Oct 30".into(), text: "Busy Bee became your friend".into() },
-    ])));
-    ui.set_people(ModelRc::new(VecModel::from(vec![
-        person("Example Person", "Known User · Friend", "", 140, ""),
-        person("Example Stranger", "User · building worlds", "", 0, ""),
-    ])));
-    ui.set_worlds(ModelRc::new(VecModel::from(vec![
-        thing("Example Cabin", "by Someone · 12 people now · capacity 32", 60, ""),
-        thing("Neon Plaza", "by Builder · Labs · 3 people now · capacity 40", 220, ""),
-    ])));
     ui.set_notices(ModelRc::new(VecModel::from(vec![
         NoticeRow { time: "21:12".into(), text: "Example Stranger sent you a friend request".into(), can_accept: true },
         NoticeRow { time: "21:10".into(), text: "Example Friend invited you to Sample World".into(), can_accept: false },
@@ -470,23 +442,6 @@ fn fill_sample(ui: &MainWindow) {
     ui.global::<MyStatus>().set_presets(ModelRc::new(VecModel::from(vec![SharedString::from("Ask Me · editing worlds"), SharedString::from("Join Me")])));
     ui.global::<MyStatus>().set_index(2);
     ui.global::<MyStatus>().set_text("editing worlds".into());
-    let header = |title: &str, count: &str, collapsed: bool| RichRow { header: true, key: title.into(), title: title.into(), count: count.into(), collapsed, ..Default::default() };
-    ui.set_fav_friends(ModelRc::new(VecModel::from(vec![
-        header("Besties", "2", false),
-        person("Example Friend", "Sample World (Public)", "join me", 140, ""),
-        person("Sleepy", "Offline", "offline", 0, ""),
-        header("Group 2", "5", true),
-    ])));
-    ui.set_fav_worlds(ModelRc::new(VecModel::from(vec![
-        header("Worlds 1", "2", false),
-        thing("Example Cabin", "by Someone · 12 people now", 60, ""),
-        thing("Neon Plaza", "by Builder · 3 people now", 220, ""),
-        header("Chill", "0", false),
-    ])));
-    ui.set_fav_friends_title("Friends (7)".into());
-    ui.set_fav_worlds_title("Worlds (2)".into());
-    ui.set_my_avatars(ModelRc::new(VecModel::from(vec![thing("Example Avatar", "Private", 180, "Use")])));
-    ui.set_fav_avatars(ModelRc::new(VecModel::from(vec![header("Avatars 1", "1", false), thing("Borrowed Look", "by Someone Else", 30, "Use")])));
     ui.set_my_groups(ModelRc::new(VecModel::from(vec![
         person("Example Club", "CLUB.1234 · 1,042 members · on your profile", "", 200, ""),
         person("Builders Guild", "BUILD.0042 · 310 members", "", 0, ""),
@@ -517,7 +472,6 @@ fn fill_sample(ui: &MainWindow) {
     ui.set_signed_in_name("Sample User".into());
     ui.set_sign_in_storage("your system keyring".into());
     ui.set_two_factor_options(ModelRc::new(VecModel::from(vec!["Authenticator app".into(), "Recovery code".into()])));
-    ui.set_status("VRChat is running · reading output_log_2026-11-04_21-03-26.txt".into());
 }
 
 /// Made-up data for the rebuilt pages.
@@ -710,6 +664,3 @@ fn person(name: &str, detail: &str, status: &str, hue: u8, action: &str) -> Rich
     }
 }
 
-fn thing(name: &str, detail: &str, hue: u8, action: &str) -> RichRow {
-    RichRow { title: name.into(), detail: detail.into(), has_picture: true, picture: sample_picture(128, 96, hue), action: action.into(), ..Default::default() }
-}

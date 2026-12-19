@@ -6,13 +6,7 @@ import { LeftMenu, NewPages, RightPanel, StatusBar, StatusLight } from "shell.sl
 import { AvatarView, EventRow, FriendRow, GroupView, MessageRow, NoticeRow, PlayerRow, ProfileView, ResultRow, RichRow, SocialLink, WorldView } from "common.slint";
 import { Details, DetailContent, DetailOverlay, Confirm } from "detail.slint";
 import { Pages, FeedPage2, LocationsPage, GameLogPage, PlayersPage, SearchPage2, FavoritesPage2, FriendLogPage, FriendListPage, ModerationPage, NotificationsPage, NotificationDetail, NoteView, MyAvatarsPage, TableView, LocationCard, GameLine, GroupCard, PictureCard } from "pages.slint";
-import { InstancePage } from "instance.slint";
-import { FriendsPage } from "friends.slint";
-import { SearchPage } from "search.slint";
-import { FeedPage } from "feed.slint";
 import { SettingsPage } from "settings.slint";
-import { FavoritesPage } from "favorites.slint";
-import { AvatarsPage } from "avatars.slint";
 import { GroupsPage } from "groups.slint";
 import { ScreenshotsPage } from "screenshots.slint";
 import { AccountPage } from "account.slint";
@@ -65,19 +59,12 @@ export component MainWindow inherits Window {
     callback look-changed();
 
     // Instance tab
-    in property <string> world-name: "Not in a world";
-    in property <string> instance-details;
-    in property <string> players-title: "Players here";
-    in property <[PlayerRow]> players;
-    in property <[EventRow]> events;
 
     // Any picture list: a row clicked, its button pressed, a section folded.
     callback list-clicked(string, int);
     callback list-action(string, int);
-    callback list-toggle(string, string);
 
     // Friends tab
-    in property <string> friends-summary: "Sign in under Settings > Account to see your friends.";
     in property <[FriendRow]> friends;
     callback refresh-friends();
     callback friend-clicked(int);
@@ -98,19 +85,9 @@ export component MainWindow inherits Window {
     pure callback count-fav-ids(int, string) -> int;
 
     // Search tab
-    in property <[RichRow]> people;
-    in property <[RichRow]> worlds;
     callback search(string, bool);
 
     // Favorites and Avatars tabs
-    in property <[RichRow]> fav-friends;
-    in property <[RichRow]> fav-worlds;
-    in property <string> fav-friends-title: "Friends";
-    in property <string> fav-worlds-title: "Worlds";
-    in property <[RichRow]> my-avatars;
-    in property <[RichRow]> fav-avatars;
-    in property <string> my-avatars-title: "Your avatars";
-    in property <string> fav-avatars-title: "Favorite avatars";
     callback refresh-favorites();
     callback refresh-avatars();
 
@@ -146,8 +123,6 @@ export component MainWindow inherits Window {
     callback shot-folders-changed(string);
 
     // Feed tab
-    in property <[EventRow]> feed;
-    in property <[EventRow]> friend-log;
     in property <[NoticeRow]> notices;
     callback accept-notice(int);
     callback dismiss-notice(int);
@@ -204,11 +179,10 @@ export component MainWindow inherits Window {
     callback overlay-reset-panel();
 
     // Which tab is showing.
-    in-out property <int> current-tab: 0;
 
-    // Status bar: a short message after an action replaces the normal status for a while.
-    in property <string> status;
-    in property <string> toast;
+    // A short message after an action ("Joined the group.", "Couldn't load that group: …"),
+    // shown over the bottom of the window until Rust clears it.
+    in-out property <string> toast;
     // 0 = follow the system, 1 = light, 2 = dark. Same order as the Theme dropdown.
     in-out property <int> theme-index: 0;
     callback theme-changed(int);
@@ -815,6 +789,36 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+    }
+    // On top of everything, dialogs included, just above the status bar.
+    if root.toast != "": Rectangle {
+        property <length> gap: 40px;
+        width: min(toast-text.preferred-width + 28px, root.width - 40px);
+        height: toast-text.preferred-height + 16px;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - self.gap;
+        border-radius: Theme.radius;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000040;
+        toast-text := Text {
+            x: 14px;
+            width: parent.width - 28px;
+            text: root.toast;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        // Click to dismiss early.
+        TouchArea {
+            clicked => {
+                root.toast = "";
             }
         }
     }

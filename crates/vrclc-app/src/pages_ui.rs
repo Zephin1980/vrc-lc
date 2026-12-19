@@ -25,7 +25,6 @@ const PER_PAGE: [usize; 4] = [10, 20, 50, 100];
 
 #[derive(Clone, Debug)]
 enum Payload {
-    None,
     Person { id: String, name: String },
     World { id: String, name: String },
     Group { id: String, name: String },
@@ -1734,7 +1733,6 @@ pub fn start(ui: &MainWindow) {
             refresh(&ui);
         }
     });
-    let weak = ui.as_weak();
     let weak = ui.as_weak();
     g.on_note_action({
         let weak = ui.as_weak();
