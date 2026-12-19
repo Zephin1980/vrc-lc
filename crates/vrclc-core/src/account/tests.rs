@@ -86,6 +86,83 @@ async fn restores_session_loads_friends_and_follows_pipeline() {
 }
 
 #[tokio::test]
+async fn long_jobs_run_in_the_background() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/auth/user"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/auth/user/friends"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    // Three slow mutual-friend lookups, then a quick avatar.
+    for id in ["usr_1", "usr_2", "usr_3"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/1/users/{id}/mutuals/friends")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "usr_x", "displayName": "X" }])).set_delay(Duration::from_millis(300)))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/1/avatars/avtr_quick"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "avtr_quick", "name": "Quick" })))
+        .mount(&server)
+        .await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        while ws.next().await.is_some() {}
+    });
+    let store = SecretStore::memory();
+    store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
+    let config = AccountConfig {
+        api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
+        pipeline: PipelineConfig { url: format!("ws://{ws_addr}/"), ..PipelineConfig::default() },
+        history_path: None,
+        picture_cache: None,
+    };
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let (cmd_tx, cmd_rx) = mpsc::channel(8);
+    let sink = updates.clone();
+    let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
+    let ids: Vec<String> = ["usr_1", "usr_2", "usr_3"].iter().map(|s| s.to_string()).collect();
+    cmd_tx.send(Command::LoadMutualCounts { user_ids: ids.clone() }).await.unwrap();
+    // Asking again while it runs doesn't start a second job.
+    cmd_tx.send(Command::LoadMutualCounts { user_ids: ids }).await.unwrap();
+    cmd_tx.send(Command::LoadAvatar { avatar_id: "avtr_quick".into() }).await.unwrap();
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(5);
+    let mut avatar_at = None;
+    loop {
+        let (avatar, counts) = {
+            let u = updates.lock().unwrap();
+            (u.iter().any(|u| matches!(u, Update::AvatarInfo(a) if a.id == "avtr_quick")), u.iter().filter(|u| matches!(u, Update::MutualCount { count: 1, .. })).count())
+        };
+        if avatar && avatar_at.is_none() {
+            avatar_at = Some(started.elapsed());
+        }
+        if avatar && counts == 3 {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "jobs didn't finish: {:#?}", updates.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(avatar_at.unwrap() < Duration::from_millis(250), "the avatar waited for the mutual friends: {avatar_at:?}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let u = updates.lock().unwrap();
+    assert_eq!(u.iter().filter(|u| matches!(u, Update::MutualCount { .. })).count(), 3, "only one job ran");
+    assert!(u.iter().any(|u| matches!(u, Update::Done(m) if m.contains("Already loading"))));
+    drop(u);
+    drop(cmd_tx);
+    task.await.unwrap();
+}
+
+#[tokio::test]
 async fn loads_run_side_by_side() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

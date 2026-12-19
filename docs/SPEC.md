@@ -298,7 +298,10 @@ Your groups (right panel) load at sign-in and reload when VRChat reports a group
 Loads that only read (opening a profile, world, avatar or group, its tabs, instance info,
 searches) run side by side, so a slow one never holds up the next click; changes (invites,
 favorites, group admin, sign-in) still run one at a time, in order. A result for a group page
-you've since left, or for a search you've since replaced, is dropped.
+you've since left, or for a search you've since replaced, is dropped. Jobs that make many
+requests (loading profiles or mutual-friend counts for a list, bulk unfriend) also run in the
+background, one of each kind at a time ("Already loading…" if asked again); other requests
+interleave with theirs, so a click waits for at most one of their requests.
 API requests average at most 2 a second, but up to 8 go out together after a quiet spell, so a
 page's requests leave at once; 429 answers still back off. A page shows its first answer as soon
 as it arrives and fills in the rest as it comes: a group's card and Info tab appear after one
@@ -501,8 +504,6 @@ Known gaps against this spec (next round):
 - UI-PAGE-NOTIFY-01: no Photo column (group icons aren't in the notification data).
 - UI-PAGE-FAV-02: local groups aren't in the ★ picker yet (use Favorites > Edit Mode > Move to).
 - UI-OWN-01: icon, profile picture and banner need image uploads; not built.
-- Bulk work (mutual friends, missing entries, bulk unfriend) runs one request at a time and
-  holds up other VRChat requests until it finishes.
 - Unverified against the real API (community docs only): the profile page endpoint
   (GET/PUT /profile/{id}; the format of `languages` is guessed from what VRChat sends),
   newer notifications (GET /notifications, respond, delete, notification-v2 events),

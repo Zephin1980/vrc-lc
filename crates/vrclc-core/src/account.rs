@@ -11,6 +11,7 @@ mod favorites;
 mod friends;
 mod groups;
 mod live;
+mod bulk;
 mod loads;
 #[cfg(test)]
 mod tests;
@@ -339,27 +340,8 @@ struct State {
     health_sent: Health,
     /// Download sizes already looked up, by (file, version).
     file_sizes: HashMap<(String, u32), u64>,
-    /// Commands from the app. Long jobs look here between steps so clicks aren't held up.
+    /// Commands from the app.
     inbox: mpsc::Receiver<Command>,
-    /// Long jobs that arrived while another was running; they run next, in order.
-    deferred: std::collections::VecDeque<Command>,
-}
-
-/// Jobs that make many requests; others go ahead of them.
-fn is_long_job(cmd: &Command) -> bool {
-    matches!(cmd, Command::LoadUserBriefs { .. } | Command::LoadMutualCounts { .. } | Command::BulkUnfriend { .. })
-}
-
-/// Called between the steps of a long job: handles anything you've clicked since, so a
-/// profile you open isn't stuck behind 300 mutual-friend lookups. Other long jobs wait.
-async fn let_clicks_through(st: &mut State, send: &impl Fn(Update)) {
-    while let Ok(cmd) = st.inbox.try_recv() {
-        if is_long_job(&cmd) {
-            st.deferred.push_back(cmd);
-        } else {
-            Box::pin(handle_command(st, cmd, send)).await;
-        }
-    }
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
@@ -395,7 +377,6 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
         file_sizes: HashMap::new(),
         inbox: commands,
         out: loads::Out(back_tx),
-        deferred: std::collections::VecDeque::new(),
     };
 
     restore(&mut st, &send).await;
@@ -407,10 +388,6 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
 
     let mut retry_armed = false;
     loop {
-        if let Some(cmd) = st.deferred.pop_front() {
-            handle_command(&mut st, cmd, &send).await;
-            continue;
-        }
         // Wait for a command, or a pipeline event while connected.
         let event = async {
             match &mut st.pipeline {
@@ -428,6 +405,7 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
                 loads::Back::Update(u) => send(u),
                 loads::Back::Failed(e, what) => report(&mut st, e, what, &send).await,
                 loads::Back::Learn(f) => f(&mut st),
+                loads::Back::Then(cmd) => handle_command(&mut st, cmd, &send).await,
             },
             _ = resync.tick() => {
                 retry_armed = false;
@@ -478,6 +456,11 @@ async fn restore(st: &mut State, send: &impl Fn(Update)) {
 async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
     // Read-only loads run side by side in the background.
     let cmd = match loads::spawn(st, cmd) {
+        Ok(()) => return,
+        Err(cmd) => cmd,
+    };
+    // So do jobs that make many requests.
+    let cmd = match bulk::spawn(st, cmd) {
         Ok(()) => return,
         Err(cmd) => cmd,
     };
@@ -597,8 +580,11 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 }
             }
         }
-        // Started in the background by `loads::spawn` above; they never get here.
-        Command::LoadUser { .. }
+        // Started in the background by `loads::spawn` and `bulk::spawn` above; they never get here.
+        Command::LoadUserBriefs { .. }
+        | Command::LoadMutualCounts { .. }
+        | Command::BulkUnfriend { .. }
+        | Command::LoadUser { .. }
         | Command::LoadWorld { .. }
         | Command::LoadAvatar { .. }
         | Command::LoadUserTab { .. }
@@ -641,11 +627,8 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         | Command::LoadSavedMessages
         | Command::SetSavedMessage { .. }
         | Command::Unfriend { .. }
-        | Command::BulkUnfriend { .. }
         | Command::LoadModerations
         | Command::Unmoderate { .. }
-        | Command::LoadUserBriefs { .. }
-        | Command::LoadMutualCounts { .. }
         | Command::SetUserNote { .. }
         | Command::CreateInstance { .. }) => friends::handle(st, c, send).await,
     }

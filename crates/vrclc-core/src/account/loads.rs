@@ -16,6 +16,8 @@ pub(super) enum Back {
     Update(Update),
     Failed(ApiError, &'static str),
     Learn(Box<dyn FnOnce(&mut State) + Send>),
+    /// A command to run on the loop when a background job ends (e.g. reload friends).
+    Then(Command),
 }
 
 /// The way back to the account loop.
@@ -23,7 +25,11 @@ pub(super) enum Back {
 pub(super) struct Out(pub(super) mpsc::UnboundedSender<Back>);
 
 impl Out {
-    fn send(&self, u: Update) {
+    pub(super) fn then(&self, cmd: Command) {
+        let _ = self.0.send(Back::Then(cmd));
+    }
+
+    pub(super) fn send(&self, u: Update) {
         let _ = self.0.send(Back::Update(u));
     }
 

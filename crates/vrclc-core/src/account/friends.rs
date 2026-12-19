@@ -94,19 +94,6 @@ pub(super) async fn handle(st: &mut State, cmd: Command, send: &impl Fn(Update))
             }
             Err(e) => report(st, e, "Couldn't remove that friend", send).await,
         },
-        Command::BulkUnfriend { user_ids } => {
-            let total = user_ids.len();
-            let mut failed = 0;
-            for (i, id) in user_ids.iter().enumerate() {
-                if st.api.unfriend(id).await.is_err() {
-                    failed += 1;
-                }
-                send(Update::Progress { what: "Unfriending".into(), done: i + 1, total });
-                let_clicks_through(st, send).await;
-            }
-            send(Update::Done(if failed == 0 { format!("Removed {total} friends.") } else { format!("Removed {} friends; {failed} couldn't be removed.", total - failed) }));
-            refresh_friends(st, send).await;
-        }
         Command::LoadModerations => match st.api.player_moderations().await {
             Ok(list) => send(Update::Moderations(list)),
             Err(e) => report(st, e, "Couldn't load your blocks and mutes", send).await,
@@ -120,28 +107,6 @@ pub(super) async fn handle(st: &mut State, cmd: Command, send: &impl Fn(Update))
             }
             Err(e) => report(st, e, "Couldn't undo that", send).await,
         },
-        Command::LoadUserBriefs { user_ids } => {
-            let total = user_ids.len();
-            for (i, id) in user_ids.iter().enumerate() {
-                if let Ok(u) = st.api.user(id).await {
-                    send(Update::UserBrief(Box::new(u)));
-                }
-                if total > 3 {
-                    send(Update::Progress { what: "Loading profiles".into(), done: i + 1, total });
-                }
-                let_clicks_through(st, send).await;
-            }
-        }
-        Command::LoadMutualCounts { user_ids } => {
-            let total = user_ids.len();
-            for (i, id) in user_ids.iter().enumerate() {
-                if let Ok(m) = st.api.mutual_friends(id).await {
-                    send(Update::MutualCount { user_id: id.clone(), count: m.len() });
-                }
-                send(Update::Progress { what: "Loading mutual friends".into(), done: i + 1, total });
-                let_clicks_through(st, send).await;
-            }
-        }
         Command::SetUserNote { user_id, note } => match st.api.set_user_note(&user_id, note.trim()).await {
             Ok(()) => send(Update::Done("VRChat note saved.".into())),
             Err(e) => report(st, e, "Couldn't save the note on VRChat", send).await,
