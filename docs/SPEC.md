@@ -1,4 +1,4 @@
-# VRC-LC interface specification (v2: VRCX-style look and feel)
+# VRC-LC interface specification (v2)
 
 Status: **phases 1–5 built; rounds 2–3 of fixes and additions built** (see 9a). Last updated 2026-12-14.
 
@@ -8,13 +8,12 @@ only when its acceptance criteria hold. Changes to scope happen here first, then
 
 ## 1. Goals and rules
 
-- **Goal:** match the look, layout and behaviour of VRCX's interface closely enough that a VRCX
-  user feels at home, on Linux, as a native Rust/Slint app.
-- **Clean room:** references are screenshots of VRCX's running interface plus the user's notes,
-  described here in our own words. Never read, copy or derive anything from VRCX's source code,
-  style sheets, assets or database files. Use our own icons, logo and wording. The README keeps
-  the "not affiliated with VRChat" notice.
-- **Privacy:** reference screenshots stay in `VRCX Screenshots/` (git-ignored) and are never
+- **Goal:** a familiar, full-featured VRChat companion on Linux, as a native Rust/Slint app.
+- **Clean room:** references are screenshots of running interfaces plus the user's notes,
+  described here in our own words. Never read, copy or derive anything from another app's source
+  code, style sheets, assets or database files. Use our own icons, logo and wording. The README
+  keeps the "not affiliated with VRChat" notice.
+- **Privacy:** reference screenshots stay in a local, git-ignored folder and are never
   committed. No other players' names appear in this spec or in commits.
 - **VRChat API:** endpoints follow the community API documentation. Anything not covered there is
   checked before it's built, and tested on the user's real account only after asking. All changes
@@ -28,7 +27,7 @@ only when its acceptance criteria hold. Changes to scope happen here first, then
   COMP (shared components), PAGE-<NAME> (pages), DET-<KIND> (details views), OWN (own-profile
   settings), DATA (new data VRC-LC must record or fetch).
 - Each requirement has a description, acceptance criteria (AC), and its data source where it isn't obvious.
-- Reference shots are named by their file in `VRCX Screenshots/` (e.g. *ref 5.5*).
+- Reference shots are named by their file in the local reference folder (e.g. *ref 5.5*).
 
 ## 2. Shell, style and shared components
 
@@ -514,7 +513,7 @@ Known gaps against this spec (next round):
 
 ## 11. Decisions log
 
-- 2026-11-30 Clean-room clone of VRCX's look and feel, from screenshots + notes.
+- 2026-11-30 Clean-room interface redesign, from screenshots + notes.
 - 2026-11-30 Charts, Tools, Direct Access, dashboards: out for now. Third-party avatar search: out.
 - 2026-11-30 Bulk Unfriend: in, with a two-step confirmation.
 - 2026-11-30 Local favorites: in, clearly distinguished from VRChat's.

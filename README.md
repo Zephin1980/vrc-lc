@@ -1,5 +1,16 @@
 # VRC-LC — VR Chat Linux Companion
 
+> **Inspired by [VRCX](https://github.com/vrcx-team/VRCX).** VRC-LC's layout and workflow take
+> their cue from VRCX, the popular VRChat companion app. VRC-LC is an independent project written
+> from scratch in Rust: no VRCX code, styles or assets are used, and it is not affiliated with or
+> endorsed by the VRCX team.
+>
+> **Built with AI.** VRC-LC is developed spec-first: the features, design decisions, testing and
+> review come from the maintainer, and are written down as requirements in
+> [docs/SPEC.md](docs/SPEC.md). The specification text and most of the code were written by an
+> AI coding assistant (Anthropic's Claude, through Claude Code) working from those requirements.
+> Commits it wrote carry a `Co-Authored-By: Claude` line.
+
 A companion app for VRChat players on Linux. VRChat runs under Proton; VRC-LC reads what
 the game writes inside its Proton prefix and shows where you are, who is with you and what
 happened, without Wine, .NET or Electron.
