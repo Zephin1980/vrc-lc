@@ -34,6 +34,10 @@ pub struct CurrentUser {
     pub status_description: String,
     pub bio: String,
     pub current_avatar_thumbnail_image_url: String,
+    /// The picture VRChat itself shows for you, already chosen (your VRChat+ icon or
+    /// profile picture when you have one).
+    #[serde(rename = "iconUrl")]
+    pub icon_link: String,
     pub user_icon: String,
     pub profile_pic_override: String,
     pub profile_pic_override_thumbnail: String,
@@ -58,9 +62,9 @@ pub struct CurrentUser {
 }
 
 impl CurrentUser {
-    /// Your own small picture: icon, profile picture, or avatar.
+    /// Your own small picture: the one VRChat picked, else icon, profile picture, or avatar.
     pub fn icon_url(&self) -> &str {
-        [&self.user_icon, &self.profile_pic_override_thumbnail, &self.profile_pic_override, &self.current_avatar_thumbnail_image_url]
+        [&self.icon_link, &self.user_icon, &self.profile_pic_override_thumbnail, &self.profile_pic_override, &self.current_avatar_thumbnail_image_url]
             .into_iter()
             .find(|u| !u.is_empty())
             .map(String::as_str)
@@ -283,4 +287,20 @@ fn lenient_instances<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(Stri
             Some((a.first()?.as_str()?.to_string(), a.get(1).and_then(|n| n.as_u64()).unwrap_or(0) as u32))
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn your_picture_is_the_one_vrchat_picked() {
+        let me: CurrentUser = serde_json::from_str(
+            r#"{"id":"usr_me","iconUrl":"https://api.vrchat.cloud/api/1/file/file_icon/1","currentAvatarThumbnailImageUrl":"https://api.vrchat.cloud/api/1/image/file_avatar/1/256"}"#,
+        )
+        .unwrap();
+        assert_eq!(me.icon_url(), "https://api.vrchat.cloud/api/1/file/file_icon/1");
+        let plain = CurrentUser { current_avatar_thumbnail_image_url: "https://x/avatar".into(), ..Default::default() };
+        assert_eq!(plain.icon_url(), "https://x/avatar", "no icon: the avatar");
+    }
 }
