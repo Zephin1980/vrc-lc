@@ -38,7 +38,7 @@ async fn restores_session_loads_friends_and_follows_pipeline() {
     Mock::given(method("GET"))
         .and(path("/api/1/worlds/wrld_1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "wrld_1", "name": "Cozy Cabin" })))
-        .expect(1) // looked up once, then cached
+        .expect(1..=2) // looked up, then cached (a live update may ask once more while the background lookup is out)
         .mount(&server)
         .await;
 

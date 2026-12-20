@@ -158,11 +158,7 @@ pub(super) async fn load_friends(st: &mut State, send: &impl Fn(Update), quiet: 
                 }
             }
             send(Update::Friends(views(st)));
-            let known = st.world_names.len();
-            look_up_worlds(st).await;
-            if st.world_names.len() > known {
-                send(Update::Friends(views(st)));
-            }
+            look_up_worlds(st);
         }
         (Err(ApiError::Unauthorized(_)), _) | (_, Err(ApiError::Unauthorized(_))) => session_expired(st, send).await,
         (Err(e), _) | (_, Err(e)) if quiet => crate::applog::warn(&format!("friends re-sync: {e}")),
@@ -170,8 +166,10 @@ pub(super) async fn load_friends(st: &mut State, send: &impl Fn(Update), quiet: 
     }
 }
 
-/// Fetches names for worlds friends are in that we don't know yet.
-pub(super) async fn look_up_worlds(st: &mut State) {
+/// Fetches names for worlds friends are in that we don't know yet, in the background: one
+/// at a time at the API's pace that took seconds, and on the account loop it held up every
+/// command behind it (pictures included). The list is shown again when they're in.
+pub(super) fn look_up_worlds(st: &mut State) {
     let wanted: HashSet<String> = st
         .friends
         .sorted()
@@ -183,11 +181,30 @@ pub(super) async fn look_up_worlds(st: &mut State) {
         .filter(|id| !st.world_names.contains_key(id))
         .take(WORLD_LOOKUPS_PER_REFRESH)
         .collect();
-    for id in wanted {
-        if let Ok(world) = st.api.world(&id).await {
-            st.world_names.insert(id, world.name);
-        }
+    if wanted.is_empty() {
+        return;
     }
+    // One lookup job at a time; the next friends reload picks up whatever it missed.
+    let Some(guard) = super::loads::InFlight::start(&st.in_flight, "job: world names".into()) else { return };
+    let (api, out) = (st.api.clone(), st.out.clone());
+    tokio::spawn(async move {
+        let _guard = guard;
+        // Side by side; the API client's pacing still spaces them (a burst, then ~2 a second).
+        let mut lookups = tokio::task::JoinSet::new();
+        for id in wanted {
+            let api = api.clone();
+            lookups.spawn(async move { api.world(&id).await.ok().map(|w| (id, w.name)) });
+        }
+        let mut names = HashMap::new();
+        while let Some(found) = lookups.join_next().await {
+            if let Ok(Some((id, name))) = found {
+                names.insert(id, name);
+            }
+        }
+        if !names.is_empty() {
+            out.world_names(names);
+        }
+    });
 }
 
 pub(super) fn views(st: &State) -> Vec<FriendView> {

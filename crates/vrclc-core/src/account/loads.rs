@@ -18,6 +18,9 @@ pub(super) enum Back {
     Learn(Box<dyn FnOnce(&mut State) + Send>),
     /// A command to run on the loop when a background job ends (e.g. reload friends).
     Then(Command),
+    /// Names of worlds friends are in, looked up in the background; the friends list is
+    /// shown again with them.
+    WorldNames(HashMap<String, String>),
 }
 
 /// The way back to the account loop.
@@ -27,6 +30,10 @@ pub(super) struct Out(pub(super) mpsc::UnboundedSender<Back>);
 impl Out {
     pub(super) fn then(&self, cmd: Command) {
         let _ = self.0.send(Back::Then(cmd));
+    }
+
+    pub(super) fn world_names(&self, names: HashMap<String, String>) {
+        let _ = self.0.send(Back::WorldNames(names));
     }
 
     pub(super) fn send(&self, u: Update) {

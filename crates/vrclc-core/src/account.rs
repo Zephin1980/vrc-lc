@@ -411,6 +411,10 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
                 loads::Back::Failed(e, what) => report(&mut st, e, what, &send).await,
                 loads::Back::Learn(f) => f(&mut st),
                 loads::Back::Then(cmd) => handle_command(&mut st, cmd, &send).await,
+                loads::Back::WorldNames(names) => {
+                    st.world_names.extend(names);
+                    send(Update::Friends(views(&st)));
+                }
             },
             _ = resync.tick() => {
                 retry_armed = false;
