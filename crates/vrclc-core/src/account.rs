@@ -334,9 +334,8 @@ struct State {
     my_worlds: Option<Vec<LimitedWorld>>,
     discord: Option<crate::discord::DiscordPresence>,
     world_details: HashMap<String, crate::discord::WorldDetails>,
-    pictures: mpsc::UnboundedSender<(crate::images::PictureRequest, bool)>,
-    /// Pictures asked for already, so each is fetched once.
-    pictures_requested: HashSet<crate::images::PictureRequest>,
+    /// Keeps the picture fetcher running for as long as the loop does.
+    _pictures: mpsc::UnboundedSender<(crate::images::PictureRequest, bool)>,
     health: Health,
     /// The health last sent to the frontend.
     health_sent: Health,
@@ -349,15 +348,52 @@ struct State {
 }
 
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
-pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Receiver<Command>, send: impl Fn(Update)) {
+pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::Receiver<Command>, send: impl Fn(Update) + Send + Sync + 'static) {
+    let send = std::sync::Arc::new(send);
     let api = match ApiClient::new(config.api) {
         Ok(api) => api,
-        Err(e) => return send(Update::Problem(e.to_string())),
+        Err(e) => return (*send)(Update::Problem(e.to_string())),
     };
     let history = config.history_path.as_deref().and_then(|p| History::open(p).ok());
     let (pictures, picture_requests) = mpsc::unbounded_channel();
     let (picture_done, mut pictures_done) = mpsc::unbounded_channel();
     tokio::spawn(crate::images::run_fetcher(api.picture_fetcher(config.picture_cache), picture_requests, picture_done));
+    // Pictures go around the account loop both ways: it's busy for seconds at sign-in (and
+    // whenever a request waits its turn), and pictures, even ones on disk, waited with it.
+    {
+        let send = send.clone();
+        tokio::spawn(async move {
+            while let Some(done) = pictures_done.recv().await {
+                send(Update::Picture(done));
+            }
+        });
+    }
+    let (inbox_tx, inbox) = mpsc::channel(64);
+    {
+        let pictures = pictures.clone();
+        tokio::spawn(async move {
+            // Each picture is asked for once.
+            let mut requested = HashSet::new();
+            while let Some(cmd) = commands.recv().await {
+                match cmd {
+                    Command::LoadPictures { requests, urgent } => {
+                        for req in requests {
+                            if !req.url.is_empty() && requested.insert(req.clone()) {
+                                let _ = pictures.send((req, urgent));
+                            }
+                        }
+                    }
+                    // Everything else waits for the loop; closing ends it.
+                    other => {
+                        if inbox_tx.send(other).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+    }
+    let send = move |u: Update| send(u);
     let (back_tx, mut back) = mpsc::unbounded_channel();
     let mut st = State {
         api: std::sync::Arc::new(api),
@@ -374,12 +410,11 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
         my_worlds: None,
         discord: None,
         world_details: HashMap::new(),
-        pictures,
-        pictures_requested: HashSet::new(),
+        _pictures: pictures,
         health: Health::default(),
         health_sent: Health::default(),
         file_sizes: HashMap::new(),
-        inbox: commands,
+        inbox,
         in_flight: Default::default(),
         out: loads::Out(back_tx),
     };
@@ -405,7 +440,6 @@ pub async fn run(config: AccountConfig, store: SecretStore, commands: mpsc::Rece
                 Some(cmd) => handle_command(&mut st, cmd, &send).await,
                 None => break,
             },
-            Some(done) = pictures_done.recv() => send(Update::Picture(done)),
             Some(b) = back.recv() => match b {
                 loads::Back::Update(u) => send(u),
                 loads::Back::Failed(e, what) => report(&mut st, e, what, &send).await,
@@ -582,15 +616,10 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
                 Err(e) => report(st, e, "Couldn't save your profile", send).await,
             }
         }
-        Command::LoadPictures { requests, urgent } => {
-            for req in requests {
-                if !req.url.is_empty() && st.pictures_requested.insert(req.clone()) {
-                    let _ = st.pictures.send((req, urgent));
-                }
-            }
-        }
-        // Started in the background by `loads::spawn` and `bulk::spawn` above; they never get here.
-        Command::LoadUserBriefs { .. }
+        // Pictures are handled before the loop (see `run`); started in the background by
+        // `loads::spawn` and `bulk::spawn` above: none of these get here.
+        Command::LoadPictures { .. }
+        | Command::LoadUserBriefs { .. }
         | Command::LoadMutualCounts { .. }
         | Command::BulkUnfriend { .. }
         | Command::LoadUser { .. }

@@ -321,3 +321,49 @@ async fn expired_saved_session_asks_to_sign_in_and_forgets_it() {
 }
 
 use futures_util::StreamExt;
+
+#[tokio::test]
+async fn pictures_arrive_while_sign_in_is_still_busy() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/auth/user"))
+        // A slow sign-in: the account loop is busy with it for 2 s.
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "usr_me", "displayName": "Me" })).set_delay(Duration::from_secs(2)))
+        .mount(&server)
+        .await;
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/1/image/file_pic/1/256"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(png))
+        .mount(&server)
+        .await;
+
+    let store = SecretStore::memory();
+    store.save(&SessionTokens { auth: Some("tok".into()), two_factor_auth: None }).await.unwrap();
+    let config = AccountConfig {
+        api: ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() },
+        pipeline: PipelineConfig::default(),
+        history_path: None,
+        picture_cache: None,
+    };
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let (cmd_tx, cmd_rx) = mpsc::channel(8);
+    let sink = updates.clone();
+    let task = tokio::spawn(run(config, store, cmd_rx, move |u| sink.lock().unwrap().push(u)));
+    let url = format!("{}/api/1/image/file_pic/1/256", server.uri());
+    cmd_tx.send(Command::LoadPictures { requests: vec![crate::images::PictureRequest { url: url.clone(), size: 4 }], urgent: false }).await.unwrap();
+
+    let started = tokio::time::Instant::now();
+    loop {
+        let got = updates.lock().unwrap().iter().any(|u| matches!(u, Update::Picture(p) if p.request.url == url && p.picture.is_some()));
+        if got {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_millis(1500), "the picture waited for sign-in: {:#?}", updates.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!updates.lock().unwrap().iter().any(|u| matches!(u, Update::SignedIn { .. })), "sign-in was meant to be still under way");
+    drop(cmd_tx);
+    let _ = tokio::time::timeout(Duration::from_secs(10), task).await;
+}

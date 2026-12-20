@@ -189,16 +189,12 @@ pub(super) fn look_up_worlds(st: &mut State) {
     let (api, out) = (st.api.clone(), st.out.clone());
     tokio::spawn(async move {
         let _guard = guard;
-        // Side by side; the API client's pacing still spaces them (a burst, then ~2 a second).
-        let mut lookups = tokio::task::JoinSet::new();
-        for id in wanted {
-            let api = api.clone();
-            lookups.spawn(async move { api.world(&id).await.ok().map(|w| (id, w.name)) });
-        }
+        // One after another, alongside everything else: all at once they took every
+        // request turn for seconds, and sign-in's own requests waited behind them.
         let mut names = HashMap::new();
-        while let Some(found) = lookups.join_next().await {
-            if let Ok(Some((id, name))) = found {
-                names.insert(id, name);
+        for id in wanted {
+            if let Ok(world) = api.world(&id).await {
+                names.insert(id, world.name);
             }
         }
         if !names.is_empty() {

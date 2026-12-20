@@ -339,9 +339,12 @@ join requests) are then fetched together. Pictures download up to 4 at a time, s
 150 ms apart; saved ones are read from the disk cache 8 at a time on their own, never waiting
 behind downloads. A link VRChat answers 404 for is remembered for 24 h (a marker in the cache)
 and not asked again on every start. The friends list shows as soon as it arrives, with world
-names from your history; names of other worlds friends are in are looked up afterwards, side by
-side in a background task (looking them up first, one at a time on the account loop, kept the
-friends panel empty for ~8 s and held up every command behind it, picture requests included). Each group load's time
+names from your history; names of other worlds friends are in are looked up afterwards, one after
+another in a background task (first, on the account loop, they kept the friends panel empty for
+~8 s; all at once, they took every request turn and held up sign-in's own requests).
+Pictures bypass the account loop both ways: picture requests go straight to the fetcher and
+finished pictures straight to the app, so a busy loop (sign-in, a request waiting its turn) never
+delays them. Each group load's time
 is logged.
 Decoded pictures kept in memory are capped at about 96 MB; past that the oldest are dropped and
 reload from the disk cache when shown again. Checks for whether VRChat, SteamVR or Wine is running
