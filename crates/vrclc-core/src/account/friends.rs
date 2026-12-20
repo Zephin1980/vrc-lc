@@ -149,8 +149,20 @@ pub(super) async fn load_friends(st: &mut State, send: &impl Fn(Update), quiet: 
                     Err(e) => send(Update::Problem(format!("Couldn't save the friend log: {e}"))),
                 }
             }
-            look_up_worlds(st).await;
+            // Show the list at once (world names you've been to come from your history);
+            // other worlds' names follow. Looking them up first, at VRChat's pace, kept the
+            // friends panel empty for seconds.
+            if st.world_names.is_empty() {
+                if let Some(names) = st.history.as_ref().and_then(|h| h.world_names().ok()) {
+                    st.world_names.extend(names);
+                }
+            }
             send(Update::Friends(views(st)));
+            let known = st.world_names.len();
+            look_up_worlds(st).await;
+            if st.world_names.len() > known {
+                send(Update::Friends(views(st)));
+            }
         }
         (Err(ApiError::Unauthorized(_)), _) | (_, Err(ApiError::Unauthorized(_))) => session_expired(st, send).await,
         (Err(e), _) | (_, Err(e)) if quiet => crate::applog::warn(&format!("friends re-sync: {e}")),

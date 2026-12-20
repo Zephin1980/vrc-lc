@@ -15,8 +15,12 @@ use tokio::sync::mpsc;
 
 /// Least time between starting two downloads, to stay polite.
 const SPACING: Duration = Duration::from_millis(150);
-/// Pictures fetched at once (cached ones only wait for a slot, not for `SPACING`).
+/// Downloads at once.
 const PARALLEL: usize = 4;
+/// Saved pictures read at once (they don't wait for downloads).
+const PARALLEL_READS: usize = 8;
+/// A link VRChat said doesn't exist (404) isn't asked for again for this long.
+const MISSING_HOURS: u64 = 24;
 /// Pictures bigger than this are refused.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Cached pictures older than this are deleted at startup (pictures change URL when
@@ -83,6 +87,26 @@ impl PictureFetcher {
         Some(self.cache_dir.as_ref()?.join(format!("{:016x}-{}.png", fnv1a(req.url.as_bytes()), req.size)))
     }
 
+    /// The marker left when VRChat said a link doesn't exist (any size).
+    fn missing_path(&self, url: &str) -> Option<PathBuf> {
+        Some(self.cache_dir.as_ref()?.join(format!("{:016x}.missing", fnv1a(url.as_bytes()))))
+    }
+
+    /// A saved copy exists (so loading it needs no download).
+    fn is_saved(&self, req: &PictureRequest) -> bool {
+        self.cache_path(req).is_some_and(|p| p.is_file())
+    }
+
+    /// VRChat said lately that this link doesn't exist.
+    fn known_missing(&self, url: &str) -> bool {
+        let max_age = Duration::from_secs(MISSING_HOURS * 3600);
+        self.missing_path(url)
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < max_age)
+    }
+
     /// The picture, from the cache or downloaded. The flag says whether it was downloaded.
     pub async fn get(&self, req: &PictureRequest) -> Result<(Picture, bool), String> {
         self.get_paced(req, None).await
@@ -97,6 +121,9 @@ impl PictureFetcher {
                 return Ok((pic, false));
             }
         }
+        if self.known_missing(&req.url) {
+            return Err("not on VRChat's servers (remembered from an earlier try)".into());
+        }
         let url = Url::parse(&req.url).map_err(|e| format!("bad picture link: {e}"))?;
         if !self.allowed(&url) {
             return Err(format!("not a VRChat picture link: {}", url.host_str().unwrap_or("")));
@@ -108,6 +135,12 @@ impl PictureFetcher {
         }
         let resp = self.http.get(url).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
+            if resp.status() == reqwest::StatusCode::NOT_FOUND {
+                // Deleted pictures stay deleted; don't ask on every start.
+                if let Some(p) = self.missing_path(&req.url) {
+                    let _ = std::fs::write(p, b"");
+                }
+            }
             return Err(format!("HTTP {}", resp.status().as_u16()));
         }
         if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
@@ -139,13 +172,26 @@ pub async fn run_fetcher(fetcher: PictureFetcher, mut requests: mpsc::UnboundedR
     }
     let fetcher = Arc::new(fetcher);
     let gate = Arc::new(tokio::sync::Mutex::new(tokio::time::Instant::now()));
+    // Downloads wait their turn; saved pictures are read on their own, so a slow download
+    // never holds up pictures already on disk.
     let mut queue: VecDeque<PictureRequest> = VecDeque::new();
+    let mut reads: VecDeque<PictureRequest> = VecDeque::new();
     let mut running = tokio::task::JoinSet::new();
+    let mut reading = tokio::task::JoinSet::new();
     let mut failures = 0u32;
     let mut closed = false;
     loop {
         while let Ok((req, urgent)) = requests.try_recv() {
-            if urgent { queue.push_front(req) } else { queue.push_back(req) }
+            let q = if fetcher.is_saved(&req) || fetcher.known_missing(&req.url) { &mut reads } else { &mut queue };
+            if urgent { q.push_front(req) } else { q.push_back(req) }
+        }
+        while reading.len() < PARALLEL_READS {
+            let Some(req) = reads.pop_front() else { break };
+            let fetcher = fetcher.clone();
+            reading.spawn(async move {
+                let result = fetcher.get_paced(&req, None).await;
+                (req, result)
+            });
         }
         while running.len() < PARALLEL {
             let Some(req) = queue.pop_front() else { break };
@@ -155,14 +201,23 @@ pub async fn run_fetcher(fetcher: PictureFetcher, mut requests: mpsc::UnboundedR
                 (req, result)
             });
         }
-        if closed && running.is_empty() {
+        if closed && running.is_empty() && reading.is_empty() && reads.is_empty() && queue.is_empty() {
             return;
         }
         tokio::select! {
             msg = requests.recv(), if !closed => match msg {
-                Some((req, urgent)) => if urgent { queue.push_front(req) } else { queue.push_back(req) },
+                Some((req, urgent)) => {
+                    let q = if fetcher.is_saved(&req) || fetcher.known_missing(&req.url) { &mut reads } else { &mut queue };
+                    if urgent { q.push_front(req) } else { q.push_back(req) }
+                }
                 None => closed = true,
             },
+            Some(joined) = reading.join_next(), if !reading.is_empty() => {
+                let Ok((request, result)) = joined else { continue };
+                if done.send(PictureResult { request, picture: result.ok().map(|(p, _)| Arc::new(p)) }).is_err() {
+                    return;
+                }
+            }
             Some(joined) = running.join_next(), if !running.is_empty() => {
                 let Ok((request, result)) = joined else { continue };
                 let picture = match result {
@@ -291,5 +346,51 @@ mod tests {
         assert!(f.get(&req("http://files.vrchat.cloud/a.png")).await.unwrap_err().contains("not a VRChat"));
         assert!(f.allowed(&Url::parse("https://files.vrchat.cloud/a.png").unwrap()));
         assert!(!f.allowed(&Url::parse("https://evilvrchat.cloud/a.png").unwrap()));
+    }
+
+    #[tokio::test]
+    async fn saved_pictures_skip_the_download_queue_and_missing_ones_are_remembered() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/image/file_slow/1/256"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(png_bytes(8, 8)).set_delay(Duration::from_millis(1500)))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/1/image/file_gone/1/256"))
+            .respond_with(ResponseTemplate::new(404))
+            // Asked once; the second time the marker answers.
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = std::env::temp_dir().join(format!("vrclc-pictures-queue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Url::parse(&server.uri()).unwrap().host_str().unwrap().to_string();
+        let f = PictureFetcher { http: reqwest::Client::new(), api_host: host.clone(), cache_dir: Some(dir.clone()) };
+        let saved = PictureRequest { url: format!("{}/api/1/image/file_saved/1/256", server.uri()), size: 8 };
+        save_png(&f.cache_path(&saved).unwrap(), &Picture { width: 1, height: 1, rgba: vec![1, 2, 3, 255] }).unwrap();
+        let gone = PictureRequest { url: format!("{}/api/1/image/file_gone/1/256", server.uri()), size: 8 };
+        assert!(f.get(&gone).await.is_err());
+        assert!(f.known_missing(&gone.url));
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (done_tx, mut done) = mpsc::unbounded_channel();
+        tokio::spawn(run_fetcher(f, rx, done_tx));
+        // Four slow downloads fill every download slot; the saved picture still comes at once.
+        for i in 0..4 {
+            tx.send((PictureRequest { url: format!("{}/api/1/image/file_slow/1/256?{i}", server.uri()), size: 8 }, false)).unwrap();
+        }
+        tx.send((saved.clone(), false)).unwrap();
+        tx.send((gone.clone(), false)).unwrap();
+        let started = std::time::Instant::now();
+        let mut seen = Vec::new();
+        while seen.len() < 2 {
+            let r = done.recv().await.unwrap();
+            if r.request == saved || r.request == gone {
+                seen.push(r.request.clone());
+            }
+        }
+        assert!(started.elapsed() < Duration::from_millis(1000), "waited behind downloads: {:?}", started.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

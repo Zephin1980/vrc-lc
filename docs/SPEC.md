@@ -336,7 +336,12 @@ page's requests leave at once; 429 answers still back off. A page shows its firs
 as it arrives and fills in the rest as it comes: a group's card and Info tab appear after one
 request, and its posts, members, announcement, roles, photos, events (and, for members, bans and
 join requests) are then fetched together. Pictures download up to 4 at a time, starting at least
-150 ms apart; cached ones only wait for a free slot. Each group load's time is logged.
+150 ms apart; saved ones are read from the disk cache 8 at a time on their own, never waiting
+behind downloads. A link VRChat answers 404 for is remembered for 24 h (a marker in the cache)
+and not asked again on every start. The friends list shows as soon as it arrives, with world
+names from your history; names of other worlds friends are in are looked up afterwards (looking
+them up first, at the API's pace, kept the friends panel empty for ~8 s). Each group load's time
+is logged.
 Decoded pictures kept in memory are capped at about 96 MB; past that the oldest are dropped and
 reload from the disk cache when shown again. Checks for whether VRChat, SteamVR or Wine is running
 remember the process once found and only re-check that one; while it isn't running, the full

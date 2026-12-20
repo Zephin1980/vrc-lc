@@ -716,6 +716,13 @@ impl History {
     }
 
     /// Worlds you visited most after `since`: (world ID, name, visits, minutes), most first.
+    /// Names of worlds you've been in, by world ID (from the game log).
+    pub fn world_names(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self.conn.prepare("SELECT world_id, MAX(world_name) FROM instances WHERE COALESCE(world_name, '') != '' GROUP BY world_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        rows.collect()
+    }
+
     pub fn most_visited_worlds(&self, since: NaiveDateTime, limit: usize) -> Result<Vec<(String, String, u32, i64)>> {
         let mut stmt = self.conn.prepare(
             "SELECT world_id, MAX(COALESCE(world_name, '')), COUNT(*) FROM instances WHERE joined_at >= ?1
