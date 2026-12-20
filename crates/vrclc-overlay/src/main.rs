@@ -11,14 +11,17 @@
 //! `vrc-lc-overlay --render-sample <dir>` draws both with sample data into PNG files,
 //! without VR, for checking the layout.
 
+mod backend;
 mod pose;
 mod render;
 mod vr;
+mod xr;
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use backend::{Backend, Buttons, Hit, Surface, VrError};
 use pose::Transform;
 use render::{PANEL, PanelState, Renderer, TOAST, View};
 use vrclc_core::overlay_protocol::{Hand, OverlayEvent, OverlayMessage, OverlaySettings, ToastSpot};
@@ -66,6 +69,11 @@ fn main() {
             // Common while SteamVR starts, e.g. a wireless headset that hasn't connected yet.
             eprintln!("waiting: {}", e.0);
             std::process::exit(NOT_READY_EXIT);
+        }
+        if let Some(e) = e.downcast_ref::<Unsupported>() {
+            // Trying again won't help until the runtime changes.
+            eprintln!("vrc-lc-overlay: {}", e.0);
+            std::process::exit(UNSUPPORTED_EXIT);
         }
         eprintln!("vrc-lc-overlay: {e}");
         std::process::exit(2);
@@ -116,6 +124,21 @@ impl std::fmt::Display for NotReady {
 }
 
 impl std::error::Error for NotReady {}
+
+/// The runtime that's running can't show overlays as it's set up (the reason says why).
+/// Keep in step with `UNSUPPORTED_EXIT` in the app's overlay_ui.rs.
+const UNSUPPORTED_EXIT: i32 = 4;
+
+#[derive(Debug)]
+struct Unsupported(String);
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unsupported {}
 
 /// The VR settings view's switches: outputs first, then the notification types.
 fn toggles(o: &OverlaySettings, n: &NotificationSettings) -> Vec<(String, String, bool)> {
@@ -235,12 +258,30 @@ struct Held {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // Connecting as an overlay can start SteamVR. Only ever join one that's already running.
-    if !vrclc_core::process::steamvr_running() {
-        return Err("SteamVR isn't running".into());
+    // Connecting can start SteamVR. Only ever join a runtime that's already running.
+    if vrclc_core::process::steamvr_running() {
+        let renderer = Renderer::new()?;
+        let mut vr = vr::Vr::connect().map_err(|e| NotReady(e.to_string()))?;
+        // Buttons and grabbing need SteamVR Input; without it the overlay still shows.
+        if let Err(e) = write_input_files().map_err(|e| e.to_string()).and_then(|p| vr.setup_input(&p).map_err(|e| e.to_string())) {
+            eprintln!("controller input unavailable, the panel can't be touched or moved: {e}");
+        }
+        run_on(&vr, &renderer)
+    } else if vrclc_core::process::openxr_runtime_running() {
+        let renderer = Renderer::new()?;
+        let xr = xr::Xr::connect().map_err(|e| -> Box<dyn std::error::Error> {
+            match e {
+                xr::ConnectError::NotReady(e) => Box::new(NotReady(e)),
+                xr::ConnectError::Unsupported(e) => Box::new(Unsupported(e)),
+            }
+        })?;
+        run_on(&xr, &renderer)
+    } else {
+        Err("no VR runtime is running".into())
     }
-    let renderer = Renderer::new()?;
-    let vr = vr::Vr::connect().map_err(|e| NotReady(e.to_string()))?;
+}
+
+fn run_on<B: Backend>(vr: &B, renderer: &Renderer) -> Result<(), Box<dyn std::error::Error>> {
     let panel = vr.create_overlay("vrc-lc.panel", "VRC-LC")?;
     let toast = vr.create_overlay("vrc-lc.toast", "VRC-LC notifications")?;
     panel.set_width(PANEL_WIDTH)?;
@@ -261,15 +302,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     dot.set_width(0.012)?;
     let (mut beam_shown, mut dot_shown) = (false, false);
     let panel_height = PANEL_WIDTH * PANEL.1 as f32 / PANEL.0 as f32;
-
-    // Buttons and grabbing need SteamVR Input; without it the overlay still shows.
-    let actions = match write_input_files().map_err(|e| e.to_string()).and_then(|p| vr.setup_input(&p).map_err(|e| e.to_string())) {
-        Ok(a) => Some(a),
-        Err(e) => {
-            eprintln!("controller input unavailable, the panel can't be touched or moved: {e}");
-            None
-        }
-    };
 
     // Read messages on another thread so the loop never blocks on input.
     let (tx, rx) = mpsc::channel();
@@ -293,19 +325,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     toast.attach(0, toast_rel)?;
     let mut dirty = true;
     let mut toast_until: Option<Instant> = None;
-    let mut last_buttons = [vr::Buttons::default(); 2];
+    let mut last_buttons = [Buttons::default(); 2];
     let mut held: Option<Held> = None;
     // Touching the panel last frame (a touch clicks once, when it starts).
     let mut was_touching = false;
 
     // Placement mode: the panel is highlighted and can be grabbed.
-    let set_move_mode = |on: bool, state: &mut PanelState, _toast_until: &mut Option<Instant>| -> Result<(), vr::VrError> {
+    let set_move_mode = |on: bool, state: &mut PanelState, _toast_until: &mut Option<Instant>| -> Result<(), VrError> {
         state.view = if on { View::Move } else { View::Home };
         state.highlight = on;
         Ok(())
     };
     // Picking a spot shows a sample pop-up there for a moment.
-    let preview_toast = |toast_until: &mut Option<Instant>| -> Result<(), vr::VrError> {
+    let preview_toast = |toast_until: &mut Option<Instant>| -> Result<(), VrError> {
         let mut px = renderer.toast("Pop-ups appear here", "", false);
         toast.set_pixels(&mut px, TOAST.0, TOAST.1)?;
         toast.show(true)?;
@@ -390,19 +422,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Your hands: the other one touches and points; in move mode either grabs.
         let panel_visible = attached_to.is_some() && (overlay.panel || state.view == View::Move);
         let mut busy = false;
-        if let (Some(actions), true) = (&actions, panel_visible || held.is_some()) {
+        if vr.has_input() && (panel_visible || held.is_some()) {
             let poses = vr.poses();
-            let buttons = vr.buttons(actions);
+            let buttons = vr.buttons();
             let hand_pose = |i: usize| vr.hand_device(i == 0).and_then(|d| poses.get(d as usize).copied().flatten());
             // Pointing uses the hand's aim pose; the raw device pose points off at an angle.
-            let aim_pose = |i: usize| vr.aim_pose(actions, i).or_else(|| hand_pose(i));
+            let aim_pose = |i: usize| vr.aim_pose(i).or_else(|| hand_pose(i));
             let wrist = attached_to.and_then(|d| poses.get(d as usize).copied().flatten());
             let head = poses.first().copied().flatten();
             let other = if wrist_left { 1 } else { 0 };
 
             // Pointing at / touching the panel with the other hand. The beam and dot are
             // overlays of their own, so pointing never redraws the panel.
-            let mut aim: Option<(Transform, Option<vr::Hit>)> = None;
+            let mut aim: Option<(Transform, Option<Hit>)> = None;
             if held.is_none() {
                 if let (Some(c), Some(w)) = (aim_pose(other), wrist) {
                     let (from, dir) = (pose::position(&c), pose::forward(&c));
@@ -431,7 +463,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if let (true, Some(at)) = (pulled || poked, at) {
                         if now.duration_since(last_press) >= PRESS_GAP {
                             last_press = now;
-                            vr.buzz(actions, other);
+                            vr.buzz(other);
                             for a in renderer.click(&state, at.0, at.1) {
                                 handle_action(&a, &mut state, &mut overlay, &mut notes, &mut toast_until, &set_move_mode)?;
                                 if a.starts_with("spot:") {
@@ -510,7 +542,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         if held.is_some() {
-                            vr.buzz(actions, h);
+                            vr.buzz(h);
                             break;
                         }
                     }
@@ -524,7 +556,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         // Let go: keep it there.
                         overlay.panel_pose = Some(if wrist_left { panel_rel } else { pose::mirror_x(&panel_rel) });
                         held = None;
-                        vr.buzz(actions, hand);
+                        vr.buzz(hand);
                         report(OverlayEvent::Changed { overlay: overlay.clone(), notifications: notes.clone() });
                         dirty = true;
                     }
@@ -551,7 +583,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             toast_until = None;
         }
         // Smooth while you're pointing or moving things; relaxed otherwise.
-        std::thread::sleep(Duration::from_millis(if busy { 11 } else { 50 }));
+        vr.pace(busy)?;
     }
 }
 
@@ -562,8 +594,8 @@ fn handle_action(
     overlay: &mut OverlaySettings,
     notes: &mut NotificationSettings,
     toast_until: &mut Option<Instant>,
-    set_move_mode: &impl Fn(bool, &mut PanelState, &mut Option<Instant>) -> Result<(), vr::VrError>,
-) -> Result<(), vr::VrError> {
+    set_move_mode: &impl Fn(bool, &mut PanelState, &mut Option<Instant>) -> Result<(), VrError>,
+) -> Result<(), VrError> {
     match action {
         "move" => {
             set_move_mode(true, state, toast_until)?;

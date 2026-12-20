@@ -1,4 +1,4 @@
-//! Checking whether VRChat (and SteamVR, and Wine) is running.
+//! Checking whether VRChat (and SteamVR, an OpenXR runtime, and Wine) is running.
 //!
 //! A full look through `/proc` reads every process's details (hundreds of files), and
 //! these are asked every second or so. So a process once found is remembered by its ID
@@ -25,6 +25,7 @@ impl Seen {
 static VRCHAT: Mutex<Seen> = Mutex::new(Seen::new());
 static STEAMVR: Mutex<Seen> = Mutex::new(Seen::new());
 static WINESERVER: Mutex<Seen> = Mutex::new(Seen::new());
+static XR_RUNTIME: Mutex<Seen> = Mutex::new(Seen::new());
 
 fn cached(seen: &Mutex<Seen>, matches: fn(u32) -> bool) -> bool {
     let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -63,6 +64,11 @@ fn is_steamvr(pid: u32) -> bool {
     comm_is(pid, &["vrserver", "vrcompositor"])
 }
 
+/// Monado's service (also what Envision runs) and WiVRn's server.
+fn is_xr_runtime(pid: u32) -> bool {
+    comm_is(pid, &["monado-service", "wivrn-server"])
+}
+
 fn is_wineserver(pid: u32) -> bool {
     comm_is(pid, &["wineserver", "wineserver64"])
 }
@@ -81,6 +87,11 @@ pub fn vrchat_running_now() -> bool {
 /// True if SteamVR is running (its server or compositor process is up).
 pub fn steamvr_running() -> bool {
     cached(&STEAMVR, is_steamvr)
+}
+
+/// True if a stand-alone OpenXR runtime (Monado, WiVRn) is running.
+pub fn openxr_runtime_running() -> bool {
+    cached(&XR_RUNTIME, is_xr_runtime)
 }
 
 /// True if a Wine server is running (cached like `vrchat_running`).

@@ -1,4 +1,5 @@
-//! Runs the VR overlay program (`vrc-lc-overlay`) while SteamVR is running and keeps it
+//! Runs the VR overlay program (`vrc-lc-overlay`) while SteamVR (or an OpenXR runtime such
+//! as Monado or WiVRn) is running and keeps it
 //! fed with where you are, recent events and pop-ups. Changes made in VR (moving things,
 //! its settings view) come back on the overlay's output and go to `on_event`'s handler.
 
@@ -10,7 +11,18 @@ use std::time::{Duration, Instant};
 
 use vrclc_core::overlay_protocol::{OverlayEvent, OverlayMessage, OverlaySettings};
 use vrclc_core::settings::NotificationSettings;
-use vrclc_core::process::steamvr_running;
+use vrclc_core::process::{openxr_runtime_running, steamvr_running};
+
+/// The VR runtime that's running, by name: SteamVR first (the overlay uses it when both are).
+fn vr_runtime() -> Option<&'static str> {
+    if steamvr_running() {
+        Some("SteamVR")
+    } else if openxr_runtime_running() {
+        Some("OpenXR")
+    } else {
+        None
+    }
+}
 
 /// Lines kept to replay when the overlay (re)starts.
 const REPLAY_LINES: usize = 8;
@@ -20,6 +32,9 @@ const RESTART_DELAY: Duration = Duration::from_secs(15);
 /// (still starting, or a wireless headset hasn't connected). Try again sooner, quietly.
 const NOT_READY_EXIT: i32 = 3;
 const NOT_READY_DELAY: Duration = Duration::from_secs(5);
+/// The overlay exits with this when the running runtime can't show overlays as it's set up
+/// (it says why on stderr). Not tried again until the runtime stops and starts.
+const UNSUPPORTED_EXIT: i32 = 4;
 
 struct Running {
     child: Child,
@@ -43,6 +58,10 @@ struct Manager {
     status: String,
     /// The last start found SteamVR not ready yet.
     waiting_for_headset: bool,
+    /// The running runtime can't take the overlay: why (until the runtime stops).
+    unsupported: Option<String>,
+    /// The overlay's last complaint on stderr, shared with the thread that reads it.
+    last_error: std::sync::Arc<std::sync::Mutex<String>>,
 }
 
 thread_local! {
@@ -149,7 +168,11 @@ impl Manager {
         if let Some(r) = &mut self.running {
             if let Ok(Some(status)) = r.child.try_wait() {
                 self.running = None;
-                if status.code() == Some(NOT_READY_EXIT) {
+                if status.code() == Some(UNSUPPORTED_EXIT) {
+                    let why = self.last_error.lock().unwrap().clone();
+                    vrclc_core::applog::warn(&format!("VR overlay can't run here: {why}"));
+                    self.unsupported = Some(why);
+                } else if status.code() == Some(NOT_READY_EXIT) {
                     self.retry_at = Some(Instant::now() + NOT_READY_DELAY);
                     self.waiting_for_headset = true;
                 } else {
@@ -160,30 +183,35 @@ impl Manager {
                 }
             }
         }
-        let vr = steamvr_running();
+        let vr = vr_runtime();
         if !self.settings.enabled {
             self.status = "Off".into();
             return;
         }
-        if !vr {
+        let Some(runtime) = vr else {
+            self.unsupported = None;
             self.stop();
-            self.status = "Waiting for SteamVR".into();
+            self.status = "Waiting for SteamVR, Monado or WiVRn".into();
+            return;
+        };
+        if let Some(why) = &self.unsupported {
+            self.status = format!("Can't show in {runtime}: {why}");
             return;
         }
         if let Some(r) = &self.running {
             // An overlay that lasts a few seconds got through; stop saying we're waiting.
             if r.started.elapsed() >= NOT_READY_DELAY && self.waiting_for_headset {
                 self.waiting_for_headset = false;
-                vrclc_core::applog::info("VR overlay started (SteamVR is ready now)");
+                vrclc_core::applog::info(&format!("VR overlay started ({runtime} is ready now)"));
             }
             if !self.waiting_for_headset {
-                self.status = "Showing in SteamVR".into();
+                self.status = format!("Showing in {runtime}");
             }
             return;
         }
         if self.retry_at.is_some_and(|t| Instant::now() < t) {
             if self.waiting_for_headset {
-                self.status = "Waiting for SteamVR to be ready (a wireless headset may still be connecting)".into();
+                self.status = format!("Waiting for {runtime} to be ready (a wireless headset may still be connecting)");
             }
             return;
         }
@@ -207,11 +235,17 @@ impl Manager {
                 }
                 // The overlay reports problems on stderr; keep them in the app log.
                 if let Some(stderr) = child.stderr.take() {
+                    let last_error = self.last_error.clone();
                     std::thread::spawn(move || {
                         use std::io::BufRead;
                         for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                            // "Not ready yet" is routine; the status line covers it.
-                            if !line.trim().is_empty() && !line.starts_with("waiting: ") {
+                            if let Some(note) = line.strip_prefix("info: ") {
+                                vrclc_core::applog::info(&format!("VR overlay: {note}"));
+                            } else if let Some(why) = line.strip_prefix("vrc-lc-overlay: ") {
+                                *last_error.lock().unwrap() = why.to_string();
+                                vrclc_core::applog::warn(&format!("VR overlay said: {line}"));
+                            } else if !line.trim().is_empty() && !line.starts_with("waiting: ") {
+                                // "Not ready yet" is routine; the status line covers it.
                                 vrclc_core::applog::warn(&format!("VR overlay said: {line}"));
                             }
                         }
@@ -221,8 +255,8 @@ impl Manager {
                 self.retry_at = None;
                 // While SteamVR isn't ready this runs every few seconds; log it once.
                 if !self.waiting_for_headset {
-                    self.status = "Showing in SteamVR".into();
-                    vrclc_core::applog::info("VR overlay started");
+                    self.status = format!("Showing in {runtime}");
+                    vrclc_core::applog::info(&format!("VR overlay started ({runtime})"));
                 }
                 // Bring the new overlay up to date.
                 let mut catch_up = vec![self.settings_message()];

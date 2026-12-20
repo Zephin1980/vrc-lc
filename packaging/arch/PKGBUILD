@@ -12,7 +12,8 @@ depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'expat' 'zlib' 'bzip2' 'lib
          'libxkbcommon' 'wayland' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libglvnd'
          'hicolor-icon-theme')
 optdepends=('steam: VRChat itself, through Proton'
-            'gnome-keyring: remember sign-ins (or KWallet on KDE)')
+            'gnome-keyring: remember sign-ins (or KWallet on KDE)'
+            'openxr: the VR overlay on Monado or WiVRn')
 makedepends=('cargo' 'cmake' 'clang')
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz")

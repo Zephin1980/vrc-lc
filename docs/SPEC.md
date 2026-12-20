@@ -99,7 +99,7 @@ early. Problems are also written to the log.
 ## 3. Status bar (UI-BAR)
 
 ### UI-BAR-01 Lights
-In order: SteamVR · Game (with running time, e.g. "Game 2m") · Servers (whether VRChat's API
+In order: SteamVR (or "OpenXR" while Monado or WiVRn runs instead) · Game (with running time, e.g. "Game 2m") · Servers (whether VRChat's API
 answers VRC-LC; not VRChat's public status page) · Live connection (small activity graph +
 "N avg/min") · VR overlay (showing / waiting for headset / off) · Discord Rich Presence
 (connected / Discord not running / off) · Game log (reading / no log). No Proxy light.
@@ -155,6 +155,25 @@ VR (wrist panel > Settings) and changes either way are saved and shown in the ot
   and default bindings for Index, Touch, Vive and HP controllers, written to
   ~/.cache/vrc-lc/openvr-input. The app and overlay talk both ways: app→overlay on stdin
   (`OverlayMessage`), overlay→app on stdout (`OverlayEvent`).
+
+### UI-VR-02 Overlay on OpenXR runtimes (Monado, WiVRn)
+Experimental; built on the `openxr-overlay` branch for private test builds, not released.
+- The overlay runs while SteamVR runs (OpenVR, as in UI-VR-01) or, when SteamVR doesn't, while
+  `monado-service` (Monado, also what Envision runs) or `wivrn-server` runs. Same panel,
+  pop-ups, beam, buttons and move mode.
+- It joins as an OpenXR overlay session (`XR_EXTX_overlay`, layers above the game's) with an
+  EGL OpenGL context and no window (`XR_MNDX_egl_enable`). Each overlay is a quad layer:
+  the panel in the hand's grip space, pop-ups in the headset's view space, beam and dot in
+  the room (stage, else local) space. The OpenXR loader and libEGL are loaded at run time,
+  so neither is needed to install VRC-LC.
+- Input: OpenXR actions press (trigger), grab (squeeze), grip and aim poses, haptic, with
+  suggested bindings for Touch, Index, Vive, Windows Mixed Reality and the simple controller.
+- It never connects when the active OpenXR runtime is SteamVR's (that would start SteamVR).
+  A runtime that can't show overlays (no extension, no EGL, SteamVR set as the active runtime)
+  makes the overlay stop with a reason; the Overlay light turns red with it and VRC-LC
+  doesn't retry until the runtime restarts.
+- AC: with no VR hardware this can only be checked against Monado's simulated headset; real
+  use needs a tester on Monado or WiVRn.
 
 ### UI-BAR-04 One copy at a time
 Settings > Running "Only run one VRC-LC at a time" (on by default; stored inverted as

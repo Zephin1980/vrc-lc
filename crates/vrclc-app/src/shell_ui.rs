@@ -269,6 +269,8 @@ pub fn tick(ui: &MainWindow) {
 
         lights.push(if vrclc_core::process::steamvr_running() {
             light("SteamVR", 1, "SteamVR is running")
+        } else if vrclc_core::process::openxr_runtime_running() {
+            light("OpenXR", 1, "An OpenXR runtime (Monado or WiVRn) is running")
         } else {
             light("SteamVR", 0, "SteamVR isn't running")
         });
@@ -318,10 +320,10 @@ pub fn tick(ui: &MainWindow) {
 
         let overlay = crate::overlay_ui::status();
         lights.push(match overlay.as_str() {
-            "Showing in SteamVR" => light("Overlay", 1, "The VR overlay is showing in SteamVR"),
-            o if o.starts_with("Waiting for SteamVR to be ready") => light("Overlay", 2, o.to_string()),
+            o if o.starts_with("Showing in ") => light("Overlay", 1, format!("The VR overlay is showing in {}", &o["Showing in ".len()..])),
+            o if o.starts_with("Waiting for ") && o.contains("to be ready") => light("Overlay", 2, o.to_string()),
             "Off" => light("Overlay", 0, "The VR overlay is turned off (Settings)"),
-            o if o.starts_with("Waiting for SteamVR") || o.is_empty() => light("Overlay", 0, "Starts when SteamVR runs"),
+            o if o.starts_with("Waiting for SteamVR") || o.is_empty() => light("Overlay", 0, "Starts when SteamVR, Monado or WiVRn runs"),
             o => light("Overlay", 3, o.to_string()),
         });
 

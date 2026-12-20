@@ -8,16 +8,7 @@ use std::ptr::NonNull;
 
 use openvr_sys as sys;
 
-#[derive(Debug)]
-pub struct VrError(pub String);
-
-impl std::error::Error for VrError {}
-
-impl std::fmt::Display for VrError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+use crate::backend::{Backend, Buttons, Hit, Surface, VrError};
 
 fn init_error(code: sys::EVRInitError) -> VrError {
     // SAFETY: returns a static C string for any error code.
@@ -29,7 +20,7 @@ fn check(what: &str, err: sys::EVROverlayError) -> Result<(), VrError> {
     if err == sys::EVROverlayError_VROverlayError_None { Ok(()) } else { Err(VrError(format!("{what} failed (overlay error {err})"))) }
 }
 
-pub use vrclc_core::overlay_protocol::Transform;
+use vrclc_core::overlay_protocol::Transform;
 
 /// A connection to SteamVR as an overlay application.
 pub struct Vr {
@@ -37,35 +28,18 @@ pub struct Vr {
     system: NonNull<sys::VR_IVRSystem_FnTable>,
     /// Controller input (SteamVR Input). `None` if SteamVR wouldn't give it to us.
     input: Option<NonNull<sys::VR_IVRInput_FnTable>>,
+    /// VRC-LC's actions, once registered (`setup_input`).
+    actions: Option<Actions>,
 }
 
 /// Handles for VRC-LC's input actions (see `setup_input`).
-pub struct Actions {
+struct Actions {
     set: sys::VRActionSetHandle_t,
     aim: sys::VRActionHandle_t,
     grab: sys::VRActionHandle_t,
     press: sys::VRActionHandle_t,
     haptic: sys::VRActionHandle_t,
     hands: [sys::VRInputValueHandle_t; 2],
-}
-
-/// Where a ray met an overlay.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Hit {
-    /// From the overlay's top-left, 0..1 (OpenVR counts v from the bottom; flipped here).
-    pub u: f32,
-    pub v: f32,
-    /// Metres along the ray.
-    pub distance: f32,
-    pub point: [f32; 3],
-    pub normal: [f32; 3],
-}
-
-/// One hand's buttons this frame.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Buttons {
-    pub grab: bool,
-    pub press: bool,
 }
 
 fn input_ok(what: &str, err: sys::EVRInputError) -> Result<(), VrError> {
@@ -101,7 +75,7 @@ impl Vr {
                 e
             })?;
             let input = table(sys::IVRInput_Version).ok().map(|p| p.cast());
-            Ok(Vr { overlay: overlay.cast(), system: system.cast(), input })
+            Ok(Vr { overlay: overlay.cast(), system: system.cast(), input, actions: None })
         }
     }
 
@@ -121,7 +95,7 @@ impl Vr {
     }
 
     /// Registers VRC-LC's actions from the manifest at `manifest` (an absolute path).
-    pub fn setup_input(&self, manifest: &std::path::Path) -> Result<Actions, VrError> {
+    pub fn setup_input(&mut self, manifest: &std::path::Path) -> Result<(), VrError> {
         let input = self.input().ok_or_else(|| VrError("no SteamVR Input".into()))?;
         let c = |s: &str| CString::new(s).expect("no NUL");
         let path = c(&manifest.to_string_lossy());
@@ -140,20 +114,35 @@ impl Vr {
                 input_ok("GetInputSourceHandle", input.GetInputSourceHandle.ok_or_else(|| VrError("missing".into()))?(c(name).as_ptr() as *mut _, &mut h))?;
                 Ok(h)
             };
-            Ok(Actions {
+            self.actions = Some(Actions {
                 set,
                 aim: action("/actions/main/in/aim")?,
                 grab: action("/actions/main/in/grab")?,
                 press: action("/actions/main/in/press")?,
                 haptic: action("/actions/main/out/haptic")?,
                 hands: [source("/user/hand/left")?, source("/user/hand/right")?],
-            })
+            });
+            Ok(())
         }
+    }
+}
+
+impl Backend for Vr {
+    type Surface<'a> = Overlay<'a>;
+
+    fn has_input(&self) -> bool {
+        self.actions.is_some()
+    }
+
+    fn pace(&self, busy: bool) -> Result<(), VrError> {
+        // SteamVR draws overlays itself; just don't spin.
+        std::thread::sleep(std::time::Duration::from_millis(if busy { 11 } else { 50 }));
+        Ok(())
     }
 
     /// Both hands' buttons, [left, right]. All up if input isn't available.
-    pub fn buttons(&self, actions: &Actions) -> [Buttons; 2] {
-        let Some(input) = self.input() else { return [Buttons::default(); 2] };
+    fn buttons(&self) -> [Buttons; 2] {
+        let (Some(input), Some(actions)) = (self.input(), &self.actions) else { return [Buttons::default(); 2] };
         let (Some(update), Some(digital)) = (input.UpdateActionState, input.GetDigitalActionData) else { return [Buttons::default(); 2] };
         let mut active = sys::VRActiveActionSet_t { ulActionSet: actions.set, ulRestrictedToDevice: 0, ulSecondaryActionSet: 0, unPadding: 0, nPriority: 0 };
         // SAFETY: structs are plain C data of the sizes passed.
@@ -172,7 +161,8 @@ impl Vr {
 
     /// Where a hand points from (its "tip" pose: the controller's nose, or the hand's aim when
     /// hand tracking), in the standing play space. `None` if that hand has no pointing pose.
-    pub fn aim_pose(&self, actions: &Actions, hand: usize) -> Option<Transform> {
+    fn aim_pose(&self, hand: usize) -> Option<Transform> {
+        let actions = self.actions.as_ref()?;
         let f = self.input()?.GetPoseActionDataForNextFrame?;
         // SAFETY: plain C struct of the size passed.
         unsafe {
@@ -183,14 +173,15 @@ impl Vr {
     }
 
     /// A short buzz on one hand (0 left, 1 right).
-    pub fn buzz(&self, actions: &Actions, hand: usize) {
+    fn buzz(&self, hand: usize) {
+        let Some(actions) = &self.actions else { return };
         let Some(f) = self.input().and_then(|i| i.TriggerHapticVibrationAction) else { return };
         // SAFETY: plain call.
         unsafe { f(actions.haptic, 0.0, 0.04, 120.0, 0.4, actions.hands[hand]) };
     }
 
     /// Every device's pose in the standing play space; `None` where not tracked.
-    pub fn poses(&self) -> Vec<Option<Transform>> {
+    fn poses(&self) -> Vec<Option<Transform>> {
         let n = sys::k_unMaxTrackedDeviceCount as usize;
         let Some(f) = self.sys().GetDeviceToAbsoluteTrackingPose else { return vec![None; n] };
         // SAFETY: the array has room for `n` poses.
@@ -201,7 +192,7 @@ impl Vr {
         }
     }
 
-    pub fn create_overlay(&self, key: &str, name: &str) -> Result<Overlay<'_>, VrError> {
+    fn create_overlay(&self, key: &str, name: &str) -> Result<Self::Surface<'_>, VrError> {
         let key = CString::new(key).expect("no NUL");
         let name = CString::new(name).expect("no NUL");
         let mut handle: sys::VROverlayHandle_t = 0;
@@ -212,7 +203,7 @@ impl Vr {
     }
 
     /// The tracked-device index of a hand's controller, if one is connected.
-    pub fn hand_device(&self, left: bool) -> Option<u32> {
+    fn hand_device(&self, left: bool) -> Option<u32> {
         let role = if left {
             sys::ETrackedControllerRole_TrackedControllerRole_LeftHand
         } else {
@@ -225,7 +216,7 @@ impl Vr {
     }
 
     /// Drains SteamVR's event queue. Returns true if SteamVR asked apps to quit.
-    pub fn quit_requested(&self) -> bool {
+    fn quit_requested(&self) -> bool {
         let Some(f) = self.sys().PollNextEvent else { return false };
         let mut quit = false;
         // SAFETY: `ev` is a plain C struct OpenVR fills in.
@@ -254,15 +245,15 @@ pub struct Overlay<'a> {
     handle: sys::VROverlayHandle_t,
 }
 
-impl Overlay<'_> {
-    pub fn set_width(&self, metres: f32) -> Result<(), VrError> {
+impl Surface for Overlay<'_> {
+    fn set_width(&self, metres: f32) -> Result<(), VrError> {
         let f = self.vr.ov().SetOverlayWidthInMeters.ok_or_else(|| VrError("SetOverlayWidthInMeters missing".into()))?;
         // SAFETY: plain call.
         check("SetOverlayWidthInMeters", unsafe { f(self.handle, metres) })
     }
 
     /// Fixes the overlay relative to a tracked device (0 is the headset).
-    pub fn attach(&self, device: u32, transform: Transform) -> Result<(), VrError> {
+    fn attach(&self, device: u32, transform: Transform) -> Result<(), VrError> {
         let f = self
             .vr
             .ov()
@@ -274,7 +265,7 @@ impl Overlay<'_> {
     }
 
     /// Replaces the overlay's picture with RGBA pixels (`width * height * 4` bytes).
-    pub fn set_pixels(&self, rgba: &mut [u8], width: u32, height: u32) -> Result<(), VrError> {
+    fn set_pixels(&self, rgba: &mut [u8], width: u32, height: u32) -> Result<(), VrError> {
         assert_eq!(rgba.len(), (width * height * 4) as usize);
         let f = self.vr.ov().SetOverlayRaw.ok_or_else(|| VrError("SetOverlayRaw missing".into()))?;
         // SAFETY: the buffer is the size OpenVR is told; it's copied during the call.
@@ -282,7 +273,7 @@ impl Overlay<'_> {
     }
 
     /// Where a ray (standing space) hits the overlay, if it does.
-    pub fn hit(&self, from: [f32; 3], dir: [f32; 3]) -> Option<Hit> {
+    fn hit(&self, from: [f32; 3], dir: [f32; 3]) -> Option<Hit> {
         let f = self.vr.ov().ComputeOverlayIntersection?;
         let mut params = sys::VROverlayIntersectionParams_t {
             vSource: sys::HmdVector3_t { v: from },
@@ -301,7 +292,7 @@ impl Overlay<'_> {
     }
 
     /// Places the overlay in the standing play space (not attached to anything).
-    pub fn place(&self, transform: Transform) -> Result<(), VrError> {
+    fn place(&self, transform: Transform) -> Result<(), VrError> {
         let f = self.vr.ov().SetOverlayTransformAbsolute.ok_or_else(|| VrError("SetOverlayTransformAbsolute missing".into()))?;
         let mut m = sys::HmdMatrix34_t { m: transform };
         // SAFETY: OpenVR reads the matrix during the call.
@@ -309,20 +300,20 @@ impl Overlay<'_> {
     }
 
     /// 0 (invisible) to 1 (opaque).
-    pub fn set_alpha(&self, alpha: f32) -> Result<(), VrError> {
+    fn set_alpha(&self, alpha: f32) -> Result<(), VrError> {
         let f = self.vr.ov().SetOverlayAlpha.ok_or_else(|| VrError("SetOverlayAlpha missing".into()))?;
         // SAFETY: plain call.
         check("SetOverlayAlpha", unsafe { f(self.handle, alpha) })
     }
 
     /// Draw above overlays with a lower number (other apps usually use 0).
-    pub fn set_sort_order(&self, order: u32) -> Result<(), VrError> {
+    fn set_sort_order(&self, order: u32) -> Result<(), VrError> {
         let f = self.vr.ov().SetOverlaySortOrder.ok_or_else(|| VrError("SetOverlaySortOrder missing".into()))?;
         // SAFETY: plain call.
         check("SetOverlaySortOrder", unsafe { f(self.handle, order) })
     }
 
-    pub fn show(&self, visible: bool) -> Result<(), VrError> {
+    fn show(&self, visible: bool) -> Result<(), VrError> {
         let f = if visible { self.vr.ov().ShowOverlay } else { self.vr.ov().HideOverlay };
         let f = f.ok_or_else(|| VrError("Show/HideOverlay missing".into()))?;
         // SAFETY: plain call.

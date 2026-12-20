@@ -115,6 +115,63 @@ pub fn forward(m: &Transform) -> [f32; 3] {
     [-m[0][2], -m[1][2], -m[2][2]]
 }
 
+/// A pose as a rotation quaternion (x, y, z, w) and a position: the OpenXR form.
+pub fn to_quat_pos(m: &Transform) -> ([f32; 4], [f32; 3]) {
+    let (m00, m11, m22) = (m[0][0], m[1][1], m[2][2]);
+    let trace = m00 + m11 + m22;
+    let q = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [(m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25 * s]
+    } else if m00 > m11 && m00 > m22 {
+        let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
+        [0.25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s, (m[2][1] - m[1][2]) / s]
+    } else if m11 > m22 {
+        let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
+        [(m[0][1] + m[1][0]) / s, 0.25 * s, (m[1][2] + m[2][1]) / s, (m[0][2] - m[2][0]) / s]
+    } else {
+        let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
+        [(m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s, (m[1][0] - m[0][1]) / s]
+    };
+    let n = q.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-12);
+    ([q[0] / n, q[1] / n, q[2] / n, q[3] / n], position(m))
+}
+
+/// The matrix for a rotation quaternion (x, y, z, w) and a position.
+pub fn from_quat_pos(q: [f32; 4], p: [f32; 3]) -> Transform {
+    let [x, y, z, w] = q;
+    [
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w), p[0]],
+        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w), p[1]],
+        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y), p[2]],
+    ]
+}
+
+/// Where a ray meets a flat rectangle `width` x `height` centred on `m`'s origin in its XY
+/// plane (from either side): (u, v from the top-left, distance, point).
+pub fn ray_rect(m: &Transform, width: f32, height: f32, from: [f32; 3], dir: [f32; 3]) -> Option<(f32, f32, f32, [f32; 3])> {
+    let o = to_local(m, from);
+    // The direction in the rectangle's frame (rotation only).
+    let d = [
+        m[0][0] * dir[0] + m[1][0] * dir[1] + m[2][0] * dir[2],
+        m[0][1] * dir[0] + m[1][1] * dir[1] + m[2][1] * dir[2],
+        m[0][2] * dir[0] + m[1][2] * dir[1] + m[2][2] * dir[2],
+    ];
+    if d[2].abs() < 1e-6 {
+        return None;
+    }
+    let t = -o[2] / d[2];
+    if t < 0.0 {
+        return None;
+    }
+    let (x, y) = (o[0] + d[0] * t, o[1] + d[1] * t);
+    let (u, v) = (x / width + 0.5, 0.5 - y / height);
+    if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+        return None;
+    }
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    Some((u, v, t * len, [from[0] + dir[0] * t, from[1] + dir[1] * t, from[2] + dir[2] * t]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +228,30 @@ mod tests {
         };
         let back = to_local(&m, world);
         assert!(back.iter().zip(local).all(|(a, b)| (a - b).abs() < 1e-5));
+    }
+
+    #[test]
+    fn quaternions_round_trip() {
+        for m in [
+            IDENTITY,
+            rotate_x_then_move(-60.0, 0.1, 0.03, 0.12),
+            mul(&rotate_x_then_move(170.0, 0.0, 1.0, 0.0), &facing_origin(0.5, -0.2, -0.9)),
+            // (beams take a unit direction)
+            beam([0.0, 1.0, 0.0], [0.6, 0.0, -0.8], 0.4, [0.0, 1.5, 0.0]),
+        ] {
+            let (q, p) = to_quat_pos(&m);
+            assert!(close(&from_quat_pos(q, p), &m), "{m:?}");
+        }
+    }
+
+    #[test]
+    fn rays_meet_rectangles() {
+        // A 0.4 x 0.2 rectangle 1 m ahead, facing back at us.
+        let m = rotate_x_then_move(0.0, 0.0, 0.0, -1.0);
+        let (u, v, dist, p) = ray_rect(&m, 0.4, 0.2, [0.1, 0.05, 0.0], [0.0, 0.0, -1.0]).unwrap();
+        assert!((u - 0.75).abs() < 1e-5 && (v - 0.25).abs() < 1e-5, "right of centre, near the top");
+        assert!((dist - 1.0).abs() < 1e-5 && (p[2] + 1.0).abs() < 1e-5);
+        assert!(ray_rect(&m, 0.4, 0.2, [0.3, 0.0, 0.0], [0.0, 0.0, -1.0]).is_none(), "misses to the side");
+        assert!(ray_rect(&m, 0.4, 0.2, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]).is_none(), "points away");
     }
 }
