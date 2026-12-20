@@ -29,6 +29,7 @@ Architecture: $ARCH
 Maintainer: Zephin1980 <50500839+Zephin1980@users.noreply.github.com>
 Depends: $LINKED, $RUNTIME
 Recommends: gnome-keyring | kwalletmanager
+Suggests: libopenxr-loader1
 Section: misc
 Priority: optional
 Installed-Size: $(du -sk "$PKG/usr" | cut -f1)

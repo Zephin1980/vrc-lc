@@ -6,7 +6,7 @@ users. Last updated 2026-12-14.
 
 ## State
 
-- Version 0.1.0-beta.2 is the latest release (2026-12-19).
+- Version 0.1.0-beta.3 is the latest release (2026-12-19).
 - Features built but not yet tried against the real VRChat account are listed in SPEC 9a.
 
 ## Build, test, install

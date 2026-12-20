@@ -157,7 +157,7 @@ VR (wrist panel > Settings) and changes either way are saved and shown in the ot
   (`OverlayMessage`), overlay→app on stdout (`OverlayEvent`).
 
 ### UI-VR-02 Overlay on OpenXR runtimes (Monado, WiVRn)
-Experimental; built on the `openxr-overlay` branch for private test builds, not released.
+Experimental (first released in 0.1.0-beta.3).
 - The overlay runs while SteamVR runs (OpenVR, as in UI-VR-01) or, when SteamVR doesn't, while
   `monado-service` (Monado, also what Envision runs) or `wivrn-server` runs. Same panel,
   pop-ups, beam, buttons and move mode.

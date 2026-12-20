@@ -29,7 +29,8 @@ happened, without Wine, .NET or Electron.
 - notifications with read/unread, a details window and answers from the app
 - copy and paste on names, places and messages, plus bio links shown as site icons
 - Discord Rich Presence (with your own Discord application ID)
-- a SteamVR overlay: a wrist panel with your world and recent events, and pop-ups for invites
+- a VR overlay: a wrist panel with your world and recent events, and pop-ups for invites, in
+  SteamVR or (experimental) on Monado, Envision and WiVRn through OpenXR
 - light, dark or system theme
 
 Still to come: image uploads, translations, dashboards and more.
@@ -87,8 +88,8 @@ cd vrc-lc
 cargo build --release && ./target/release/vrc-lc
 ```
 
-This builds two programs: `vrc-lc`, the desktop app, and `vrc-lc-overlay`, the SteamVR overlay,
-which the app starts by itself while SteamVR runs (Settings > VR overlay).
+This builds two programs: `vrc-lc`, the desktop app, and `vrc-lc-overlay`, the VR overlay,
+which the app starts by itself while SteamVR, Monado or WiVRn runs (Settings > VR overlay).
 `vrc-lc-overlay --render-sample <dir>` draws the overlay with sample data into PNG files,
 without VR.
 
@@ -119,7 +120,8 @@ sample data, for checking layouts without opening a window.
 
 - `crates/vrclc-core`: everything that isn't UI (Steam/Proton paths, log parsing, session tracking)
 - `crates/vrclc-app`: the desktop app, built with [Slint](https://slint.dev)
-- `crates/vrclc-overlay`: the SteamVR overlay (uses Valve's OpenVR SDK, BSD-3-Clause)
+- `crates/vrclc-overlay`: the VR overlay (uses Valve's OpenVR SDK, BSD-3-Clause, and the
+  `openxr` crate, MIT/Apache-2.0)
 
 ## Specification
 
