@@ -491,7 +491,7 @@ export component SettingsPage inherits VerticalBox {
         font-weight: 600;
     }
     CheckBox {
-        text: "Show VRC-LC in SteamVR";
+        text: "Show VRC-LC in VR (SteamVR, Monado or WiVRn)";
         checked <=> root.overlay-enabled;
         toggled => {
             root.overlay-changed();

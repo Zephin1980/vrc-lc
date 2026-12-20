@@ -136,7 +136,7 @@ impl OverlayMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OverlaySettings {
-    /// Start the overlay whenever SteamVR runs.
+    /// Start the overlay whenever SteamVR (or an OpenXR runtime: Monado, WiVRn) runs.
     pub enabled: bool,
     pub hand: Hand,
     /// The wrist panel with your world and the feed.
