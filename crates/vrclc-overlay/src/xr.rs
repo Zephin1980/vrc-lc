@@ -540,10 +540,8 @@ impl Backend for Xr {
     }
 
     fn buttons(&self) -> [Buttons; 2] {
+        // Synced each frame in `pace`.
         let i = &self.input;
-        if self.session.sync_actions(&[xr::ActiveActionSet::new(&i.set)]).is_err() {
-            return [Buttons::default(); 2];
-        }
         let on = |a: &xr::Action<bool>, h: xr::Path| a.state(&self.session, h).is_ok_and(|s| s.is_active && s.current_state);
         let hand = |n: usize| Buttons { grab: on(&i.grab, i.hands[n]), press: on(&i.press, i.hands[n]) };
         [hand(0), hand(1)]
@@ -603,6 +601,9 @@ impl Backend for Xr {
         // Waits for the runtime's next frame, so this runs at the headset's rate.
         let state = self.waiter.borrow_mut().wait().map_err(xr_err("waiting for a frame"))?;
         self.time.set(state.predicted_display_time);
+        // Input every frame: hands can't be located (so the panel can't find its wrist) until
+        // their actions have been synced.
+        let _ = self.session.sync_actions(&[xr::ActiveActionSet::new(&self.input.set)]);
         let mut stream = self.stream.borrow_mut();
         stream.begin().map_err(xr_err("starting a frame"))?;
         let layers = self.layers.borrow();

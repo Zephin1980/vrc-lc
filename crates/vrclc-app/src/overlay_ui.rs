@@ -241,6 +241,9 @@ impl Manager {
                         for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
                             if let Some(note) = line.strip_prefix("info: ") {
                                 vrclc_core::applog::info(&format!("VR overlay: {note}"));
+                            } else if line.starts_with("libEGL warning") {
+                                // Mesa trying drivers that aren't there on NVIDIA systems; harmless.
+                                vrclc_core::applog::info(&format!("VR overlay: {line}"));
                             } else if let Some(why) = line.strip_prefix("vrc-lc-overlay: ") {
                                 *last_error.lock().unwrap() = why.to_string();
                                 vrclc_core::applog::warn(&format!("VR overlay said: {line}"));
