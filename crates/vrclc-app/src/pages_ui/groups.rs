@@ -12,13 +12,14 @@ pub(super) fn my_groups(ui: &MainWindow) {
                 let icon = picture(st, &g.icon_url, ICON_PX, &mut wanted);
                 let code = format!("{}.{}", g.short_code, g.discriminator);
                 Row {
-                    keys: vec![n(0), t(&g.name), t(&code), n(g.member_count as i64), n(g.is_representing as i64)],
+                    keys: vec![n(0), t(&g.name), t(&code), n(g.member_count as i64), n(g.is_representing as i64), t(visible_to(&g.member_visibility))],
                     cells: vec![
                         pic(icon),
                         name(g.name.clone()),
                         dim(code),
                         text(crate::account_ui::thousands(g.member_count as u64)),
                         text(if g.is_representing { "Yes" } else { "" }),
+                        text(visible_to(&g.member_visibility)),
                     ],
                     dim: false,
                     expand: None,
@@ -28,9 +29,18 @@ pub(super) fn my_groups(ui: &MainWindow) {
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    let cols = [col("Icon", 40.0, false), stretch("Name", 220.0, true), col("Code", 110.0, true), col("Members", 90.0, true), col("On profile", 90.0, true)];
+    let cols = [col("Icon", 40.0, false), stretch("Name", 220.0, true), col("Code", 110.0, true), col("Members", 90.0, true), col("On profile", 90.0, true), col("Visible to", 100.0, true)];
     show_table(ui, "mygroups", &cols, rows, 1);
     finish(wanted);
+}
+
+/// Who can see you're a member, in words.
+fn visible_to(v: &str) -> &'static str {
+    match v {
+        "friends" => "Friends",
+        "hidden" => "No one",
+        _ => "Everyone",
+    }
 }
 
 /// The open group's Members tab and ban list, rebuilt with the details page.

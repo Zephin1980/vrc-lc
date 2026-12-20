@@ -88,6 +88,32 @@ pub(super) async fn handle(st: &mut State, cmd: Command, send: &impl Fn(Update))
             }
             Err(e) => report(st, e, "Couldn't change which group you represent", send).await,
         },
+        Command::SetMembershipVisibility { group_id, visibility } => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            match st.api.set_membership_visibility(&group_id, &me, &visibility).await {
+                Ok(()) => {
+                    crate::applog::info(&format!("group {group_id}: membership visibility {visibility}"));
+                    send(Update::Done(
+                        match visibility.as_str() {
+                            "visible" => "Everyone can now see you're in this group.",
+                            "friends" => "Only your friends can now see you're in this group.",
+                            _ => "Your membership in this group is now hidden.",
+                        }
+                        .into(),
+                    ));
+                    // Hiding the group you represent takes it off your profile too.
+                    if let Ok((list, represented)) = my_groups(&st.api, &me).await {
+                        send(Update::MyGroups(list));
+                        if let Some(group) = represented {
+                            send(Update::Represented { user_id: me, group });
+                        }
+                    }
+                    // The group page's Member Info card.
+                    reload_group(st, &group_id, send).await;
+                }
+                Err(e) => report(st, e, "Couldn't change who sees you're in this group", send).await,
+            }
+        }
         _ => unreachable!("not a groups command"),
     }
 }

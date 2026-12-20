@@ -379,6 +379,9 @@ icon, banner).
 Only groups whose membership is public (`memberVisibility` "visible") can be represented: your
 own profile's Represented Group choices list only those (plus the one shown now), and a group
 page offers "Show on my profile" only for them (VRChat refuses friends-only and hidden ones).
+Who can see you're a member is set on the group's page ("Visible to: Everyone / Friends /
+No one", `PUT /groups/{id}/members/{you}` with `visibility`) and listed in the Groups page's
+"Visible to" column.
 Bio links show as site icons in the same card (X, YouTube, Twitch, Discord, Instagram, TikTok,
 Bluesky, GitHub, Patreon, Ko-fi, Kick, Reddit, Steam, Facebook, music, shops, link pages; a globe
 for anything else): hover shows the site and link, click opens it, right-click has Open link and

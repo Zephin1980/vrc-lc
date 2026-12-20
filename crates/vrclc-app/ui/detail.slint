@@ -1338,6 +1338,7 @@ component GroupLeft inherits VerticalLayout {
     in property <GroupView> g;
     callback represent(bool);
     callback membership(int);
+    callback visibility(int);
     spacing: 10px;
     Card {
         pad: 0;
@@ -1404,6 +1405,18 @@ component GroupLeft inherits VerticalLayout {
                         text: root.g.representing ? "Stop showing on my profile" : "Show on my profile";
                         clicked => {
                             root.represent(!root.g.representing);
+                        }
+                    }
+                }
+                // Who can see you're in it; only public memberships can go on your profile.
+                if root.g.is-member: HorizontalLayout {
+                    alignment: start;
+                    Select {
+                        prefix: "Visible to: ";
+                        model: ["Everyone", "Friends", "No one"];
+                        current-index: root.g.visibility;
+                        selected(i) => {
+                            root.visibility(i);
                         }
                     }
                 }
@@ -1480,6 +1493,7 @@ export global Details {
     callback instance-friend(int, int);
     callback save-world-memo(string);
     callback group-represent(bool);
+    callback group-visibility(int);
     // 1 join (or ask to), 2 leave, 3 take back a join request.
     callback group-membership(int);
     callback group-more-members();
@@ -1636,6 +1650,9 @@ export component DetailContent inherits Rectangle {
                         g: Details.group;
                         represent(on) => {
                             Details.group-represent(on);
+                        }
+                        visibility(i) => {
+                            Details.group-visibility(i);
                         }
                         membership(a) => {
                             Details.group-membership(a);

@@ -112,6 +112,7 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
         description: g.description.clone().into(),
         representing: mine.is_some_and(|m| m.is_representing),
         can_represent: mine.is_some_and(|m| m.can_represent()),
+        visibility: mine.map(|m| visibility_index(&m.member_visibility)).unwrap_or(0),
         is_member: mine.is_some(),
         posts: ModelRc::new(VecModel::from(posts)),
         more_members: st.more_members,
@@ -137,4 +138,12 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
         json: ModelRc::new(VecModel::from(if tab == JSON { json_rows(Some(&d.json).filter(|j| !j.is_null())) } else { Vec::new() })),
     };
     view
+}
+
+/// VRChat's membership visibility names, in the order the group page's choices list them.
+pub(crate) const VISIBILITIES: [&str; 3] = ["visible", "friends", "hidden"];
+
+/// Where a membership visibility sits in the group page's choices (unknown reads as Everyone).
+pub(crate) fn visibility_index(v: &str) -> i32 {
+    VISIBILITIES.iter().position(|x| *x == v).unwrap_or(0) as i32
 }

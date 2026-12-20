@@ -114,6 +114,8 @@ pub enum Command {
     /// Bans every listed user who isn't banned already, one at a time.
     ImportBans { group_id: String, user_ids: Vec<String> },
     RepresentGroup { group_id: String, on: bool },
+    /// Who can see you're a member: "visible", "friends" or "hidden".
+    SetMembershipVisibility { group_id: String, visibility: String },
     /// Join (or ask to join), leave, or take back a join request.
     GroupMembership { group_id: String, action: Membership },
     SelectAvatar { avatar_id: String },
@@ -606,7 +608,8 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         | Command::UnbanFromGroup { .. }
         | Command::ImportBans { .. }
         | Command::GroupMembership { .. }
-        | Command::RepresentGroup { .. }) => groups::handle(st, c, send).await,
+        | Command::RepresentGroup { .. }
+        | Command::SetMembershipVisibility { .. }) => groups::handle(st, c, send).await,
         // Favorites: see favorites.rs.
         c @ (Command::LoadFavorites
         | Command::AddFavorite { .. }

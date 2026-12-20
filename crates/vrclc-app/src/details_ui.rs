@@ -666,6 +666,21 @@ pub fn connect(ui: &MainWindow) {
         }
     });
     // Groups
+    let weak = ui.as_weak();
+    d.on_group_visibility(move |i| {
+        let Some(&visibility) = group::VISIBILITIES.get(i.max(0) as usize) else { return };
+        let Some(Some(group_id)) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())) else { return };
+        // Shown at once; the reloaded group list confirms it.
+        with_state(|st| {
+            if let Some(m) = st.my_groups.iter_mut().find(|m| m.group_id == group_id) {
+                m.member_visibility = visibility.to_string();
+            }
+        });
+        send(Command::SetMembershipVisibility { group_id, visibility: visibility.to_string() });
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui);
+        }
+    });
     d.on_group_represent(|on| {
         if let Some(Some(group_id)) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())) {
             send(Command::RepresentGroup { group_id, on });

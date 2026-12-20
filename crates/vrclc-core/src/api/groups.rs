@@ -153,6 +153,14 @@ impl ApiClient {
     }
 
     /// Shows (or stops showing) this group on your profile.
+    /// Who can see you're a member of a group: "visible", "friends" or "hidden".
+    pub async fn set_membership_visibility(&self, group_id: &str, user_id: &str, visibility: &str) -> ApiResult<()> {
+        let path = format!("groups/{}/members/{}", utf8_percent_encode(group_id, URI_COMPONENT), utf8_percent_encode(user_id, URI_COMPONENT));
+        let body = serde_json::json!({ "visibility": visibility });
+        self.send(|| self.request(Method::PUT, &path).json(&body)).await?;
+        Ok(())
+    }
+
     pub async fn represent_group(&self, group_id: &str, on: bool) -> ApiResult<()> {
         let path = format!("groups/{}/representation", utf8_percent_encode(group_id, URI_COMPONENT));
         let body = serde_json::json!({ "isRepresenting": on });
@@ -246,6 +254,13 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/1/groups/grp_1/members/usr_me"))
+            .and(body_json(json!({ "visibility": "friends" })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
         Mock::given(method("DELETE"))
             .and(path("/api/1/groups/grp_1/bans/usr_x"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -262,6 +277,7 @@ mod tests {
         assert_eq!(api.group_posts("grp_1").await.unwrap()[0].title, "Movie night");
         api.ban_from_group("grp_1", "usr_x").await.unwrap();
         api.unban_from_group("grp_1", "usr_x").await.unwrap();
+        api.set_membership_visibility("grp_1", "usr_me", "friends").await.unwrap();
     }
 
     #[test]
