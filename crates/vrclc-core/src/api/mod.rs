@@ -310,17 +310,42 @@ impl ApiClient {
 
     /// Keeps requests to one per `min_interval` on average, but lets a page's worth go
     /// together after a quiet spell (opening a group makes eight at once).
+    ///
+    /// Two lanes share that one pace (VRChat limits the account, not the lane). Requests
+    /// made under `ApiClient::first` (what you clicked) book the next free turn. Others
+    /// (sign-in, re-syncs, look-ups behind the scenes) only take a turn that's free now,
+    /// and check again when it comes; so a click waits at most a turn or so, not behind
+    /// every background request booked before it (it used to wait seconds after start).
     async fn wait_turn(&self) {
         const BURST: u32 = 8;
-        let mut next = self.next_request_at.lock().await;
-        let now = Instant::now();
-        let floor = now.checked_sub(self.config.min_interval * (BURST - 1)).unwrap_or(now);
-        let start = (*next).max(floor);
-        if start > now {
+        let first = FIRST.try_with(|f| *f).unwrap_or(false);
+        loop {
+            let mut next = self.next_request_at.lock().await;
+            let now = Instant::now();
+            let floor = now.checked_sub(self.config.min_interval * (BURST - 1)).unwrap_or(now);
+            let start = (*next).max(floor);
+            if first || start <= now {
+                *next = start + self.config.min_interval;
+                drop(next);
+                if start > now {
+                    tokio::time::sleep_until(start).await;
+                }
+                return;
+            }
+            drop(next);
             tokio::time::sleep_until(start).await;
         }
-        *next = start + self.config.min_interval;
     }
+
+    /// Runs `work` with its requests in the first lane (see `wait_turn`).
+    pub async fn first<T>(work: impl std::future::Future<Output = T>) -> T {
+        FIRST.scope(true, work).await
+    }
+}
+
+tokio::task_local! {
+    /// Set for requests made for what you clicked (see `ApiClient::wait_turn`).
+    static FIRST: bool;
 }
 
 fn retry_after(resp: &reqwest::Response) -> Option<Duration> {

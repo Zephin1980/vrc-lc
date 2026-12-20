@@ -92,10 +92,11 @@ fn in_flight_key(cmd: &Command) -> Option<String> {
 }
 
 /// Runs a load in the background, keeping its in-flight mark until it ends.
+/// These all come from a click, a search or a page you opened, so their requests go first.
 fn go(guard: InFlight, load: impl std::future::Future<Output = ()> + Send + 'static) {
     tokio::spawn(async move {
         let _guard = guard;
-        load.await;
+        ApiClient::first(load).await;
     });
 }
 

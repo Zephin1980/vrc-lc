@@ -169,3 +169,32 @@ async fn sends_our_user_agent_and_spaces_requests() {
     }
     assert!(start.elapsed() >= Duration::from_millis(300), "three requests need two gaps");
 }
+
+#[tokio::test]
+async fn clicks_go_ahead_of_background_requests() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "wrld_x", "name": "X" })))
+        .mount(&server)
+        .await;
+    let api = std::sync::Arc::new(
+        ApiClient::new(ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::from_millis(100), ..ApiConfig::default() }).unwrap(),
+    );
+    // Twenty background look-ups: the burst of 8, then the rest at the pace (~1.2 s more).
+    let started = Instant::now();
+    let mut background = tokio::task::JoinSet::new();
+    for i in 0..20 {
+        let api = api.clone();
+        background.spawn(async move { api.world(&format!("wrld_{i}")).await.map(|_| Instant::now()) });
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // A click while they wait: it takes the next turn, not the 21st.
+    ApiClient::first(api.world("wrld_click")).await.unwrap();
+    let click = started.elapsed();
+    let mut last = started;
+    while let Some(done) = background.join_next().await {
+        last = last.max(done.unwrap().unwrap());
+    }
+    assert!(click < Duration::from_millis(400), "the click waited {click:?}");
+    assert!(last - started > Duration::from_millis(1000), "background requests weren't paced");
+}

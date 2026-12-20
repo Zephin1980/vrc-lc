@@ -342,6 +342,9 @@ and not asked again on every start. The friends list shows as soon as it arrives
 names from your history; names of other worlds friends are in are looked up afterwards, one after
 another in a background task (first, on the account loop, they kept the friends panel empty for
 ~8 s; all at once, they took every request turn and held up sign-in's own requests).
+Requests to VRChat share one pace (VRChat limits the account), in two lanes: what you clicked
+(profiles, worlds, groups, searches) takes the next free turn; background work (sign-in loads,
+re-syncs, look-ups) only takes turns nobody clicked for, so a click waits at most about a turn.
 Pictures bypass the account loop both ways: picture requests go straight to the fetcher and
 finished pictures straight to the app, so a busy loop (sign-in, a request waiting its turn) never
 delays them. Each group load's time
