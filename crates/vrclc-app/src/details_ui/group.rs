@@ -111,6 +111,7 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
         stats: format!("{} members · {} online now", thousands(g.member_count as u64), thousands(g.online_member_count as u64)).into(),
         description: g.description.clone().into(),
         representing: mine.is_some_and(|m| m.is_representing),
+        can_represent: mine.is_some_and(|m| m.can_represent()),
         is_member: mine.is_some(),
         posts: ModelRc::new(VecModel::from(posts)),
         more_members: st.more_members,

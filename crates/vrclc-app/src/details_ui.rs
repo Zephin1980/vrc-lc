@@ -771,9 +771,10 @@ pub fn connect(ui: &MainWindow) {
         }
     });
     d.on_own_represent(|i| {
+        // Same list as the profile's choices (see `representable`).
         let (current, chosen) = with_state(|st| {
             let current = st.my_groups.iter().find(|g| g.is_representing).map(|g| g.group_id.clone());
-            let chosen = (i > 0).then(|| st.my_groups.get(i as usize - 1).map(|g| g.group_id.clone())).flatten();
+            let chosen = (i > 0).then(|| representable(st).get(i as usize - 1).map(|g| g.group_id.clone())).flatten();
             (current, chosen)
         })
         .unwrap_or_default();
@@ -1357,4 +1358,10 @@ mod tests {
         flatten(&v, None, String::new(), 0, &open, false, &mut out);
         assert!(out.iter().any(|r| r.key == "c" && r.value == "\"x\""));
     }
+}
+
+/// Your groups that can be shown on your profile, in the order the profile's Represented
+/// Group choices list them (after "None"): public memberships, plus the one shown now.
+pub(crate) fn representable(st: &UiState) -> Vec<&vrclc_core::api::MyGroup> {
+    st.my_groups.iter().filter(|g| g.can_represent() || g.is_representing).collect()
 }

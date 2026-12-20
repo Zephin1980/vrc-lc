@@ -19,6 +19,16 @@ pub struct MyGroup {
     pub is_representing: bool,
     pub icon_url: String,
     pub banner_url: String,
+    /// Who can see you're in it: "visible", "friends" or "hidden".
+    pub member_visibility: String,
+}
+
+impl MyGroup {
+    /// VRChat only lets you show a group on your profile if your membership in it is public
+    /// (others are refused with an error). Unknown counts as allowed.
+    pub fn can_represent(&self) -> bool {
+        matches!(self.member_visibility.as_str(), "visible" | "")
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -252,5 +262,14 @@ mod tests {
         assert_eq!(api.group_posts("grp_1").await.unwrap()[0].title, "Movie night");
         api.ban_from_group("grp_1", "usr_x").await.unwrap();
         api.unban_from_group("grp_1", "usr_x").await.unwrap();
+    }
+
+    #[test]
+    fn only_public_memberships_can_be_represented() {
+        let g: MyGroup = serde_json::from_str(r#"{"groupId":"grp_1","memberVisibility":"friends"}"#).unwrap();
+        assert!(!g.can_represent());
+        let g: MyGroup = serde_json::from_str(r#"{"groupId":"grp_1","memberVisibility":"visible"}"#).unwrap();
+        assert!(g.can_represent());
+        assert!(!MyGroup { member_visibility: "hidden".into(), ..Default::default() }.can_represent());
     }
 }

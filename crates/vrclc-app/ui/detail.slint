@@ -1400,7 +1400,7 @@ component GroupLeft inherits VerticalLayout {
                             root.membership(root.g.join-action);
                         }
                     }
-                    if root.g.is-member: KButton {
+                    if root.g.is-member && (root.g.can-represent || root.g.representing): KButton {
                         text: root.g.representing ? "Stop showing on my profile" : "Show on my profile";
                         clicked => {
                             root.represent(!root.g.representing);

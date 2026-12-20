@@ -302,6 +302,8 @@ export struct GroupView {
     stats: string,
     description: string,
     representing: bool,
+    // Your membership is public, which VRChat needs before it'll show the group on your profile.
+    can-represent: bool,
     // You're a member (so you can show it on your profile).
     is-member: bool,
     // The membership button: "Join group", "Request to join", "Accept invite",

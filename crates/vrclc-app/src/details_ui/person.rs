@@ -315,8 +315,9 @@ pub(super) fn own_fields(st: &UiState, is_me: bool) -> ProfileView {
         .map(|id| st.world_briefs.get(&id).map(|w| w.name.clone()).unwrap_or(id))
         .unwrap_or_default();
     let mut rep_choices: Vec<SharedString> = vec!["None".into()];
-    rep_choices.extend(st.my_groups.iter().map(|g| SharedString::from(g.name.as_str())));
-    let rep_index = st.my_groups.iter().position(|g| g.is_representing).map(|i| i as i32 + 1).unwrap_or(0);
+    let representable = super::representable(st);
+    rep_choices.extend(representable.iter().map(|g| SharedString::from(g.name.as_str())));
+    let rep_index = representable.iter().position(|g| g.is_representing).map(|i| i as i32 + 1).unwrap_or(0);
     ProfileView {
         rep_choices: ModelRc::new(VecModel::from(rep_choices)),
         rep_index,

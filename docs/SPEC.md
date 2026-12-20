@@ -376,6 +376,9 @@ picker) and "â€¦" menu (invite, request invite, block/mute, unfriend, copy linkâ
 18+, friend count, platform; language pills with flags; badge icons. Cards: **Avatar Info**
 (current avatar name, author, picture) and **Represented Group** (crown if owner, name, members,
 icon, banner).
+Only groups whose membership is public (`memberVisibility` "visible") can be represented: your
+own profile's Represented Group choices list only those (plus the one shown now), and a group
+page offers "Show on my profile" only for them (VRChat refuses friends-only and hidden ones).
 Bio links show as site icons in the same card (X, YouTube, Twitch, Discord, Instagram, TikTok,
 Bluesky, GitHub, Patreon, Ko-fi, Kick, Reddit, Steam, Facebook, music, shops, link pages; a globe
 for anything else): hover shows the site and link, click opens it, right-click has Open link and
