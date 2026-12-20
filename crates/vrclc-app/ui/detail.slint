@@ -1390,6 +1390,12 @@ component GroupLeft inherits VerticalLayout {
                 ChipRow {
                     chips: root.g.chips;
                 }
+                if root.g.languages != "": Text {
+                    text: root.g.languages;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
                 if root.g.is-member || root.g.join-label != "": HorizontalLayout {
                     alignment: start;
                     spacing: 8px;
@@ -1533,8 +1539,10 @@ export component DetailContent inherits Rectangle {
     // Avatars
     // JSON
 
-    // Narrow (docked): the left column becomes a "Profile" tab (-1).
-    property <bool> narrow: root.width < 820px;
+    // Narrow: the left column becomes a "Profile" tab (-1). Two columns need room for the
+    // left one (300), the gap, padding, and the right one's tab row, which can't shrink; with
+    // less, the right side ran off the edge and squeezed the left (a group's tabs need ~620).
+    property <bool> narrow: root.width < 300px + 14px + 28px + max(480px, tab-measure.preferred-width);
     // Fixed limits: the layout follows the width (narrow or not), so the width can't follow
     // the layout.
     min-width: 0;
@@ -1544,6 +1552,17 @@ export component DetailContent inherits Rectangle {
     property <bool> show-left: !root.narrow || Details.tab == -1;
     property <bool> show-right: !root.narrow || Details.tab != -1;
     background: Theme.bg;
+
+    // Never shown: measures the tab row (without the overview tab) for `narrow`.
+    tab-measure := TabBar {
+        x: 0;
+        y: 0;
+        visible: false;
+        show-overview: false;
+        names: Details.tab-names;
+        ids: Details.tab-ids;
+        current: -2;
+    }
 
     VerticalLayout {
         padding: 14px;

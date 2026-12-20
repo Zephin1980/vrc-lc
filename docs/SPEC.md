@@ -419,8 +419,10 @@ age-gate badge) and **JSON**. Description, Memo (local).
 - Data: UI-DATA-06; instances from the world record plus friends' locations.
 
 ### UI-DET-GROUP-01
-Card: banner, round icon, crown + name, owner, language, pills (Public/Private, Open/Request/
-Invite, Joined), "…". Info: short code, members, online members, created. Local stats: last
+Card: banner, round icon, crown + name, owner, pills (Public/Private, Open/Request/
+Invite, Joined), then the languages as one wrapping line (a pill each ran wider than the column
+for groups with many), "…". Details pages switch to one column (the card under a first tab)
+whenever the tab row wouldn't fit beside the 300 px left column. Info: short code, members, online members, created. Local stats: last
 visited, join count. Member info: visibility, joined at, roles. Tabs: Info (description,
 announcement, rules), Posts, Events, Members, Photos, JSON. Existing moderation features stay.
 Members and the ban list are tables like Friend List (avatar, name, joined or banned date;

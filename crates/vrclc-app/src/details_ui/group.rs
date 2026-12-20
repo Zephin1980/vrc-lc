@@ -43,9 +43,7 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
     if mine.is_some() {
         chips.push(chip("Joined", rgb(0x4ade80), 0));
     }
-    for l in &g.languages {
-        chips.push(chip(language_name(l), NEUTRAL, 0));
-    }
+    let languages = g.languages.iter().map(|l| language_name(l)).collect::<Vec<_>>().join(" · ");
     let info = vec![
         pair("Short code", if g.short_code.is_empty() { String::new() } else { format!("{}.{}", g.short_code, g.discriminator) }),
         pair("Members", thousands(g.member_count as u64)),
@@ -129,6 +127,7 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
         join_label: join_label.into(),
         join_action,
         chips: ModelRc::new(VecModel::from(chips)),
+        languages: languages.into(),
         info: ModelRc::new(VecModel::from(info)),
         local: ModelRc::new(VecModel::from(local)),
         member: ModelRc::new(VecModel::from(member)),

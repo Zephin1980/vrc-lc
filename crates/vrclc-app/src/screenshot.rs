@@ -148,7 +148,9 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             links: ModelRc::new(VecModel::from(vec![SharedString::from("https://example.com/club")])),
             owner: "Sample User".into(),
             is_owner: true,
-            chips: chips(&[("Public", 0xe5e7eb, 4), ("Open", 0xe5e7eb, 0), ("Joined", 0x4ade80, 0), ("English", 0xa0a0ab, 0)]),
+            chips: chips(&[("Public", 0xe5e7eb, 4), ("Open", 0xe5e7eb, 0), ("Joined", 0x4ade80, 0)]),
+            // Many, as some groups list: this used to push the page wider than the window.
+            languages: "English · Japanese · Spanish · French · German · Portuguese (Brazil) · Korean · Chinese (Simplified) · Russian · Italian · Dutch · Polish".into(),
             info: pairs(&[("Short code", "CLUB.1234"), ("Members", "1,042"), ("Online members", "57"), ("Created", "4 years, 3 months")]),
             local: pairs(&[("Last visited", "2 days ago"), ("Join count", "12")]),
             member: pairs(&[("Visibility", "Everyone"), ("Joined at", "4 years"), ("Roles", "Founder, Host")]),

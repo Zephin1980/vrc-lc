@@ -327,6 +327,8 @@ export struct GroupView {
     owner: string,
     is-owner: bool,
     chips: [Chip],
+    // The group's languages, "English · Japanese · …" (a wrapping line: a pill each ran off the column).
+    languages: string,
     info: [InfoPair],
     local: [InfoPair],
     member: [InfoPair],
