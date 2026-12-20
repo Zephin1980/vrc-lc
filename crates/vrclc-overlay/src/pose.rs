@@ -11,6 +11,16 @@ pub fn rotate_x_then_move(deg: f32, x: f32, y: f32, z: f32) -> Transform {
     [[1.0, 0.0, 0.0, x], [0.0, c, -s, y], [0.0, s, c, z]]
 }
 
+/// The wrist panel as a watch face on the left wrist, relative to the controller: lying on
+/// top of the wrist, text running along the forearm toward the fingers (-Z), its top away
+/// from you, tilted `tilt_deg` toward your eyes; then moved to (x, y, z).
+pub fn watch_face(tilt_deg: f32, x: f32, y: f32, z: f32) -> Transform {
+    let (s, c) = tilt_deg.to_radians().sin_cos();
+    // Columns: the panel's right (along the arm), up (across it, away from you), front (up,
+    // tipped toward you).
+    [[0.0, -c, s, x], [0.0, s, c, y], [-1.0, 0.0, 0.0, z]]
+}
+
 /// `a` then `b` applied in `a`'s frame: a * b.
 pub fn mul(a: &Transform, b: &Transform) -> Transform {
     let mut out = [[0.0; 4]; 3];
@@ -253,5 +263,18 @@ mod tests {
         assert!((dist - 1.0).abs() < 1e-5 && (p[2] + 1.0).abs() < 1e-5);
         assert!(ray_rect(&m, 0.4, 0.2, [0.3, 0.0, 0.0], [0.0, 0.0, -1.0]).is_none(), "misses to the side");
         assert!(ray_rect(&m, 0.4, 0.2, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]).is_none(), "points away");
+    }
+
+    #[test]
+    fn watch_faces_read_along_the_arm() {
+        let m = watch_face(30.0, 0.0, 0.035, 0.13);
+        // A proper rotation: its quaternion round trip gives it back.
+        let (q, p) = to_quat_pos(&m);
+        assert!(close(&from_quat_pos(q, p), &m));
+        assert_eq!([m[0][0], m[1][0], m[2][0]], [0.0, 0.0, -1.0], "text runs toward the fingers");
+        assert!(m[1][2] > 0.8, "faces up");
+        // On the right wrist (mirrored) the arm points the other way across you, so reading
+        // left to right runs toward the elbow (+Z).
+        assert_eq!(mirror_x(&m)[2][0], 1.0);
     }
 }

@@ -143,8 +143,11 @@ pub struct OverlaySettings {
     pub panel: bool,
     /// Notifications as pop-ups in VR (the types are `notifications`' switches).
     pub toasts: bool,
+    /// The wrist panel turned like a watch face (text along the forearm, toward the fingers)
+    /// instead of lying across the wrist.
+    pub watch: bool,
     /// Where you moved the wrist panel, relative to the LEFT controller (mirrored for the
-    /// right hand). `None`: the default spot on top of the wrist.
+    /// right hand). `None`: the default spot on top of the wrist for the chosen style.
     pub panel_pose: Option<Transform>,
     pub toast_spot: ToastSpot,
     /// Unused: where pop-ups were dragged to, back when they could be. Kept so old settings load.
@@ -153,7 +156,7 @@ pub struct OverlaySettings {
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        Self { enabled: true, hand: Hand::Left, panel: true, toasts: true, panel_pose: None, toast_spot: ToastSpot::Bottom, toast_pose: None }
+        Self { enabled: true, hand: Hand::Left, panel: true, toasts: true, watch: false, panel_pose: None, toast_spot: ToastSpot::Bottom, toast_pose: None }
     }
 }
 

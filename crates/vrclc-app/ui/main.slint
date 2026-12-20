@@ -164,6 +164,7 @@ export component MainWindow inherits Window {
     callback discord-changed();
     in-out property <bool> overlay-enabled: true;
     in-out property <bool> overlay-right-hand;
+    in-out property <bool> overlay-watch;
     in-out property <bool> overlay-panel: true;
     in-out property <bool> overlay-toasts: true;
     in property <string> overlay-status;
@@ -540,6 +541,7 @@ export component MainWindow inherits Window {
                                     }
                                     overlay-enabled <=> root.overlay-enabled;
                                     overlay-right-hand <=> root.overlay-right-hand;
+                                    overlay-watch <=> root.overlay-watch;
                                     overlay-panel <=> root.overlay-panel;
                                     overlay-toasts <=> root.overlay-toasts;
                                     overlay-status: root.overlay-status;

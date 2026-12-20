@@ -238,6 +238,7 @@ fn show_overlay_settings(ui: &MainWindow, s: &Settings) {
     let o = &s.overlay;
     ui.set_overlay_enabled(o.enabled);
     ui.set_overlay_right_hand(o.hand == vrclc_core::overlay_protocol::Hand::Right);
+    ui.set_overlay_watch(o.watch);
     ui.set_overlay_panel(o.panel);
     ui.set_overlay_toasts(o.toasts);
     ui.set_overlay_toast_spot(o.toast_spot.index() as i32);
@@ -407,6 +408,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 o.panel = ui.get_overlay_panel();
                 o.toasts = ui.get_overlay_toasts();
                 o.toast_spot = ToastSpot::from_index(ui.get_overlay_toast_spot().max(0) as usize);
+                let watch = ui.get_overlay_watch();
+                if watch != o.watch {
+                    // A spot you moved the panel to was for the other style.
+                    o.panel_pose = None;
+                    ui.set_overlay_panel_moved(false);
+                }
+                o.watch = watch;
                 (o.clone(), s.notifications.clone())
             };
             save();

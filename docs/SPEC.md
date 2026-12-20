@@ -135,6 +135,9 @@ VR (wrist panel > Settings) and changes either way are saved and shown in the ot
 ### UI-VR-01 Wrist panel interaction and placement
 - The wrist panel sits on top of the wrist by default (relative to the left controller,
   mirrored for the right) and draws above other apps' overlays (sort order 100).
+- Panel style (Settings > VR overlay, `overlay.watch`): "Across the wrist" (default: its width
+  runs across the wrist) or "Like a watch" (turned so text runs along the forearm toward the
+  fingers, top away from you, tilted 30° toward you). Changing the style drops a moved spot.
 - Your other hand presses its buttons: touch the panel (within 1.5 cm) or point at it from
   up to 35 cm and pull the trigger. Haptic buzz on each press. Pointing uses the hand's SteamVR aim ("tip") pose, falling back to the device pose. A beam shows from that hand
   while it aims toward the panel from within 60 cm (dim until it hits, ending where it hits),

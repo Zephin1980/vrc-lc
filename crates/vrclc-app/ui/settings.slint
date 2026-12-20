@@ -23,6 +23,7 @@ export component SettingsPage inherits VerticalBox {
     callback shot-folders-changed(string);
     in-out property <bool> overlay-enabled;
     in-out property <bool> overlay-right-hand;
+    in-out property <bool> overlay-watch;
     in-out property <bool> overlay-panel;
     in-out property <bool> overlay-toasts;
     in property <string> overlay-status;
@@ -520,6 +521,16 @@ export component SettingsPage inherits VerticalBox {
                 current-index: root.overlay-right-hand ? 1 : 0;
                 selected => {
                     root.overlay-right-hand = self.current-index == 1;
+                    root.overlay-changed();
+                }
+            }
+            // How the panel lies: its width across the wrist, or turned like a watch face.
+            ComboBox {
+                model: ["Across the wrist", "Like a watch"];
+                enabled: root.overlay-enabled && root.overlay-panel;
+                current-index: root.overlay-watch ? 1 : 0;
+                selected => {
+                    root.overlay-watch = self.current-index == 1;
                     root.overlay-changed();
                 }
             }

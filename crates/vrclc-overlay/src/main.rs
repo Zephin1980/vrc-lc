@@ -179,7 +179,7 @@ fn flip(key: &str, o: &mut OverlaySettings, n: &mut NotificationSettings) {
 
 /// The panel's pose relative to the hand it's on.
 fn panel_pose(o: &OverlaySettings) -> Transform {
-    let left = o.panel_pose.unwrap_or_else(default_panel);
+    let left = o.panel_pose.unwrap_or_else(|| if o.watch { pose::watch_face(30.0, 0.0, 0.035, 0.13) } else { default_panel() });
     if o.hand == Hand::Right { pose::mirror_x(&left) } else { left }
 }
 
