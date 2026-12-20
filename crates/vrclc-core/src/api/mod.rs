@@ -267,7 +267,8 @@ impl ApiClient {
             let result = self.http.execute(request).await;
             // Note slow requests, split into time spent waiting our turn and VRChat's answer.
             let (waited, answered) = (sent - queued, sent.elapsed());
-            if waited + answered > Duration::from_secs(2) {
+            // (A click shows the wait from 0.3 s, so short delays can be traced too.)
+            if waited > Duration::from_millis(300) || waited + answered > Duration::from_secs(2) {
                 crate::applog::info(&format!("slow: {what} waited {:.1}s for its turn, VRChat answered in {:.1}s", waited.as_secs_f32(), answered.as_secs_f32()));
             }
             let resp = match result {

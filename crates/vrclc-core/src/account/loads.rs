@@ -210,10 +210,12 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
 }
 
 async fn user(api: &ApiClient, out: &Out, user_id: String, as_self: bool) {
+    let started = std::time::Instant::now();
     let (mut user, json) = match api.user_with_json(&user_id).await {
         Ok(x) => x,
         Err(e) => return out.failed(e, "Couldn't load that profile"),
     };
+    let first = started.elapsed();
     // Show what's here now; the bio and links follow from the profile page.
     out.send(Update::UserProfile(Box::new(user.clone())));
     // The JSON tab shows both responses: the user record and the profile page. The
@@ -231,6 +233,7 @@ async fn user(api: &ApiClient, out: &Out, user_id: String, as_self: bool) {
         Err(e) => crate::applog::warn(&format!("profile page for {user_id}: {e}")),
     }
     out.send(Update::Json { id: user_id.clone(), json: serde_json::Value::Object(both) });
+    crate::applog::info(&format!("profile {user_id} loaded in {:.1}s (first answer {:.1}s)", started.elapsed().as_secs_f32(), first.as_secs_f32()));
     out.send(Update::Represented { user_id, group: group.ok().flatten() });
 }
 

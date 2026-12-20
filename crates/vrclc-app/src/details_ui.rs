@@ -943,6 +943,16 @@ pub fn tab_number(tab: UserTab) -> i32 {
 
 /// Redraws the open details view from what's loaded.
 pub fn refresh(ui: &MainWindow) {
+    let started = std::time::Instant::now();
+    refresh_now(ui);
+    // Drawing the page happens on the window's thread: a slow one freezes clicks.
+    let took = started.elapsed();
+    if took > std::time::Duration::from_millis(30) {
+        vrclc_core::applog::info(&format!("slow: details page built in {} ms", took.as_millis()));
+    }
+}
+
+fn refresh_now(ui: &MainWindow) {
     let Some(nav) = current() else {
         ui.global::<Details>().set_kind(0);
         return;

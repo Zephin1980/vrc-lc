@@ -347,6 +347,21 @@ struct State {
     inbox: mpsc::Receiver<Command>,
 }
 
+/// Logs when the account loop spent long on one thing: commands behind it (clicks
+/// included) waited that long to start.
+fn busy_note(started: std::time::Instant, what: &str) {
+    let took = started.elapsed();
+    if took > std::time::Duration::from_millis(500) {
+        crate::applog::info(&format!("slow: account loop busy {:.1}s with {what}", took.as_secs_f32()));
+    }
+}
+
+/// A command's name for the log (no details: they may hold messages or IDs).
+fn command_name(cmd: &Command) -> String {
+    let debug = format!("{cmd:?}");
+    debug.split([' ', '{', '(']).next().unwrap_or("").to_string()
+}
+
 /// Runs until `commands` is closed. `send` delivers updates to the frontend.
 pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::Receiver<Command>, send: impl Fn(Update) + Send + Sync + 'static) {
     let send = std::sync::Arc::new(send);
@@ -437,7 +452,11 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
         };
         tokio::select! {
             cmd = st.inbox.recv() => match cmd {
-                Some(cmd) => handle_command(&mut st, cmd, &send).await,
+                Some(cmd) => {
+                    let (started, what) = (std::time::Instant::now(), command_name(&cmd));
+                    handle_command(&mut st, cmd, &send).await;
+                    busy_note(started, &what);
+                }
                 None => break,
             },
             Some(b) = back.recv() => match b {
@@ -453,14 +472,20 @@ pub async fn run(config: AccountConfig, store: SecretStore, mut commands: mpsc::
             _ = resync.tick() => {
                 retry_armed = false;
                 if st.me.is_some() && st.pipeline.is_some() {
+                    let started = std::time::Instant::now();
                     load_friends(&mut st, &send, true).await;
                     reload_my_groups(&mut st, &send).await;
+                    busy_note(started, "the friends re-sync");
                 } else {
                     st.friends_failed = false;
                 }
             }
             ev = event => match ev {
-                Some(ev) => handle_pipeline(&mut st, ev, &send).await,
+                Some(ev) => {
+                    let started = std::time::Instant::now();
+                    handle_pipeline(&mut st, ev, &send).await;
+                    busy_note(started, "a live update");
+                }
                 None => pipeline_stopped(&mut st, &send).await,
             },
         }
