@@ -161,7 +161,8 @@ Experimental (first released in 0.1.0-beta.3).
 - The overlay runs while SteamVR runs (OpenVR, as in UI-VR-01) or, when SteamVR doesn't, while
   `monado-service` (Monado, also what Envision runs) or `wivrn-server` runs. Same panel,
   pop-ups, beam, buttons and move mode.
-- It joins as an OpenXR overlay session (`XR_EXTX_overlay`, layers above the game's) with an
+- It joins as an OpenXR overlay session (`XR_EXTX_overlay`, placement 100: above the game's
+  layers and other overlay apps', e.g. WayVR at 5) with an
   EGL OpenGL context and no window (`XR_MNDX_egl_enable`). Each overlay is a quad layer:
   the panel in the hand's grip space, pop-ups in the headset's view space, beam and dot in
   the room (stage, else local) space. The OpenXR loader and libEGL are loaded at run time,

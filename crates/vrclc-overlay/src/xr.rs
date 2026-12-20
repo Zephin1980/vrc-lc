@@ -153,6 +153,9 @@ impl Egl {
     }
 }
 
+/// Where VRC-LC's layers go among overlay apps: higher draws on top.
+const PLACEMENT: u32 = 100;
+
 /// OpenGL on EGL, in an overlay session: the session-creation side of the two extensions.
 pub enum EglOverlay {}
 
@@ -193,8 +196,9 @@ impl xr::Graphics for EglOverlay {
             ty: sys::SessionCreateInfoOverlayEXTX::TYPE,
             next: std::ptr::null(),
             create_flags: sys::OverlaySessionCreateFlagsEXTX::EMPTY,
-            // Above the game's layers.
-            session_layers_placement: 1,
+            // Above the game's layers and other overlay apps' (WayVR uses 5, and its skybox
+            // covered VRC-LC at 1); like the SteamVR overlay's sort order 100.
+            session_layers_placement: PLACEMENT,
         };
         let binding = sys::GraphicsBindingEGLMNDX {
             ty: sys::GraphicsBindingEGLMNDX::TYPE,
