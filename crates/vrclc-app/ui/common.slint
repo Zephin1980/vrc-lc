@@ -306,6 +306,9 @@ export struct GroupView {
     can-represent: bool,
     // Who can see you're a member: 0 everyone, 1 friends, 2 no one.
     visibility: int,
+    // Your subscriptions: the group's posts, and its event announcements.
+    posts-subscribed: bool,
+    events-subscribed: bool,
     // You're a member (so you can show it on your profile).
     is-member: bool,
     // The membership button: "Join group", "Request to join", "Accept invite",

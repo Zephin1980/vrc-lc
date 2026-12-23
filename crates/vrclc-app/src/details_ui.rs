@@ -681,6 +681,26 @@ pub fn connect(ui: &MainWindow) {
             refresh(&ui);
         }
     });
+    let weak = ui.as_weak();
+    d.on_group_subscribe(move |which, on| {
+        let field = if which == 0 { group::POSTS_FIELD } else { group::EVENTS_FIELD };
+        // Shown at once; the reloaded group confirms it.
+        let Some(Some(group_id)) = with_state(|st| {
+            st.group.as_mut().map(|g| {
+                if let Some(m) = g.json.get_mut("myMember").and_then(|m| m.as_object_mut()) {
+                    m.insert(field.into(), on.into());
+                }
+                g.group.id.clone()
+            })
+        }) else {
+            return;
+        };
+        let (posts, events) = if which == 0 { (Some(on), None) } else { (None, Some(on)) };
+        send(Command::SetGroupSubscriptions { group_id, posts, events });
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui);
+        }
+    });
     d.on_group_represent(|on| {
         if let Some(Some(group_id)) = with_state(|st| st.group.as_ref().map(|g| g.group.id.clone())) {
             send(Command::RepresentGroup { group_id, on });

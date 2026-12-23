@@ -111,6 +111,8 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
         representing: mine.is_some_and(|m| m.is_representing),
         can_represent: mine.is_some_and(|m| m.can_represent()),
         visibility: mine.map(|m| visibility_index(&m.member_visibility)).unwrap_or(0),
+        posts_subscribed: subscribed(&d.json, POSTS_FIELD),
+        events_subscribed: subscribed(&d.json, EVENTS_FIELD),
         is_member: mine.is_some(),
         posts: ModelRc::new(VecModel::from(posts)),
         more_members: st.more_members,
@@ -143,6 +145,15 @@ pub(super) fn group_view(st: &UiState, wanted: &mut Vec<Want>) -> GroupView {
 pub(crate) const VISIBILITIES: [&str; 3] = ["visible", "friends", "hidden"];
 
 /// Where a membership visibility sits in the group page's choices (unknown reads as Everyone).
+/// Where your subscriptions sit in the group's `myMember` record.
+pub(crate) const POSTS_FIELD: &str = "isSubscribedToAnnouncements";
+pub(crate) const EVENTS_FIELD: &str = "isSubscribedToEventAnnouncements";
+
+/// One of your subscriptions to the group (VRChat subscribes members by default).
+fn subscribed(group_json: &serde_json::Value, field: &str) -> bool {
+    group_json.get("myMember").and_then(|m| m.get(field)).and_then(|x| x.as_bool()).unwrap_or(true)
+}
+
 pub(crate) fn visibility_index(v: &str) -> i32 {
     VISIBILITIES.iter().position(|x| *x == v).unwrap_or(0) as i32
 }

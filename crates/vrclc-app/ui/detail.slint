@@ -1339,6 +1339,8 @@ component GroupLeft inherits VerticalLayout {
     callback represent(bool);
     callback membership(int);
     callback visibility(int);
+    // 0 posts, 1 event announcements.
+    callback subscribe(int, bool);
     spacing: 10px;
     Card {
         pad: 0;
@@ -1426,6 +1428,20 @@ component GroupLeft inherits VerticalLayout {
                         }
                     }
                 }
+                if root.g.is-member: Switch {
+                    text: "Get the group's posts";
+                    checked: root.g.posts-subscribed;
+                    toggled(on) => {
+                        root.subscribe(0, on);
+                    }
+                }
+                if root.g.is-member: Switch {
+                    text: "Hear about its events";
+                    checked: root.g.events-subscribed;
+                    toggled(on) => {
+                        root.subscribe(1, on);
+                    }
+                }
             }
         }
     }
@@ -1500,6 +1516,7 @@ export global Details {
     callback save-world-memo(string);
     callback group-represent(bool);
     callback group-visibility(int);
+    callback group-subscribe(int, bool);
     // 1 join (or ask to), 2 leave, 3 take back a join request.
     callback group-membership(int);
     callback group-more-members();
@@ -1672,6 +1689,9 @@ export component DetailContent inherits Rectangle {
                         }
                         visibility(i) => {
                             Details.group-visibility(i);
+                        }
+                        subscribe(which, on) => {
+                            Details.group-subscribe(which, on);
                         }
                         membership(a) => {
                             Details.group-membership(a);

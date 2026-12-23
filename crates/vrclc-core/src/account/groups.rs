@@ -88,6 +88,24 @@ pub(super) async fn handle(st: &mut State, cmd: Command, send: &impl Fn(Update))
             }
             Err(e) => report(st, e, "Couldn't change which group you represent", send).await,
         },
+        Command::SetGroupSubscriptions { group_id, posts, events } => {
+            let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
+            match st.api.set_group_subscriptions(&group_id, &me, posts, events).await {
+                Ok(()) => {
+                    crate::applog::info(&format!("group {group_id}: subscriptions posts {posts:?} events {events:?}"));
+                    let what = match (posts, events) {
+                        (Some(true), _) => "You'll now get this group's posts.",
+                        (Some(false), _) => "You won't get this group's posts any more.",
+                        (_, Some(true)) => "You'll now hear about this group's events.",
+                        _ => "You won't hear about this group's events any more.",
+                    };
+                    send(Update::Done(what.into()));
+                }
+                Err(e) => report(st, e, "Couldn't change your subscriptions to this group", send).await,
+            }
+            // Either way, show what VRChat has now.
+            reload_group(st, &group_id, send).await;
+        }
         Command::SetMembershipVisibility { group_id, visibility } => {
             let Some(me) = st.me.as_ref().map(|m| m.id.clone()) else { return };
             match st.api.set_membership_visibility(&group_id, &me, &visibility).await {

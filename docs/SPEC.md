@@ -409,6 +409,10 @@ page offers "Show on my profile" only for them (VRChat refuses friends-only and 
 Who can see you're a member is set on the group's page ("Visible to: Everyone / Friends /
 No one", `PUT /groups/{id}/members/{you}` with `visibility`) and listed in the Groups page's
 "Visible to" column.
+Under it, two switches set your subscriptions: "Get the group's posts"
+(`isSubscribedToAnnouncements`) and "Hear about its events" (`isSubscribedToEventAnnouncements`),
+read from the group's `myMember` (on when missing, VRChat's default) and sent the same way, only
+the one that changed; the switch moves at once and the group reloads to confirm.
 Bio links show as site icons in the same card (X, YouTube, Twitch, Discord, Instagram, TikTok,
 Bluesky, GitHub, Patreon, Ko-fi, Kick, Reddit, Steam, Facebook, music, shops, link pages; a globe
 for anything else): hover shows the site and link, click opens it, right-click has Open link and

@@ -116,6 +116,8 @@ pub enum Command {
     RepresentGroup { group_id: String, on: bool },
     /// Who can see you're a member: "visible", "friends" or "hidden".
     SetMembershipVisibility { group_id: String, visibility: String },
+    /// Subscribe to a group's posts and/or its event announcements (`None`: unchanged).
+    SetGroupSubscriptions { group_id: String, posts: Option<bool>, events: Option<bool> },
     /// Join (or ask to join), leave, or take back a join request.
     GroupMembership { group_id: String, action: Membership },
     SelectAvatar { avatar_id: String },
@@ -667,7 +669,8 @@ async fn handle_command(st: &mut State, cmd: Command, send: &impl Fn(Update)) {
         | Command::ImportBans { .. }
         | Command::GroupMembership { .. }
         | Command::RepresentGroup { .. }
-        | Command::SetMembershipVisibility { .. }) => groups::handle(st, c, send).await,
+        | Command::SetMembershipVisibility { .. }
+        | Command::SetGroupSubscriptions { .. }) => groups::handle(st, c, send).await,
         // Favorites: see favorites.rs.
         c @ (Command::LoadFavorites
         | Command::AddFavorite { .. }

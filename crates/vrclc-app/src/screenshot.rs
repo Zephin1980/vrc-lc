@@ -140,6 +140,8 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             join_action: if args.iter().any(|a| a == "--join") { 1 } else { 2 },
             is_member: !args.iter().any(|a| a == "--join"),
             visibility: 1,
+            posts_subscribed: true,
+            events_subscribed: true,
             banner: sample_picture(640, 200, 90),
             has_banner: true,
             icon: round_sample(200),

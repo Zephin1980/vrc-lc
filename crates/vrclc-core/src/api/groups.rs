@@ -161,6 +161,22 @@ impl ApiClient {
         Ok(())
     }
 
+    /// Your subscriptions to a group's posts and its event announcements (`None` leaves
+    /// that one as it is).
+    pub async fn set_group_subscriptions(&self, group_id: &str, user_id: &str, posts: Option<bool>, events: Option<bool>) -> ApiResult<()> {
+        let path = format!("groups/{}/members/{}", utf8_percent_encode(group_id, URI_COMPONENT), utf8_percent_encode(user_id, URI_COMPONENT));
+        let mut body = serde_json::Map::new();
+        if let Some(on) = posts {
+            body.insert("isSubscribedToAnnouncements".into(), on.into());
+        }
+        if let Some(on) = events {
+            body.insert("isSubscribedToEventAnnouncements".into(), on.into());
+        }
+        let body = serde_json::Value::Object(body);
+        self.send(|| self.request(Method::PUT, &path).json(&body)).await?;
+        Ok(())
+    }
+
     pub async fn represent_group(&self, group_id: &str, on: bool) -> ApiResult<()> {
         let path = format!("groups/{}/representation", utf8_percent_encode(group_id, URI_COMPONENT));
         let body = serde_json::json!({ "isRepresenting": on });
@@ -261,6 +277,14 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
+        // Only the subscription that changed is sent.
+        Mock::given(method("PUT"))
+            .and(path("/api/1/groups/grp_1/members/usr_me"))
+            .and(body_json(json!({ "isSubscribedToEventAnnouncements": false })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
         Mock::given(method("DELETE"))
             .and(path("/api/1/groups/grp_1/bans/usr_x"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -278,6 +302,7 @@ mod tests {
         api.ban_from_group("grp_1", "usr_x").await.unwrap();
         api.unban_from_group("grp_1", "usr_x").await.unwrap();
         api.set_membership_visibility("grp_1", "usr_me", "friends").await.unwrap();
+        api.set_group_subscriptions("grp_1", "usr_me", None, Some(false)).await.unwrap();
     }
 
     #[test]
