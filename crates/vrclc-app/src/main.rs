@@ -14,6 +14,7 @@ use vrclc_core::{Event, History, InstanceVisit, Recorder, Settings, Theme, find_
 slint::include_modules!();
 
 mod account_ui;
+mod autostart;
 mod details_ui;
 mod group_admin_ui;
 mod pages_ui;
@@ -310,6 +311,11 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     // One copy at a time unless Settings > Running allows more: wake the running one.
     let allow_multiple = Settings::default_path().as_deref().map(Settings::load).unwrap_or_default().allow_multiple;
+    let at_login = args.iter().any(|a| a == autostart::AT_LOGIN);
+    // At login, a copy that's already running stays as it is (no window popping up).
+    if !allow_multiple && at_login && instance::is_running() {
+        return Ok(());
+    }
     if !allow_multiple && instance::wake_running() {
         vrclc_core::applog::info("VRC-LC is already running; showed its window instead");
         return Ok(());
@@ -569,6 +575,23 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.set_run_in_tray(settings.lock().unwrap().run_in_tray);
+    autostart::refresh();
+    ui.set_start_at_login_available(autostart::available());
+    ui.set_start_at_login(autostart::enabled());
+    ui.on_start_at_login_changed({
+        let weak = ui.as_weak();
+        move |on| {
+            let Some(ui) = weak.upgrade() else { return };
+            match autostart::set(on) {
+                Ok(()) => vrclc_core::applog::info(if on { "start at login: on" } else { "start at login: off" }),
+                Err(e) => {
+                    vrclc_core::applog::warn(&format!("start at login: {e}"));
+                    account_ui::toast(&ui, &format!("Couldn't change starting at login: {e}"));
+                }
+            }
+            ui.set_start_at_login(autostart::enabled());
+        }
+    });
     ui.set_open_videos_directly(settings.lock().unwrap().open_videos_directly);
     ui.on_open_videos_directly_changed({
         let settings = settings.clone();
@@ -605,6 +628,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let tray_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tray_up = tray_running.clone();
     let my_location = Rc::new(RefCell::new(None));
     shell_ui::start(&ui, settings.clone());
     account_ui::start(&ui, settings.clone(), tray_running.clone(), my_location.clone());
@@ -676,7 +700,24 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     overlay_ui::tick();
 
-    ui.show()?;
+    // Started at login with the tray on: stay in the tray. If no tray comes up (none on this
+    // desktop), show the window after all, or there'd be no way to reach VRC-LC.
+    let in_tray = at_login && settings.lock().unwrap().run_in_tray;
+    if in_tray {
+        vrclc_core::applog::info("started at login; staying in the tray");
+        let weak = ui.as_weak();
+        let tray = tray_up.clone();
+        slint::Timer::single_shot(std::time::Duration::from_secs(5), move || {
+            if !tray.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Some(ui) = weak.upgrade() {
+                    vrclc_core::applog::info("no tray came up; showing the window");
+                    let _ = ui.show();
+                }
+            }
+        });
+    } else {
+        ui.show()?;
+    }
     let result = slint::run_event_loop_until_quit();
     instance::release();
     vrclc_core::applog::info(&format!("VRC-LC stopped ({})", if result.is_ok() { "normally" } else { "event loop error" }));

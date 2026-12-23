@@ -185,6 +185,17 @@ Settings > Running "Only run one VRC-LC at a time" (on by default; stored invert
 VRC-LC again sends `show`, the running copy shows/un-minimizes/focuses its window, and the
 new copy exits.
 
+### UI-BAR-05 Start at login
+Settings > Running "Start VRC-LC when I log in" writes an XDG autostart entry,
+`$XDG_CONFIG_HOME/autostart/vrc-lc.desktop` (`Exec=<program> --at-login`; the program is
+`$APPIMAGE` for the AppImage, else the running executable), and removes it when turned off.
+The file is the setting: it reads as on while the entry exists and isn't switched off
+(`Hidden=true` / `X-GNOME-Autostart-enabled=false`), so the desktop's own Autostart settings
+agree with it. While on, each start rewrites the entry if the program moved. Started with
+`--at-login` and "Keep running in the tray" on, VRC-LC stays in the tray (the window shows
+after 5 s if no tray came up); a copy already running is left alone. Not available in the
+Flatpak (greyed, with a note to use the desktop's Autostart settings).
+
 ## 4. Right panel (UI-PANEL)
 
 ### UI-PANEL-01 Header

@@ -24,6 +24,11 @@ fn socket_path() -> PathBuf {
     }
 }
 
+/// Whether another VRC-LC is running (it answers on the socket).
+pub fn is_running() -> bool {
+    UnixStream::connect(socket_path()).is_ok()
+}
+
 /// Asks a running VRC-LC to show its window. True if one answered.
 pub fn wake_running() -> bool {
     let Ok(mut stream) = UnixStream::connect(socket_path()) else { return false };

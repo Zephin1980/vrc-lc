@@ -42,6 +42,9 @@ export component SettingsPage inherits VerticalBox {
     callback discord-changed();
     in-out property <bool> run-in-tray;
     callback run-in-tray-changed(bool);
+    in-out property <bool> start-at-login;
+    in property <bool> start-at-login-available: true;
+    callback start-at-login-changed(bool);
     in-out property <bool> open-videos-directly;
     callback open-videos-directly-changed(bool);
     in-out property <bool> single-instance;
@@ -212,6 +215,22 @@ export component SettingsPage inherits VerticalBox {
     }
     Text {
         text: "History keeps recording while VRC-LC runs in the tray. Takes effect the next time VRC-LC starts. On GNOME the tray needs the AppIndicator extension.";
+        wrap: word-wrap;
+        opacity: 0.7;
+        font-size: 12px;
+    }
+    CheckBox {
+        text: "Start VRC-LC when I log in";
+        enabled: root.start-at-login-available;
+        checked <=> root.start-at-login;
+        toggled => {
+            root.start-at-login-changed(self.checked);
+        }
+    }
+    Text {
+        text: root.start-at-login-available
+            ? "With \"Keep running in the tray\" on, it starts in the tray; otherwise its window opens. Also listed in your desktop's Autostart settings."
+            : "Not available in the Flatpak: add VRC-LC in your desktop's Autostart settings instead.";
         wrap: word-wrap;
         opacity: 0.7;
         font-size: 12px;

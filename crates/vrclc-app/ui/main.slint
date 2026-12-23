@@ -141,6 +141,9 @@ export component MainWindow inherits Window {
     // Settings tab
     in-out property <bool> run-in-tray;
     callback run-in-tray-changed(bool);
+    in-out property <bool> start-at-login;
+    in property <bool> start-at-login-available: true;
+    callback start-at-login-changed(bool);
     in-out property <bool> open-videos-directly;
     callback open-videos-directly-changed(bool);
     in-out property <bool> single-instance;
@@ -569,6 +572,8 @@ export component MainWindow inherits Window {
                                         root.discord-changed();
                                     }
                                     run-in-tray <=> root.run-in-tray;
+                                    start-at-login <=> root.start-at-login;
+                                    start-at-login-available: root.start-at-login-available;
                                     open-videos-directly <=> root.open-videos-directly;
                                     single-instance <=> root.single-instance;
                                     app-version: root.app-version;
@@ -580,6 +585,9 @@ export component MainWindow inherits Window {
                                     }
                                     run-in-tray-changed(on) => {
                                         root.run-in-tray-changed(on);
+                                    }
+                                    start-at-login-changed(on) => {
+                                        root.start-at-login-changed(on);
                                     }
                                     notify-enabled <=> root.notify-enabled;
                                     notify-invites <=> root.notify-invites;
