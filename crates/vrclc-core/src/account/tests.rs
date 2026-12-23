@@ -367,3 +367,37 @@ async fn pictures_arrive_while_sign_in_is_still_busy() {
     drop(cmd_tx);
     let _ = tokio::time::timeout(Duration::from_secs(10), task).await;
 }
+
+#[tokio::test]
+async fn your_own_profile_lists_your_private_avatars_and_worlds() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/avatars"))
+        .and(query_param("user", "me"))
+        .and(query_param("releaseStatus", "all"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "avtr_secret", "name": "Secret Me", "releaseStatus": "private" }])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/avatars"))
+        .and(query_param("userId", "usr_other"))
+        .and(query_param("releaseStatus", "public"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "avtr_pub", "name": "Public One", "releaseStatus": "public" }])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/worlds"))
+        .and(query_param("user", "me"))
+        .and(query_param("releaseStatus", "all"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": "wrld_wip", "name": "Work in Progress", "releaseStatus": "private" }])))
+        .mount(&server)
+        .await;
+    let api = crate::api::ApiClient::new(ApiConfig { base_url: format!("{}/api/1", server.uri()), min_interval: Duration::ZERO, ..ApiConfig::default() }).unwrap();
+
+    let mine = loads::user_tab(&api, "usr_me", UserTab::Avatars, true).await.unwrap();
+    assert_eq!((mine[0].name.as_str(), mine[0].detail.as_str()), ("Secret Me", "private"));
+    let theirs = loads::user_tab(&api, "usr_other", UserTab::Avatars, false).await.unwrap();
+    assert_eq!(theirs[0].name, "Public One");
+    let worlds = loads::user_tab(&api, "usr_me", UserTab::Worlds, true).await.unwrap();
+    assert_eq!((worlds[0].name.as_str(), worlds[0].detail.as_str()), ("Work in Progress", "Private"));
+}

@@ -439,6 +439,8 @@ Avatars · Activity · JSON.
 Same view with: your settings (UI-OWN), Play Time, VRChat Credits, Home World, editable bio;
 Activity adds Daily Playtime chart (with daily average) and Most Visited Worlds (ranked, visits
 bar, exclude home world, sort).
+The Worlds and Avatars tabs list your private uploads too (`?user=me&releaseStatus=all`, as on
+My Avatars); others' profiles only ever show their public ones. Private worlds read "Private".
 
 ### UI-DET-WORLD-01
 Card: picture, name, author (opens person), ★, "…", release pill, download size per platform.

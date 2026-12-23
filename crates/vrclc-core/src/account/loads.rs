@@ -133,8 +133,9 @@ pub(super) fn spawn(st: &State, cmd: Command) -> Result<(), Command> {
             });
         }
         Command::LoadUserTab { user_id, tab } => {
+            let as_self = st.me.as_ref().is_some_and(|m| m.id == user_id);
             go(guard, async move {
-                let items = user_tab(&api, &user_id, tab).await.map_err(|e| e.to_string());
+                let items = user_tab(&api, &user_id, tab, as_self).await.map_err(|e| e.to_string());
                 out.send(Update::UserTab { user_id, tab, items });
             });
         }
@@ -317,7 +318,9 @@ async fn search(api: &ApiClient, out: &Out, query: String, include_labs: bool, m
     }
 }
 
-async fn user_tab(api: &ApiClient, user_id: &str, tab: UserTab) -> Result<Vec<TabItem>, ApiError> {
+/// `as_self`: your own profile, whose Worlds and Avatars tabs list your private uploads too
+/// (others only ever see the public ones).
+pub(super) async fn user_tab(api: &ApiClient, user_id: &str, tab: UserTab, as_self: bool) -> Result<Vec<TabItem>, ApiError> {
     Ok(match tab {
         UserTab::Groups => api
             .user_groups(user_id)
@@ -332,11 +335,15 @@ async fn user_tab(api: &ApiClient, user_id: &str, tab: UserTab) -> Result<Vec<Ta
                 status: String::new(),
             })
             .collect(),
-        UserTab::Worlds => api
-            .user_worlds(user_id)
-            .await?
+        UserTab::Worlds => if as_self { api.my_worlds().await? } else { api.user_worlds(user_id).await? }
             .into_iter()
-            .map(|w| TabItem { detail: format!("{} people now", w.occupants), id: w.id, name: w.name, picture_url: w.thumbnail_image_url, ..Default::default() })
+            .map(|w| TabItem {
+                detail: if w.release_status == "private" { "Private".into() } else { format!("{} people now", w.occupants) },
+                id: w.id,
+                name: w.name,
+                picture_url: w.thumbnail_image_url,
+                ..Default::default()
+            })
             .collect(),
         UserTab::FavoriteWorlds => api
             .user_favorite_worlds(user_id)
@@ -351,9 +358,7 @@ async fn user_tab(api: &ApiClient, user_id: &str, tab: UserTab) -> Result<Vec<Ta
                 status: String::new(),
             })
             .collect(),
-        UserTab::Avatars => api
-            .user_avatars(user_id)
-            .await?
+        UserTab::Avatars => if as_self { api.my_avatars().await? } else { api.user_avatars(user_id).await? }
             .into_iter()
             .map(|a| TabItem { detail: a.release_status, id: a.id, name: a.name, picture_url: a.thumbnail_image_url, ..Default::default() })
             .collect(),
